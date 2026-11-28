@@ -80,8 +80,9 @@ export function storedContentTypeOf(value: unknown): string | undefined {
 /**
  * The film type of an object (v1.49.0): its stored type without parameters
  * or, when none is stored, the type its key's extension names; null unless
- * that is a `video/` type. The preview image maker tells a film apart by it
- * (it makes no image from a film yet).
+ * that is a `video/` type. The preview image maker tells a film apart by it,
+ * and the Worker issues and serves a signed media address only for an object
+ * it names a film, so both judge a film by this one rule.
  */
 export function mediaVideoType(contentType: string | undefined, key: string): string | null {
   const stored = (contentType?.split(';')[0] ?? '').trim().toLowerCase();

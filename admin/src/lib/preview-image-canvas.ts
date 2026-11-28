@@ -1,12 +1,15 @@
 /**
- * The browser half of making a link-preview image (v1.49.0): draw an image onto a 1200 x 630 canvas and
- * export a JPEG within the preview image limit. The pure rules (fit,
- * background, qualities, key) are in `preview-image.ts`.
+ * The browser half of making a link-preview image (v1.49.0): draw a frame of
+ * a film, or an image, onto a 1200 x 630 canvas and export a JPEG within the
+ * preview image limit. The pure rules (fit, background, qualities, key) are
+ * in `preview-image.ts`.
  *
  * An image is drawn from a `blob:` URL (a file downloaded through the storage
- * API, or a local file), so the canvas is never tainted and the dashboard's
- * policy needs only `img-src blob:`, which it has. No frame is taken from a
- * film (films are not supported yet). No script, worker or WebAssembly is
+ * API, or a local file); a film is played from a signed same-origin address
+ * of the storage download, which the browser loads by byte range as it
+ * needs, never first whole into a blob. Both are same-origin, so the canvas
+ * is never tainted, and the dashboard's policy needs `img-src blob:` and
+ * `media-src 'self'`, no `blob:` media. No script, worker or WebAssembly is
  * loaded here.
  */
 
@@ -21,7 +24,7 @@ import {
   type PreviewMakerText,
 } from './preview-image';
 
-/** How long a source may take to load before the attempt fails. */
+/** How long a source may take to load or seek before the attempt fails. */
 export const PREVIEW_SOURCE_TIMEOUT_MS = 20_000;
 
 /** Something the canvas can draw, with its pixel size. */
@@ -31,8 +34,13 @@ interface Drawable {
   height: number;
 }
 
-/** Resolve on `event`; reject on `error` or after the timeout. */
-function waitFor(element: HTMLElement, event: string, failure: PreviewMakerText): Promise<void> {
+/** Resolve on `event`; reject on `error`, on `signal`'s abort, or after the timeout. */
+function waitFor(
+  element: HTMLElement,
+  event: string,
+  failure: PreviewMakerText,
+  signal?: AbortSignal,
+): Promise<void> {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       cleanup();
@@ -50,9 +58,11 @@ function waitFor(element: HTMLElement, event: string, failure: PreviewMakerText)
       clearTimeout(timer);
       element.removeEventListener(event, onEvent);
       element.removeEventListener('error', onError);
+      signal?.removeEventListener('abort', onError);
     }
     element.addEventListener(event, onEvent);
     element.addEventListener('error', onError);
+    signal?.addEventListener('abort', onError);
   });
 }
 
@@ -92,6 +102,54 @@ export async function imagePreviewCanvas(
     );
   } finally {
     URL.revokeObjectURL(url);
+  }
+}
+
+/**
+ * A frame of the film at `src` at `seconds` (clamped to its length) drawn onto
+ * the preview canvas, with the film's length for the moment control
+ * (v1.49.0). `src` is a same-origin address (the storage download's signed
+ * media address): the element fetches the metadata and the frames it needs
+ * by byte range. On every exit the element's source is removed and reloaded,
+ * which ends its network activity; `signal` ends the attempt early (the maker
+ * closed), with the same failure. A refused or failed load has no status the
+ * page can read, so every failure is `videoUnreadable`; nothing here logs or
+ * shows the address.
+ */
+export async function videoPreviewCanvas(
+  src: string,
+  seconds: number,
+  background: string,
+  signal?: AbortSignal,
+): Promise<{ canvas: HTMLCanvasElement; duration: number }> {
+  if (signal?.aborted) throw new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable);
+  const video = document.createElement('video');
+  try {
+    video.muted = true;
+    video.playsInline = true;
+    video.preload = 'auto';
+    video.src = src;
+    await waitFor(video, 'loadeddata', PREVIEW_MAKER_TEXT.videoUnreadable, signal);
+    // A length that is not finite (Infinity or NaN, as MediaRecorder WebM
+    // files report) cannot clamp the moment: the typed seconds are sought as
+    // they are and the browser clamps to what it can seek. The length
+    // reported back is 0 then, so the label names no "up to"
+    const known = Number.isFinite(video.duration);
+    const duration = known ? video.duration : 0;
+    const at = known ? Math.max(0, Math.min(seconds, duration)) : Math.max(0, seconds);
+    if (at > 0) {
+      const seeked = waitFor(video, 'seeked', PREVIEW_MAKER_TEXT.videoUnreadable, signal);
+      video.currentTime = at;
+      await seeked;
+    }
+    const canvas = paintPreviewCanvas(
+      { source: video, width: video.videoWidth, height: video.videoHeight },
+      background,
+    );
+    return { canvas, duration };
+  } finally {
+    video.removeAttribute('src');
+    video.load();
   }
 }
 

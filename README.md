@@ -49,7 +49,7 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
 - **Operational Analytics** — domain-aware full URLs, redirect/proxy/service-page leaders, recent activity, period comparisons, and actionable traffic signals; Cloudflare Health Checks are excluded by default
 - **Wildcard Patterns** — Support for path patterns like `/blog/*`
 - **R2 Storage Management** — Browse, upload, download, rename, move, and delete R2 objects via API and dashboard
-- **Range & Conditional R2 Serving** (v1.33.0) — byte-range resume and media seeking (206 with absolute `Content-Range`, suffix ranges included), cache revalidation (304), and precondition failures (412), served straight from R2 with a quoted `ETag` and `Last-Modified` on every response. File routes answer GET and HEAD only: OPTIONS gets `204` and any other method `405`, both with `Allow: GET, HEAD, OPTIONS`
+- **Range & Conditional R2 Serving** (v1.33.0) — byte-range resume and media seeking (206 with absolute `Content-Range`, suffix ranges included; `If-Range` strict since v1.49.0: one strong ETag or the exact `Last-Modified`, else the whole file), cache revalidation (304), and precondition failures (412), served straight from R2 with a quoted `ETag` and `Last-Modified` on every response. File routes answer GET and HEAD only: OPTIONS gets `204` and any other method `405`, both with `Allow: GET, HEAD, OPTIONS`
 - **Link Previews for File Routes** (v1.48.0) — an `r2` route can carry a preview title, description, image and video size; WhatsApp, LinkedIn, Slack, iMessage and similar link-preview fetchers get an Open Graph card while people still get the file. Opt-in per route, and dormant until you configure it (see "Optional: Link previews for file routes")
 - **CDN Cache Purge** — Purge Cloudflare edge cache globally for R2 objects via Zone Cache Purge API, automatically on every route and object mutation as well as on demand
 - **Route Domain Transfer** — Move routes between domains preserving configuration and audit trail
@@ -308,8 +308,8 @@ proxy 5xx rates, low R2 cache-hit rates, scanner-like paths, and material traffi
 changes. Cloudflare Health Checks are excluded by default and can be restored
 with the labelled toggle. Dashboard analytics inherit the same admin API-key
 middleware as route management. The route dialog can also make a file route's
-link-preview image in the browser, from the first page of the route's PDF or
-from an image on your computer (see "Optional: Link previews for file routes").
+link-preview image in the browser, from a moment of the route's film, the
+first page of its PDF or an image on your computer (see "Optional: Link previews for file routes").
 
 ```bash
 # Development: the Vite dev server proxies /api to your Worker and adds the key
@@ -363,7 +363,8 @@ these through from your shell or a `.env` file:
 > run` example above bind it to `127.0.0.1`. A page on another site cannot use
 > it through a visitor's browser: the proxy forwards only the dashboard's own
 > requests (its `X-Bifrost-Dashboard` header, same-origin fetch metadata and
-> `Origin`), and only for the host names above.
+> `Origin`), except a same-origin film load from a signed media address (see
+> "Films in the dashboard"), and only for the host names above.
 
 **Audit rows and logs.** The Worker's audit rows name the actor from the
 `Tailscale-User-Login` header: behind the `:tailscale` image that is the
@@ -529,12 +530,14 @@ A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Si
 It changes nothing until you act: a route gets a card only once it has a `previewTitle`, and with the template's empty configuration no route can name an image, so a card is text only.
 
 1. **Text-only cards need nothing.** Set `previewTitle` (up to 120 characters) and optionally `previewDescription` (up to 240) on an `r2` route that serves one file (`POST`/`PUT /api/routes`, seed, migrate with changes, or MCP `create_route` / `update_route`). A wildcard route never gets a card, and an image file is served as itself.
-2. **Images need a bucket with an R2 custom domain.** A preview image must have a public address outside the Worker, so it must live in a bucket listed in `R2_BUCKET_CUSTOM_DOMAINS` in `shared/src/types.ts` (for example `assets: ['assets.example.com']`, with the bucket's custom domain set up in Cloudflare R2). Add the zone of that domain to `CLOUDFLARE_ZONE_IDS` too: when a bucket has several custom domains, the card uses the one in the same zone as the short link. Rebuild `shared` and redeploy. Then upload a JPEG or PNG of at most 600,000 bytes (1200 x 630 recommended) and set `previewImageBucket` and `previewImageKey`; the Worker reads the image's pixel size from the file itself when the route is saved. Or let the dashboard make one (v1.49.0): **Create image from file** in the route dialog draws a 1200 x 630 JPEG from the first page of the route's PDF, and **Use a local image** from an image on your computer, and uploads it (on a route whose file is an image, a shared link shows the image itself and no card is sent, so the maker is shown disabled, with that reason); it needs the dashboard opened over HTTPS (or on localhost).
+2. **Images need a bucket with an R2 custom domain.** A preview image must have a public address outside the Worker, so it must live in a bucket listed in `R2_BUCKET_CUSTOM_DOMAINS` in `shared/src/types.ts` (for example `assets: ['assets.example.com']`, with the bucket's custom domain set up in Cloudflare R2). Add the zone of that domain to `CLOUDFLARE_ZONE_IDS` too: when a bucket has several custom domains, the card uses the one in the same zone as the short link. Rebuild `shared` and redeploy. Then upload a JPEG or PNG of at most 600,000 bytes (1200 x 630 recommended) and set `previewImageBucket` and `previewImageKey`; the Worker reads the image's pixel size from the file itself when the route is saved. Or let the dashboard make one (v1.49.0): **Create image from file** in the route dialog draws a 1200 x 630 JPEG from a moment of the route's film (played from a 120-second signed address by byte range, never downloaded) or the first page of its PDF, and **Use a local image** from an image on your computer, and uploads it (on a route whose file is an image, a shared link shows the image itself and no card is sent, so the maker is shown disabled, with that reason); it needs the dashboard opened over HTTPS (or on localhost).
 3. **Site names (optional).** `PREVIEW_SITE_NAMES` in `shared/src/link-preview.ts` gives the `og:site_name` per supported domain; every domain ships `null` (no site name).
 4. **A default image per domain (optional).** `PREVIEW_DEFAULT_IMAGES` in the same file names the image a titled route with no image of its own shows on that domain: `{ bucket, key, width, height }`, a JPEG or PNG in a preview image bucket, with its real pixel size (nothing measures it at serve time). Every domain ships `null`. An entry a route could not serve (a bucket with no custom domain, an invalid key, a size out of range) is skipped, never served.
 5. **Video (optional).** For an MP4 or WebM file, `previewVideoWidth` and `previewVideoHeight` add playback tags that point at the file's custom-domain address.
 
 A test (`shared/src/link-preview.test.ts`) fails until every supported domain is classified in both maps, so a new domain cannot ship undecided.
+
+**Films in the dashboard (v1.49.0).** The dashboard's nginx (and `pnpm dev`) lets exactly one request through without its dashboard header: a same-origin `<video>` GET or HEAD of the storage download carrying only `?media=<signed token>`; the Worker checks the token again behind the admin key. The page policy gains `media-src 'self'`, and the Worker's Cloudflare logs drop query strings (`redact_query_string`). Deploy the Worker before the dashboard. MP4 and WebM films play in Chrome's engine and MP4 films in Safari's (a headless WebKit build); WebM in Safari and every film in Firefox are unverified.
 
 **In the dashboard.** The route dialog of an `r2` route that serves one file has a Link preview section for these fields, offering only the buckets with a custom domain, and a live card showing what a save would send (or why no card would be sent). The Storage dialog marks a route that uses the object as its preview image and warns before Replace File.
 

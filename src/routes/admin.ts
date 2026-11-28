@@ -53,6 +53,7 @@ import {
   UpdateRouteSchema,
 } from '../kv/schema';
 import { ADMIN_API_CORS_ORIGINS, cors } from '../middleware/cors';
+import { authenticateMediaAddress, hasMediaParameter } from '../middleware/media-address';
 import type { AppEnv, KVRouteConfig } from '../types';
 import { ALL_BUCKET_BINDINGS, isValidDomain, SUPPORTED_DOMAINS } from '../types';
 import { servesAdminApi } from '../utils/admin-host';
@@ -302,7 +303,8 @@ function readCredentialAcknowledgement(body: unknown): boolean {
  * Admin API routes for route management
  *
  * All endpoints require ADMIN_API_KEY header
- * Middleware order: Domain Check → CORS (for preflight) → Auth
+ * Middleware order: Domain Check → CORS (for preflight) → Auth → Media
+ * address (a request with `media`, v1.49.0) → Body guard
  * Note: Domain check comes first to hide admin API on other domains
  * Note: Rate limiting handled by Cloudflare WAF, not in Worker code
  */
@@ -364,7 +366,31 @@ adminRoutes.use('*', async (c, next) => {
 });
 
 /**
- * The body guard (THIRD - after auth, before every route): JSON or no body,
+ * Signed media addresses (v1.49.0; after auth, before the body guard): after
+ * the key check, any request carrying
+ * a `media` query parameter is judged by the address alone. Only a verified
+ * address of the storage download goes on, with `mediaGrant` set, so the
+ * download serves that one film; anything else is the fixed 403
+ * (`src/middleware/media-address.ts`).
+ */
+adminRoutes.use('*', async (c, next) => {
+  const url = new URL(c.req.url);
+  if (hasMediaParameter(url)) {
+    c.set(
+      'mediaGrant',
+      await authenticateMediaAddress({
+        method: c.req.method,
+        url,
+        header: name => c.req.header(name),
+        adminKey: c.env.ADMIN_API_KEY,
+      }),
+    );
+  }
+  await next();
+});
+
+/**
+ * The body guard (LAST - after auth and the media-address check, before every route): JSON or no body,
  * multipart only on the upload endpoints (v1.39.0; utils/json-body.ts)
  */
 adminRoutes.use('*', requestBodyGuard());

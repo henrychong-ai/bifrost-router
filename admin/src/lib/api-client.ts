@@ -29,7 +29,11 @@ import {
   MalformedAnswerError,
   UNCONFIRMED_ANSWER_STATUS,
 } from './api-error';
-import { DASHBOARD_REQUEST_HEADER, DASHBOARD_REQUEST_VALUE } from './dashboard-request';
+import {
+  DASHBOARD_REQUEST_HEADER,
+  DASHBOARD_REQUEST_VALUE,
+  MEDIA_ADDRESS_TARGET,
+} from './dashboard-request';
 import {
   type AnalyticsQueryParams,
   type AnalyticsSummary,
@@ -157,6 +161,12 @@ export { objectKeySegments, pathSegments };
 const UploadAnswerSchema = z.object({
   success: z.literal(true),
   data: z.object({ key: z.string() }),
+});
+
+/** The media address's 2xx answer (v1.49.0), read as untrusted data: only `url` is used. */
+const MediaAddressAnswerSchema = z.object({
+  success: z.literal(true),
+  data: z.object({ url: z.string() }),
 });
 
 /** How a download is bounded (`storageApi.downloadObject`, v1.49.0). */
@@ -936,6 +946,41 @@ export const storageApi = {
     }
     if (options.maxBytes === undefined) return response.blob();
     return readBounded(response, options.maxBytes);
+  },
+
+  /**
+   * A signed address of one film, for the preview image maker's `<video>`
+   * (v1.49.0): a same-origin path of the storage download plus `?media=`,
+   * valid 120 seconds. The 2xx answer must carry a `url` of exactly the shape
+   * the dashboard gate admits (`MEDIA_ADDRESS_TARGET`), else
+   * `MalformedAnswerError`: nothing else is ever given to a media element. A
+   * refusal carries its code. The address is never logged.
+   */
+  async mediaAddress(bucket: string, key: string, signal?: AbortSignal): Promise<string> {
+    const url = new URL(`/api/storage/${encodeURIComponent(bucket)}/media-address`, API_BASE);
+    const response = await apiFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key }),
+      ...(signal && { signal }),
+    });
+    if (!response.ok) {
+      const error = await readErrorBody(response);
+      throw new ApiError(response.status, error.error || `HTTP ${response.status}`, undefined, {
+        code: error.code,
+      });
+    }
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new MalformedAnswerError();
+    }
+    const parsed = MediaAddressAnswerSchema.safeParse(data);
+    if (!parsed.success || !MEDIA_ADDRESS_TARGET.test(parsed.data.data.url)) {
+      throw new MalformedAnswerError();
+    }
+    return parsed.data.data.url;
   },
 
   /**

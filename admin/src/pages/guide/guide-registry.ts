@@ -133,6 +133,8 @@ export const GUIDE_SECTIONS: GuideSectionMeta[] = [
       'preview image',
       'create image from file',
       'pdf',
+      'film',
+      'video',
     ],
     covers: ['/storage'],
   },

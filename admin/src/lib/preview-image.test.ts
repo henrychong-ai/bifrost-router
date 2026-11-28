@@ -11,6 +11,7 @@ import {
   defaultPreviewImageBucket,
   encodeWithinLimit,
   fitContain,
+  momentSeconds,
   PREVIEW_BRAND_BACKGROUNDS,
   PREVIEW_JPEG_QUALITIES,
   PREVIEW_MAKER_TEXT,
@@ -226,23 +227,41 @@ describe('upload buckets and the default (one admin key)', () => {
 });
 
 describe('PREVIEW_MAKER_TEXT', () => {
-  it('has one fixed text for a film (films are not supported yet)', () => {
-    expect(PREVIEW_MAKER_TEXT.filmUnsupported).toMatch(/films yet/);
-    expect(Object.keys(PREVIEW_MAKER_TEXT)).not.toContain('videoUnreadable');
+  it('has fixed texts for a film that plays, is refused or cannot play (v1.49.0)', () => {
+    expect(Object.keys(PREVIEW_MAKER_TEXT)).not.toContain('filmUnsupported');
+    expect(PREVIEW_MAKER_TEXT.videoUnreadable).toMatch(/could not play this video/);
+    expect(PREVIEW_MAKER_TEXT.filmRefused).toMatch(/would not open this video/);
+    expect(PREVIEW_MAKER_TEXT.localVideo).toMatch(/make the video the route's file/);
+    expect(PREVIEW_MAKER_TEXT.unsupported).toMatch(/not a video, an image or a PDF/);
   });
 });
 
 describe('previewSourceDecision: kind first, then size', () => {
-  it('a film is the film message whatever its size; a local film its own text', () => {
-    expect(previewSourceDecision('video/mp4', 'a.mp4', 300_000_000)).toEqual({
-      refusal: PREVIEW_MAKER_TEXT.filmUnsupported,
+  it("a route's film within the limit is a film (v1.49.0); a local film its own text", () => {
+    expect(previewSourceDecision('video/mp4', 'a.mp4', 250_000_000)).toEqual({ kind: 'video' });
+    expect(previewSourceDecision(undefined, 'a.webm', 10)).toEqual({ kind: 'video' });
+    // The Worker's address limit: past it, or a size that cannot be trusted
+    expect(previewSourceDecision('video/mp4', 'a.mp4', 250_000_001)).toEqual({
+      refusal: PREVIEW_MAKER_TEXT.tooLargeSource,
     });
     expect(previewSourceDecision('video/mp4', 'a.mp4', 'not a size')).toEqual({
-      refusal: PREVIEW_MAKER_TEXT.filmUnsupported,
+      refusal: PREVIEW_MAKER_TEXT.failed,
     });
-    expect(previewSourceDecision('video/mp4', 'a.mp4', 300_000_000, { local: true })).toEqual({
+    expect(previewSourceDecision('video/mp4', 'a.mp4', 10, { local: true })).toEqual({
       refusal: PREVIEW_MAKER_TEXT.localVideo,
     });
+    // Not a film type the Worker accepts: no address is asked for
+    expect(previewSourceDecision('video/', 'a.bin', 10)).toEqual({
+      refusal: PREVIEW_MAKER_TEXT.unsupported,
+    });
+  });
+
+  it('reads a typed moment as seconds, a decimal comma as a point', () => {
+    expect(momentSeconds('2,5')).toBe(2.5);
+    expect(momentSeconds(' 12.25 ')).toBe(12.25);
+    for (const typed of ['', 'x', '-3', 'Infinity', 'NaN', '1e400']) {
+      expect(momentSeconds(typed)).toBe(0);
+    }
   });
 
   it('a kind with no picture is unsupported whatever its size; a local PDF is refused', () => {
@@ -280,7 +299,8 @@ describe('previewSourceAnswerProblem', () => {
   });
 
   it('refuses another kind, a film, a file of no picture, a length or tag that differs', () => {
-    expect(answer({ 'Content-Type': 'video/webm' })).toBe(PREVIEW_MAKER_TEXT.filmUnsupported);
+    // A film answer to an image download is a changed file: films are never downloaded
+    expect(answer({ 'Content-Type': 'video/webm' })).toBe(PREVIEW_MAKER_TEXT.sourceChanged);
     expect(answer({ 'Content-Type': 'application/zip' })).toBe(PREVIEW_MAKER_TEXT.unsupported);
     expect(answer({ 'Content-Type': 'application/pdf' })).toBe(PREVIEW_MAKER_TEXT.sourceChanged);
     expect(answer({ 'Content-Length': '250000001' })).toBe(PREVIEW_MAKER_TEXT.tooLargeSource);
@@ -307,6 +327,15 @@ describe('apiRefusalText: fixed texts for storage API refusals, by request', () 
     ['source', 413, undefined, 'failed'],
     ['source', 500, undefined, 'failed'],
     ['source', 0, undefined, 'failed'],
+    // Asking for a film's media address (v1.49.0)
+    ['film', 404, undefined, 'missingFile'],
+    ['film', 413, undefined, 'tooLargeSource'],
+    ['film', 400, undefined, 'filmRefused'],
+    ['film', 403, 'AUTH_MEDIA_ADDRESS_INVALID', 'filmRefused'],
+    ['film', 403, undefined, 'filmRefused'],
+    ['film', 409, 'STORE_OBJECT_EXISTS', 'failed'],
+    ['film', 500, undefined, 'failed'],
+    ['film', 0, undefined, 'failed'],
     // Storing the made image
     ['upload', 409, 'STORE_PREVIEW_IMAGE_IN_USE', 'imageInUse'],
     ['upload', 409, 'STORE_OBJECT_EXISTS', 'conflict'],

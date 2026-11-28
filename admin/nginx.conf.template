@@ -125,7 +125,7 @@ map $status $bifrost_asset_cache_control {
 # below), so connect-src is 'self'. img-src stays https: because a template
 # cannot know a deployer's image hosts (link-preview and favicon images).
 map $uri $bifrost_page_csp {
-    default         "default-src 'self'; base-uri 'self'; object-src __CSP_OBJECT_SRC__; frame-src 'self'__CSP_PREVIEW_ORIGINS__; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests__CSP_REPORTING__";
+    default         "default-src 'self'; base-uri 'self'; object-src __CSP_OBJECT_SRC__; frame-src 'self'__CSP_PREVIEW_ORIGINS__; frame-ancestors 'none'; form-action 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob: https:; connect-src 'self'; manifest-src 'self'; media-src 'self'; worker-src 'self' blob:; upgrade-insecure-requests__CSP_REPORTING__";
     ~^/api/         "";
 }
 
@@ -157,6 +157,8 @@ map $uri $bifrost_content_disposition {
 # preflight is refused here like any request without it), a Sec-Fetch-Site,
 # when the browser sends one, of same-origin, and an Origin, when present, on
 # the host the browser asked for. Each map is empty when its check passes.
+# One exception (v1.49.0): a same-origin film load from a signed media address
+# (the media rule below), which replaces this gate for requests with `media`.
 map $http_x_bifrost_dashboard $bifrost_api_csrf_header {
     "1"             "";
     default         "header";
@@ -171,8 +173,65 @@ map "$http_origin $bifrost_request_host" $bifrost_api_csrf_origin {
     "~*^https?://([^/\s]+) \1$"     "";
     default                         "origin";
 }
-map "$bifrost_api_csrf_header$bifrost_api_csrf_site$bifrost_api_csrf_origin" $bifrost_api_refused {
+map "$bifrost_api_csrf_header$bifrost_api_csrf_site$bifrost_api_csrf_origin" $bifrost_dashboard_gate_refused {
     ""              0;
+    default         1;
+}
+
+# Signed media addresses (v1.49.0). A <video> element cannot send
+# X-Bifrost-Dashboard, so the dashboard plays a film from a short-lived signed
+# address of the storage download, issued by an ordinary gated call
+# (POST /api/storage/<bucket>/media-address). This is the ONE request shape
+# let through without the dashboard header, and every request with a `media`
+# query parameter (any spelling of its case, any path) is judged by this rule
+# alone, never by the dashboard-header gate:
+# - GET or HEAD only;
+# - the raw target is the storage download of a bucket-shaped name with
+#   exactly one query parameter, `media=<token>` (the token's own characters,
+#   at most 512 of them), so the Worker, which parses the query the same way,
+#   sees the one parameter it verifies;
+# - Sec-Fetch-Dest: video and Sec-Fetch-Site: same-origin, which a browser
+#   sets and a page cannot, so only a media load by the dashboard's own page
+#   qualifies (not a navigation, a script, a fetch or another site);
+# - an Origin, when present, on the host the browser asked for, as for every
+#   /api call.
+# Anything else with `media` is refused 403 here. The path checks, the key
+# include and the hidden upstream headers are unchanged. The Worker checks the
+# address again (signature, expiry, catalogue bucket, the object still a film
+# of at most 250 MB at the signed R2 version, the fetch metadata), still
+# behind the admin key nginx adds.
+map $request_uri $bifrost_media_request {
+    default         0;
+    "~*^[^?]*\?(?:[^&]*&)*media(?:[=&]|$)"     1;
+}
+map $request_uri $bifrost_media_uri_ok {
+    default         0;
+    "~^/api/storage/[a-z0-9-]+/objects/[^?]+\?media=[A-Za-z0-9._-]{1,512}$"     1;
+}
+map $request_method $bifrost_media_method_ok {
+    default         0;
+    GET             1;
+    HEAD            1;
+}
+map $http_sec_fetch_dest $bifrost_media_dest_ok {
+    default         0;
+    video           1;
+}
+map $http_sec_fetch_site $bifrost_media_site_ok {
+    default         0;
+    same-origin     1;
+}
+map "$bifrost_media_uri_ok$bifrost_media_method_ok$bifrost_media_dest_ok$bifrost_media_site_ok$bifrost_api_csrf_origin" $bifrost_media_refused {
+    "1111"          0;
+    default         1;
+}
+# The /api decision: a request without `media` by the dashboard-header gate,
+# a request with `media` by the media rule alone.
+map "$bifrost_media_request$bifrost_dashboard_gate_refused$bifrost_media_refused" $bifrost_api_refused {
+    "000"           0;
+    "001"           0;
+    "100"           0;
+    "110"           0;
     default         1;
 }
 
@@ -344,6 +403,11 @@ server {
         # temporary file first, and so do downloads the other way: a large
         # object is never spooled to the container's disk (no temp file;
         # nginx reads the Worker only as fast as the client takes it).
+        # Request headers pass to the Worker as sent (nginx forwards them by
+        # default, and no proxy_set_header names them), so Range, If-Range and
+        # Sec-Fetch-* reach it, and a 206 is relayed as it arrives: nginx
+        # applies no range of its own to a proxied answer (no
+        # proxy_force_ranges, no cache) and never gzips a film (gzip_types).
         proxy_request_buffering off;
         proxy_max_temp_file_size 0;
         proxy_pass https://$bifrost_api_host$request_uri;

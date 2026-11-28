@@ -106,9 +106,9 @@ function splitEntityTagList(headerValue: string): string[] {
 }
 
 /**
- * Compare one entity-tag against an If-Match / If-None-Match / If-Range value.
- * The values come from the client, so this decides the 412-versus-304 verdict
- * and the If-Range verdict.
+ * Compare one entity-tag against an If-Match / If-None-Match value. The values
+ * come from the client, so this decides the 412-versus-304 verdict (If-Range
+ * takes one tag and is never split, v1.49.0).
  */
 function etagListMatches(
   headerValue: string,
@@ -127,38 +127,42 @@ function etagListMatches(
   });
 }
 
+/** An IMF-fixdate, the one HTTP-date form a server sends (RFC 9110 §5.6.7). */
+const IMF_FIXDATE =
+  /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
 /**
  * Evaluate `If-Range` against the stored object (RFC 9110 §13.1.5).
  *
  * R2's Headers-shaped `range` option parses only the `Range` header — If-Range
- * is not part of R2's conditional model, so the handler evaluates it itself.
+ * is not part of R2's conditional model, so the handler evaluates it itself. A
+ * validator that does not match means the client's cached copy is stale and
+ * its byte offsets are meaningless, so the `Range` MUST be ignored and the
+ * full object served instead.
  *
- * Three outcomes, not two:
- *  - `match`    — the validator still describes this representation; serve the
- *                 partial response.
- *  - `mismatch` — the client's cached copy is stale, so its byte offsets are
- *                 meaningless: the `Range` MUST be ignored and the full
- *                 representation served instead.
- *  - `ignore`   — the value is neither entity-tag form nor a parseable
- *                 HTTP-date. §13.1.5 says a recipient MUST ignore an If-Range
- *                 it cannot evaluate, so the `Range` proceeds untouched.
- *                 Treating an unusable value as a mismatch would silently
- *                 downgrade a valid Range request to a full 200 — the exact
- *                 denial-of-seek an attacker would want.
+ * Strict since v1.49.0: If-Range carries ONE validator, so only a single
+ * strong entity-tag equal to the object's, or a strict IMF-fixdate exactly
+ * equal to the `Last-Modified` this Worker sends (`toUTCString`, which is that
+ * form), matches. Anything else (a weak tag on either side, a list, trailing
+ * text, another date form or spelling, or a value that is neither) is a
+ * mismatch and sends the whole object; before v1.49.0 an unreadable value was
+ * ignored and the Range served. Shared with the Admin API storage download
+ * (`src/routes/storage.ts`).
  */
-function evaluateIfRange(ifRange: string, object: R2Object): 'match' | 'mismatch' | 'ignore' {
+export function ifRangeMatches(ifRange: string, object: R2Object): boolean {
   const value = ifRange.trim();
-  // Entity-tag form starts with `"` or `W/`; anything else must be an HTTP-date.
+  // Entity-tag form starts with `"` or `W/`; anything else is an HTTP-date
   if (value.startsWith('"') || value.startsWith('W/')) {
-    return etagListMatches(value, object.httpEtag, 'strong') ? 'match' : 'mismatch';
+    // Strong comparison on both sides (RFC 9110 §8.8.3.2): a weak stored tag
+    // never matches either
+    const stored = object.httpEtag.trim();
+    return (
+      /^"[^"]*"$/.test(value) &&
+      !stored.startsWith('W/') &&
+      normalizeEntityTag(value) === normalizeEntityTag(stored)
+    );
   }
-  const asDate = Date.parse(value);
-  if (Number.isNaN(asDate)) return 'ignore';
-  // Date form is an EXACT match, not a before/after comparison; HTTP-dates
-  // carry no milliseconds, so compare at second granularity.
-  return Math.floor(object.uploaded.getTime() / 1000) === Math.floor(asDate / 1000)
-    ? 'match'
-    : 'mismatch';
+  return IMF_FIXDATE.test(value) && value === object.uploaded.toUTCString();
 }
 
 /**
@@ -586,8 +590,8 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
   // Range MUST be ignored and the whole representation served. R2's
   // Headers-shaped `range` option parses only `Range`, so If-Range is not part
   // of R2's conditional model and the sliced read has to be discarded and the
-  // object re-read in full. An UNUSABLE If-Range value is ignored outright and
-  // the Range proceeds (see evaluateIfRange).
+  // object re-read in full. Only one strong tag or the exact Last-Modified
+  // date matches (see ifRangeMatches); any other value sends the whole object.
   //
   // The re-read KEEPS `onlyIf`: a concurrent overwrite between the two reads
   // would otherwise let this serve a representation that the caller's passing
@@ -596,7 +600,9 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
   // costs one retry; serving the wrong bytes to a conditional reader does not
   // announce itself.
   const ifRange = requestHeaders.get('if-range');
-  if (ifRange && object.range && evaluateIfRange(ifRange, object) === 'mismatch') {
+  // Present, even empty: an empty If-Range matches nothing, so the whole
+  // object is sent, as on the storage download
+  if (ifRange !== null && object.range && !ifRangeMatches(ifRange, object)) {
     const fullObject = await bucket.get(validation.sanitizedKey, { onlyIf: onlyIfHeaders });
     const fullBody = (fullObject as R2ObjectBody | null)?.body;
     if (fullObject && fullBody) {

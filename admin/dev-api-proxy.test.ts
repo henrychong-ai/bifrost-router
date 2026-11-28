@@ -106,6 +106,45 @@ describe('dashboardApiGuard (pnpm dev)', () => {
     }
   });
 
+  it('lets a signed film load through without the dashboard header, and nothing else with media (v1.49.0)', () => {
+    const film = `/api/storage/files/objects/films/a.mp4?media=m1.1764316800.${'A'.repeat(8)}.${'A'.repeat(43)}`;
+    const video = { host: HOST, 'sec-fetch-dest': 'video', 'sec-fetch-site': 'same-origin' };
+    for (const [method, url, headers, passes] of [
+      ['GET', film, video, true],
+      ['HEAD', film, video, true],
+      ['POST', film, video, false],
+      // The dashboard header does not admit a request with media
+      ['GET', film, { ...OWN, 'sec-fetch-site': 'same-origin' }, false],
+      ['GET', `${film}&x=1`, video, false],
+      ['GET', film, { ...video, 'sec-fetch-dest': 'empty' }, false],
+    ] as const) {
+      const { res } = fakeResponse();
+      const next = vi.fn<() => void>();
+      dashboardApiGuard()({ method, url, headers }, res, next);
+      expect(next).toHaveBeenCalledTimes(passes ? 1 : 0);
+      expect(res.statusCode).toBe(passes ? 200 : 403);
+    }
+  });
+
+  it('refuses a raw target that would reach the Worker without its media parameter (v1.49.0)', () => {
+    // A raw `#` ends the path for a URL parser, and the dev proxy forwards
+    // only the parsed pathname and search: the Worker would see a plain keyed
+    // download, no `media`. nginx refuses such a target (400); so does this
+    const token = `m1.1764316800.${'A'.repeat(8)}.${'A'.repeat(43)}`;
+    const raw = `/api/storage/files/objects/x#?media=${token}`;
+    const forwarded = new URL(raw, 'http://localhost:8787');
+    expect(`${forwarded.pathname}${forwarded.search}`).toBe('/api/storage/files/objects/x');
+    const video = { host: HOST, 'sec-fetch-dest': 'video', 'sec-fetch-site': 'same-origin' };
+    for (const headers of [video, { ...OWN, 'sec-fetch-site': 'same-origin' }]) {
+      const { res } = fakeResponse();
+      const next = vi.fn<() => void>();
+      dashboardApiGuard()({ method: 'GET', url: raw, headers }, res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(400);
+      expect(JSON.parse(res.body ?? '')).toMatchObject({ error: 'BAD_API_PATH' });
+    }
+  });
+
   it('guards exactly the paths the dev proxy forwards', () => {
     const guarded = ['/api', '/api/', '/api/routes', '/api?x', '/apix', '/ap', '/', '/x/api', ''];
     expect(guarded.filter(path => DEV_API_PATH.test(path))).toEqual(['/api/', '/api/routes']);

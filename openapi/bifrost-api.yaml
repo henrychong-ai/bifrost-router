@@ -649,16 +649,92 @@ paths:
 
   /api/storage/{bucket}/objects/{key}:
     get:
-      summary: Download object
+      summary: Download object (streamed, one byte range)
+      description: >-
+        Streams the object, whole or one byte range (v1.49.0): a single
+        `Range: bytes=` gives 206, an unsatisfiable one 416, and an `If-Range`
+        that is not one strong ETag or the exact Last-Modified date gives the
+        whole object. Any other Range is ignored. With `media`, the request is
+        judged by the signed media address alone (see that parameter). HEAD is
+        answered from the metadata, whole, and ignores Range.
       tags: [Storage]
       parameters:
         - $ref: '#/components/parameters/BucketPath'
         - $ref: '#/components/parameters/R2KeyPath'
+        - $ref: '#/components/parameters/MediaAddressQuery'
+        - name: Range
+          in: header
+          required: false
+          description: >-
+            One `bytes=` range (first-last, first-, or -suffix). Any other value
+            is ignored and the whole object sent (so is one longer than 200
+            characters).
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          description: >-
+            One strong quoted ETag, or the object's Last-Modified date exactly,
+            as the IMF-fixdate it is sent in. Any other value sends the whole
+            object; a deliberate limit is that the two obsolete HTTP-date forms
+            (RFC 850, asctime) of the same time do too.
+          schema:
+            type: string
       responses:
         '200':
-          description: Object body
+          description: >-
+            The whole object, with Accept-Ranges: bytes, a quoted ETag,
+            Last-Modified, Cache-Control: private, no-store,
+            Content-Disposition: attachment and X-Content-Type-Options:
+            nosniff. Through a media address: films only, also with
+            Content-Security-Policy: sandbox.
+        '206':
+          description: 'The requested byte range, with Content-Range: bytes first-last/size.'
+        '400':
+          description: Invalid R2 key
+        '403':
+          description: >-
+            A `media` address that is expired, altered, for another object,
+            bucket or version, not a film or over 250 MB, gone, not loaded by a
+            same-origin video request (Sec-Fetch-Dest: video, Sec-Fetch-Site:
+            same-origin), sent with another method or another query parameter,
+            or on another path (code `AUTH_MEDIA_ADDRESS_INVALID`; one fixed
+            message, a missing object included).
         '404':
           description: Object not found
+        '416':
+          description: 'An unsatisfiable range: no body, Content-Range: bytes */size.'
+        '503':
+          description: >-
+            Storage could not be read (code `STORE_OP_FAILED`; any read failure
+            other than R2 refusing a range); retry.
+    head:
+      summary: Object headers (no body; Range and If-Range ignored)
+      description: >-
+        The download's headers, answered from the object's metadata (v1.49.0):
+        Content-Length is the whole size, with Accept-Ranges: bytes, a quoted
+        ETag, Last-Modified and Cache-Control: private, no-store. With `media`,
+        judged by the signed media address alone, as GET; a media element may
+        send HEAD.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+        - $ref: '#/components/parameters/MediaAddressQuery'
+      responses:
+        '200':
+          description: >-
+            The headers of the whole object, no body. Through a media address
+            also Content-Security-Policy: sandbox.
+        '400':
+          description: Invalid R2 key (no body)
+        '403':
+          description: A refused `media` address (no body)
+        '404':
+          description: Object not found (no body)
+        '503':
+          description: Storage could not be read (no body); retry.
     delete:
       summary: Delete object
       tags: [Storage]
@@ -677,6 +753,66 @@ paths:
             STORE_PREVIEW_IMAGE_IN_USE`, v1.48.0; `message` names each route
             and domain default). Point the route at another image, or remove
             its preview image, first. Checked in a bucket that can hold a preview image (one with an R2 custom domain).
+
+  /api/storage/{bucket}/media-address:
+    post:
+      summary: Signed short-lived address of one film, for a media element
+      description: >-
+        v1.49.0. A `<video>` element cannot send the dashboard's `X-Bifrost-Dashboard`
+        header, so the dashboard asks for an address of ONE film and plays it
+        from that. The address is the download of the object plus
+        `media=<token>`, bound to the bucket, the key, the object's current R2
+        version and an expiry 120 seconds ahead. A catalogue bucket only.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: >-
+            `{ success: true, data: { url, expiresAt } }`, Cache-Control:
+            no-store. `url` is a path on the dashboard origin (the download,
+            the key encoded segment by segment, plus `?media=`); `expiresAt` an
+            ISO time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [url, expiresAt]
+                    properties:
+                      url:
+                        type: string
+                      expiresAt:
+                        type: string
+                        format: date-time
+        '400':
+          description: >-
+            No or an invalid key, a bucket outside the catalogue
+            (`bifrost-backups`), or an object that is not a film (its stored
+            type, else its extension, is not video/*).
+        '404':
+          description: Bucket or object not found
+        '413':
+          description: The film is over 250 MB
+        '503':
+          description: >-
+            Storage could not be read (code `STORE_OP_FAILED`); retry.
 
   /api/storage/{bucket}/upload:
     post:
@@ -1639,6 +1775,22 @@ components:
       description: R2 object key
       schema:
         type: string
+
+    MediaAddressQuery:
+      name: media
+      in: query
+      required: false
+      description: >-
+        A signed media address token from POST
+        /api/storage/{bucket}/media-address (v1.49.0), valid 120 seconds for
+        one film at one R2 version. Accepted on GET and HEAD of the download
+        only, as the one query parameter, on a same-origin video request
+        (Sec-Fetch-Dest: video, Sec-Fetch-Site: same-origin); the admin key is
+        still required (the dashboard proxy adds it).
+      schema:
+        type: string
+        maxLength: 512
+        pattern: '^[A-Za-z0-9._-]+$'
 
     ActorQuery:
       name: actor

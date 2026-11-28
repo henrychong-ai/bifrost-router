@@ -68,7 +68,7 @@ const PAGE_POLICY =
   "frame-src 'self'__CSP_PREVIEW_ORIGINS__; frame-ancestors 'none'; form-action 'self'; " +
   "script-src 'self'; style-src 'self' 'unsafe-inline'; " +
   "font-src 'self'; img-src 'self' data: blob: https:; " +
-  "connect-src 'self'; manifest-src 'self'; worker-src 'self' blob:; " +
+  "connect-src 'self'; manifest-src 'self'; media-src 'self'; worker-src 'self' blob:; " +
   'upgrade-insecure-requests__CSP_REPORTING__';
 
 const template = readFileSync(TEMPLATE, 'utf8');
@@ -227,13 +227,19 @@ test('the /api proxy refuses a cross-site request before it adds the key', () =>
       ['default', 'origin'],
     ],
   });
-  assert.deepEqual(mapEntries(template, 'bifrost_api_refused'), {
+  assert.deepEqual(mapEntries(template, 'bifrost_dashboard_gate_refused'), {
     source: '$bifrost_api_csrf_header$bifrost_api_csrf_site$bifrost_api_csrf_origin',
     entries: [
       ['', '0'],
       ['default', '1'],
     ],
   });
+  // The final decision: the dashboard gate, or the media rule for a request
+  // with `media` (v1.49.0; pinned in full by the media-rule tests below)
+  assert.equal(
+    mapEntries(template, 'bifrost_api_refused').source,
+    '$bifrost_media_request$bifrost_dashboard_gate_refused$bifrost_media_refused',
+  );
   // The refusals are the location's first directives, the path first:
   // nothing is proxied, and no key added, before both have passed
   const body = locationBody(template, API_LOCATION).trim().split('\n');
@@ -247,6 +253,274 @@ test('the /api proxy refuses a cross-site request before it adds the key', () =>
       `return 403 '{"success":false,"error":"CROSS_SITE_REQUEST","message":"The dashboard API answers only the dashboard itself."}';`,
     ),
   );
+});
+
+// ---------------------------------------------------------------------------
+// Signed media addresses: the one exception to the /api gate (v1.49.0)
+// ---------------------------------------------------------------------------
+
+/**
+ * A map's value as nginx chooses it: an exact string first, compared without
+ * regard to case (as nginx compares exact map keys), else the first regex
+ * that matches, in order, else the default.
+ */
+function nginxMapValue(name, input) {
+  const { entries } = mapEntries(template, name);
+  const exact = entries.find(
+    ([key]) =>
+      key !== 'default' && !key.startsWith('~') && key.toLowerCase() === input.toLowerCase(),
+  );
+  if (exact) return exact[1];
+  return mapValue(template, name, input);
+}
+
+/**
+ * What the /api location answers for a request, from the template's own maps:
+ * 400 (raw path), 403 (the gate) or 'proxied' (the key is added). `headers`
+ * holds the request's own values (an absent header is ''); `host` is the host
+ * the browser asked for.
+ */
+function apiGate({ method = 'GET', target, headers = {}, host = 'dashboard.example.com' }) {
+  if (nginxMapValue('bifrost_api_path_refused', target) === '1') return 400;
+  const h = name => headers[name] ?? '';
+  const origin = nginxMapValue('bifrost_api_csrf_origin', `${h('Origin')} ${host}`);
+  const gate = nginxMapValue(
+    'bifrost_dashboard_gate_refused',
+    nginxMapValue('bifrost_api_csrf_header', h('X-Bifrost-Dashboard')) +
+      nginxMapValue('bifrost_api_csrf_site', h('Sec-Fetch-Site')) +
+      origin,
+  );
+  const media = nginxMapValue(
+    'bifrost_media_refused',
+    nginxMapValue('bifrost_media_uri_ok', target) +
+      nginxMapValue('bifrost_media_method_ok', method) +
+      nginxMapValue('bifrost_media_dest_ok', h('Sec-Fetch-Dest')) +
+      nginxMapValue('bifrost_media_site_ok', h('Sec-Fetch-Site')) +
+      origin,
+  );
+  const refused = nginxMapValue(
+    'bifrost_api_refused',
+    nginxMapValue('bifrost_media_request', target) + gate + media,
+  );
+  return refused === '0' ? 'proxied' : 403;
+}
+
+/** Assert that the /api location refuses `request` at the gate (403). */
+function refusedAtGate(request, label) {
+  assert.equal(apiGate(request), 403, label);
+}
+
+const MEDIA_TOKEN = `m1.1764316800.${'Ab0-_'.repeat(4)}.${'A'.repeat(43)}`;
+const FILM_TARGET = `/api/storage/files/objects/films/a%20b.mp4?media=${MEDIA_TOKEN}`;
+/** What a `<video>` on the dashboard sends. */
+const VIDEO_LOAD = { 'Sec-Fetch-Dest': 'video', 'Sec-Fetch-Site': 'same-origin' };
+
+test('media rule: the maps are pinned exactly', () => {
+  assert.deepEqual(mapEntries(template, 'bifrost_media_request'), {
+    source: '$request_uri',
+    entries: [
+      ['default', '0'],
+      ['~*^[^?]*\\?(?:[^&]*&)*media(?:[=&]|$)', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_media_uri_ok'), {
+    source: '$request_uri',
+    entries: [
+      ['default', '0'],
+      ['~^/api/storage/[a-z0-9-]+/objects/[^?]+\\?media=[A-Za-z0-9._-]{1,512}$', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_media_method_ok'), {
+    source: '$request_method',
+    entries: [
+      ['default', '0'],
+      ['GET', '1'],
+      ['HEAD', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_media_dest_ok'), {
+    source: '$http_sec_fetch_dest',
+    entries: [
+      ['default', '0'],
+      ['video', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_media_site_ok'), {
+    source: '$http_sec_fetch_site',
+    entries: [
+      ['default', '0'],
+      ['same-origin', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_media_refused'), {
+    source:
+      '$bifrost_media_uri_ok$bifrost_media_method_ok$bifrost_media_dest_ok$bifrost_media_site_ok$bifrost_api_csrf_origin',
+    entries: [
+      ['1111', '0'],
+      ['default', '1'],
+    ],
+  });
+  assert.deepEqual(mapEntries(template, 'bifrost_api_refused'), {
+    source: '$bifrost_media_request$bifrost_dashboard_gate_refused$bifrost_media_refused',
+    entries: [
+      ['000', '0'],
+      ['001', '0'],
+      ['100', '0'],
+      ['110', '0'],
+      ['default', '1'],
+    ],
+  });
+  // Nothing else names a map of the media rule (no second exception elsewhere)
+  const uses = template.replace(/^\s*#.*$/gm, '').match(/\$bifrost_media_[a-z_]+/g) ?? [];
+  assert.deepEqual([...new Set(uses)].toSorted(), [
+    '$bifrost_media_dest_ok',
+    '$bifrost_media_method_ok',
+    '$bifrost_media_refused',
+    '$bifrost_media_request',
+    '$bifrost_media_site_ok',
+    '$bifrost_media_uri_ok',
+  ]);
+});
+
+test('media rule: the dashboard film load passes without the dashboard header', () => {
+  for (const method of ['GET', 'HEAD']) {
+    assert.equal(apiGate({ method, target: FILM_TARGET, headers: VIDEO_LOAD }), 'proxied', method);
+  }
+  // With the dashboard's own Origin, or a key in a folder of several levels
+  assert.equal(
+    apiGate({
+      target: FILM_TARGET,
+      headers: { ...VIDEO_LOAD, Origin: 'https://dashboard.example.com' },
+    }),
+    'proxied',
+  );
+  assert.equal(
+    apiGate({
+      target: `/api/storage/files-user1/objects/a/b/c%23d.webm?media=${MEDIA_TOKEN}`,
+      headers: VIDEO_LOAD,
+    }),
+    'proxied',
+  );
+});
+
+test('media rule: a request that widens it in any one way is refused', () => {
+  // Another method
+  for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+    refusedAtGate({ method, target: FILM_TARGET, headers: VIDEO_LOAD }, method);
+  }
+  // Another path
+  for (const target of [
+    `/api/storage/files/meta/films/a.mp4?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/purge-cache/films/a.mp4?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/objects?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/objects/?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/media-address?media=${MEDIA_TOKEN}`,
+    `/api/storage/Files/objects/a.mp4?media=${MEDIA_TOKEN}`,
+    `/api/routes?media=${MEDIA_TOKEN}`,
+    `/api/feedback/x/attachment/y?media=${MEDIA_TOKEN}`,
+    `/api/backups/health?media=${MEDIA_TOKEN}`,
+  ]) {
+    refusedAtGate({ target, headers: VIDEO_LOAD }, target);
+  }
+  // Another query: a second parameter, two addresses, no value, another
+  // spelling, characters a token never holds, an over-long token
+  for (const query of [
+    `media=${MEDIA_TOKEN}&domain=links.example.com`,
+    `domain=x&media=${MEDIA_TOKEN}`,
+    `media=${MEDIA_TOKEN}&media=${MEDIA_TOKEN}`,
+    'media=',
+    'media',
+    `MEDIA=${MEDIA_TOKEN}`,
+    `Media=${MEDIA_TOKEN}`,
+    `media=${MEDIA_TOKEN}%26x=1`,
+    `media=${MEDIA_TOKEN};x=1`,
+    `media=${MEDIA_TOKEN}+x`,
+    `media=${'A'.repeat(513)}`,
+  ]) {
+    refusedAtGate(
+      { target: `/api/storage/files/objects/a.mp4?${query}`, headers: VIDEO_LOAD },
+      query,
+    );
+  }
+  // Missing or other fetch metadata, or a foreign Origin
+  for (const headers of [
+    {},
+    { 'Sec-Fetch-Dest': 'video' },
+    { 'Sec-Fetch-Site': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'empty', 'Sec-Fetch-Site': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'document', 'Sec-Fetch-Site': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'audio', 'Sec-Fetch-Site': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'image', 'Sec-Fetch-Site': 'same-origin' },
+    { 'Sec-Fetch-Dest': 'video', 'Sec-Fetch-Site': 'same-site' },
+    { 'Sec-Fetch-Dest': 'video', 'Sec-Fetch-Site': 'cross-site' },
+    { 'Sec-Fetch-Dest': 'video', 'Sec-Fetch-Site': 'none' },
+    { ...VIDEO_LOAD, Origin: 'https://evil.example' },
+  ]) {
+    refusedAtGate({ target: FILM_TARGET, headers }, JSON.stringify(headers));
+  }
+  // With `media`, the dashboard header no longer admits anything: a fetch()
+  // by a dashboard script (Sec-Fetch-Dest: empty) is refused like any other
+  const dashboardFetch = {
+    'X-Bifrost-Dashboard': '1',
+    'Sec-Fetch-Dest': 'empty',
+    'Sec-Fetch-Site': 'same-origin',
+  };
+  refusedAtGate({ target: FILM_TARGET, headers: dashboardFetch }, 'dashboard fetch with media');
+  refusedAtGate(
+    { target: `/api/routes?media=${MEDIA_TOKEN}`, headers: { ...dashboardFetch, ...VIDEO_LOAD } },
+    'dashboard header on another path',
+  );
+  refusedAtGate(
+    { target: '/api/storage/files/objects/a.mp4?MEDIA=1&x=2', headers: dashboardFetch },
+    'any spelling of media is judged by the media rule',
+  );
+  // The path checks still run first (400), whatever the media rule says
+  for (const target of [
+    `/api/storage/files/objects/a%2Fb.mp4?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/objects/a/%2e%2e/b.mp4?media=${MEDIA_TOKEN}`,
+    `/api/storage/files/objects//a.mp4?media=${MEDIA_TOKEN}`,
+  ]) {
+    assert.equal(apiGate({ target, headers: VIDEO_LOAD }), 400, target);
+  }
+});
+
+test('media rule: every request without media keeps the dashboard gate', () => {
+  for (const target of [
+    '/api/routes?domain=example.com',
+    '/api/storage/files/objects/films/a.mp4',
+    '/api/storage/files/objects/films/a.mp4?mediax=1',
+    '/api/storage/files/objects/films/a.mp4?x=media',
+    '/api/storage/files/objects/media=films/a.mp4',
+  ]) {
+    assert.equal(apiGate({ target, headers: VIDEO_LOAD }), 403, target);
+    assert.equal(
+      apiGate({ target, headers: { 'X-Bifrost-Dashboard': '1', 'Sec-Fetch-Site': 'same-origin' } }),
+      'proxied',
+      target,
+    );
+    assert.equal(apiGate({ target, headers: { 'X-Bifrost-Dashboard': '1' } }), 'proxied', target);
+    assert.equal(
+      apiGate({ target, headers: { 'X-Bifrost-Dashboard': '1', 'Sec-Fetch-Site': 'cross-site' } }),
+      403,
+      target,
+    );
+  }
+});
+
+test('media rule: the config forwards Range, If-Range and fetch metadata and applies no range of its own', () => {
+  const body = locationBody(template, API_LOCATION);
+  const directives = template.replace(/^\s*#.*$/gm, '');
+  assert.doesNotMatch(directives, /proxy_pass_request_headers\s+off/);
+  assert.doesNotMatch(directives, /proxy_set_header\s+(?:Range|If-Range|Sec-Fetch-[A-Za-z]+)\b/i);
+  assert.doesNotMatch(
+    directives,
+    /proxy_force_ranges|proxy_cache\b|max_ranges|proxy_buffering\s+off/,
+  );
+  assert.ok(body.includes('proxy_max_temp_file_size 0;'));
+  const gzipTypes = /gzip_types ([^;]+);/.exec(directives)?.[1] ?? '';
+  assert.doesNotMatch(gzipTypes, /video|octet-stream/);
+  // The page policy admits same-origin media and no blob: film
+  assert.equal(directive(pagePolicy(template), 'media-src'), "'self'");
 });
 
 /** The path-refusal map's answer for a raw request URI (1 refused). */

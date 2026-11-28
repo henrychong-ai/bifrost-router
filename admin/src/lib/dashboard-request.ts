@@ -43,13 +43,103 @@ export function crossSiteRefusal(headers: DashboardRequestHeaders): CrossSiteRef
   }
   const site = single(headers['sec-fetch-site']);
   if (site !== undefined && site !== '' && site !== 'same-origin') return 'site';
+  return foreignOrigin(headers) ? 'origin' : null;
+}
+
+/**
+ * Whether the request names an `Origin` whose host is not this request's
+ * `Host` (no `Origin` passes), as nginx's `$bifrost_api_csrf_origin`.
+ */
+function foreignOrigin(headers: DashboardRequestHeaders): boolean {
   const origin = single(headers['origin']);
-  if (origin !== undefined && origin !== '') {
-    const host = single(headers['host']) ?? '';
-    const match = /^https?:\/\/([^/\s]+)$/i.exec(origin);
-    if (!match || host === '' || match[1]?.toLowerCase() !== host.toLowerCase()) return 'origin';
+  if (origin === undefined || origin === '') return false;
+  const host = single(headers['host']) ?? '';
+  const match = /^https?:\/\/([^/\s]+)$/i.exec(origin);
+  return !match || host === '' || match[1]?.toLowerCase() !== host.toLowerCase();
+}
+
+/**
+ * A request the media rule judges (v1.49.0): its query has a parameter named
+ * `media`, in any letter case. The same expression as nginx's
+ * `$bifrost_media_request` map (`dashboard-request.test.ts` compares them).
+ */
+export const MEDIA_REQUEST_TARGET = /^[^?]*\?(?:[^&]*&)*media(?:[=&]|$)/i;
+
+/**
+ * The one target the media rule admits: the storage download of a
+ * bucket-shaped name whose whole query is one `media=<token>`. The same
+ * expression as nginx's `$bifrost_media_uri_ok` map; the image maker checks
+ * an issued address against it too.
+ */
+export const MEDIA_ADDRESS_TARGET =
+  /^\/api\/storage\/[a-z0-9-]+\/objects\/[^?]+\?media=[A-Za-z0-9._-]{1,512}$/;
+
+/**
+ * Whether a request with `media` passes the media rule (v1.49.0, the one
+ * exception to the dashboard header, as in admin/nginx.conf.template): a GET
+ * or HEAD of {@link MEDIA_ADDRESS_TARGET}, loaded by the browser as a video
+ * from the dashboard's own origin (`Sec-Fetch-Dest: video`,
+ * `Sec-Fetch-Site: same-origin`), naming no other Origin. nginx compares the
+ * two fetch-metadata values without regard to case and this compares them
+ * exactly, so this is never wider; the Worker compares them exactly too.
+ */
+export function isMediaAddressLoad(
+  method: string,
+  rawTarget: string,
+  headers: DashboardRequestHeaders,
+): boolean {
+  if (method !== 'GET' && method !== 'HEAD') return false;
+  if (!MEDIA_ADDRESS_TARGET.test(rawTarget)) return false;
+  if (single(headers['sec-fetch-dest']) !== 'video') return false;
+  if (single(headers['sec-fetch-site']) !== 'same-origin') return false;
+  return !foreignOrigin(headers);
+}
+
+/**
+ * nginx's path hygiene for the key-adding proxy (`$bifrost_api_path_refused`,
+ * the same two expressions, compared by `dashboard-request.test.ts`): a raw
+ * path holding an encoded slash, dot or backslash, or `//`, is refused; and
+ * the whole raw target must be `/api/` followed only by RFC 3986 path and
+ * query characters, which refuses a raw `#` (a URL parser ends the path there
+ * and forwards only what comes before it), a backslash and anything a
+ * browser would have encoded.
+ */
+export const API_PATH_REFUSED_TARGET = /^[^?]*(?:%2f|%2e|%5c|\/\/)/i;
+export const API_PATH_ALLOWED_TARGET =
+  /^\/api\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*(?:\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*)?$/;
+
+/** Whether nginx would refuse this raw /api target with 400 `BAD_API_PATH`. */
+export function apiPathRefused(rawTarget: string): boolean {
+  return API_PATH_REFUSED_TARGET.test(rawTarget) || !API_PATH_ALLOWED_TARGET.test(rawTarget);
+}
+
+/** The body of a refused path, as nginx answers it (400). */
+export const BAD_API_PATH_BODY = JSON.stringify({
+  success: false,
+  error: 'BAD_API_PATH',
+  message:
+    'The API path must start with /api/ and hold only URL path and query characters, no encoded slash, dot or backslash, and no empty segment.',
+});
+
+/**
+ * The refusal for a request to the key-adding proxy, or null to forward it,
+ * in nginx's order: the path hygiene first (`path`, 400), before any
+ * exception, so a raw target the media expressions would admit but the dev
+ * proxy would forward differently (a raw `#`, after which a URL parser drops
+ * the query) is refused; then a request with a `media` parameter is judged by
+ * the media rule alone (v1.49.0, as nginx's `$bifrost_api_refused`), the
+ * dashboard header notwithstanding; any other by {@link crossSiteRefusal}.
+ */
+export function apiRequestRefusal(
+  method: string,
+  rawTarget: string,
+  headers: DashboardRequestHeaders,
+): CrossSiteRefusal | 'media' | 'path' | null {
+  if (apiPathRefused(rawTarget)) return 'path';
+  if (MEDIA_REQUEST_TARGET.test(rawTarget)) {
+    return isMediaAddressLoad(method, rawTarget, headers) ? null : 'media';
   }
-  return null;
+  return crossSiteRefusal(headers);
 }
 
 /** The body of a refused request, as nginx answers it. */

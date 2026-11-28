@@ -10,7 +10,7 @@ import { HTTPException } from 'hono/http-exception';
  */
 export class CodedHTTPException extends HTTPException {
   constructor(
-    status: 400 | 404 | 409 | 415,
+    status: 400 | 403 | 404 | 409 | 415 | 503,
     readonly code: string,
     message: string,
   ) {

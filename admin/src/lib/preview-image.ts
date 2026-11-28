@@ -1,11 +1,12 @@
 /**
- * Making a link-preview image in the browser (v1.49.0): the pure parts. An image, or the first page of a PDF (`preview-image-pdf.ts`),
+ * Making a link-preview image in the browser (v1.49.0): the pure parts. A
+ * frame of the route's film (played from a signed address, never
+ * downloaded), an image, or the first page of a PDF (`preview-image-pdf.ts`),
  * is drawn onto a 1200 x 630 canvas, letterboxed on the domain's background
  * colour (never stretched, never cropped), exported as a JPEG within the
  * preview image limit and uploaded under a `previews/` key that carries a
  * short hash of its bytes, so a new image never overwrites an old one.
  *
- * Films are not supported yet: the maker meets one with one fixed message.
  *
  * The browser glue (canvas, `toBlob`) is in `preview-image-canvas.ts`; no
  * Cloudflare product is involved.
@@ -30,9 +31,11 @@ export const PREVIEW_MAKER_TEXT = {
   localPdf:
     "A PDF can't be used as a local image. Choose an image file, or make the PDF the route's file and use Create image from file.",
   localVideo:
-    "A video can't be used as a local image. Choose an image file, or take a still from the video with another app and use that.",
-  filmUnsupported:
-    "Images can't be made from films yet. Take a still from the film with another app and use Use a local image.",
+    "A video can't be used as a local image. Choose an image file, or make the video the route's file and use Create image from file.",
+  videoUnreadable:
+    'The browser could not play this video. Try another moment, or choose a local image.',
+  filmRefused:
+    'The storage API would not open this video for the browser. Try again, or choose a local image.',
   pdfPassword:
     'This PDF is protected with a password, so its first page cannot be drawn. Choose a local image instead.',
   pdfDamaged: 'This PDF could not be read; the file may be damaged. Choose a local image instead.',
@@ -43,7 +46,7 @@ export const PREVIEW_MAKER_TEXT = {
   pdfUnsupportedBrowser:
     'This browser cannot draw PDF pages. Update it, or use a current Chrome, Edge, Firefox or Safari, or choose a local image.',
   pdfFailed: 'The first page of this PDF could not be drawn. Choose a local image instead.',
-  unsupported: 'This file is not an image or a PDF. Choose a local image instead.',
+  unsupported: 'This file is not a video, an image or a PDF. Choose a local image instead.',
   tooLargeSource: 'This file is too large to open in the browser. Choose a local image instead.',
   tooLargeImage: `The image could not be made smaller than ${PREVIEW_IMAGE_MAX_KB} KB. Try a simpler image.`,
   chooseBucket: 'Choose a bucket for the image.',
@@ -248,14 +251,16 @@ export function previewBackgroundFor(host: string): string {
   );
 }
 
-/** What a source can be drawn from: a film (refused here), an image, a PDF page. */
+/** What a source can be drawn from: a film's frame, an image, a PDF page. */
 export type PreviewSourceKind = 'video' | 'image' | 'pdf';
 
 /**
  * The kind of a source by its content type (or its key's type), or null.
  * The type is read as unvalidated data: one that is not text is no type,
  * through the shared `storedContentTypeOf` guard, so the key decides. A
- * film is judged by the shared `mediaVideoType` rule.
+ * film is judged by the shared `mediaVideoType` rule, the rule the Worker
+ * issues and serves a media address by, so the maker never asks for an
+ * address the Worker refuses.
  */
 export function previewSourceKind(contentType: unknown, key = ''): PreviewSourceKind | null {
   const stored = storedContentTypeOf(contentType);
@@ -273,27 +278,34 @@ export function previewSourceKind(contentType: unknown, key = ''): PreviewSource
 
 /**
  * The one decision on whether a source may be opened, and as what: its kind
- * first, then its size. A film gets the film message whatever its size (the
- * one line to change when films are supported), a kind with no picture gets `unsupported`, then a size the check
- * cannot trust gets `failed` and one past PREVIEW_SOURCE_MAX_BYTES
- * `tooLargeSource`. `local` is a file picked on this computer: a PDF there
- * is refused (only the route's own PDF is drawn).
+ * first, then its size. A kind with no picture gets `unsupported`; a size the
+ * check cannot trust gets `failed` and one past PREVIEW_SOURCE_MAX_BYTES
+ * `tooLargeSource` (for a film, the same limit the Worker's media address
+ * has). `local` is a file picked on this computer: a film or a PDF there is
+ * refused (only the route's own film or PDF is drawn).
  */
 export function previewSourceDecision(
   contentType: unknown,
   key: string,
   size: unknown,
   { local = false }: { local?: boolean } = {},
-): { kind: 'image' | 'pdf' } | { refusal: PreviewMakerText } {
+): { kind: PreviewSourceKind } | { refusal: PreviewMakerText } {
   const kind = previewSourceKind(contentType, key);
-  if (kind === 'video') {
-    return { refusal: local ? PREVIEW_MAKER_TEXT.localVideo : PREVIEW_MAKER_TEXT.filmUnsupported };
-  }
   if (kind === null) return { refusal: PREVIEW_MAKER_TEXT.unsupported };
+  if (kind === 'video' && local) return { refusal: PREVIEW_MAKER_TEXT.localVideo };
   if (kind === 'pdf' && local) return { refusal: PREVIEW_MAKER_TEXT.localPdf };
   if (!knownSize(size)) return { refusal: PREVIEW_MAKER_TEXT.failed };
   if (size > PREVIEW_SOURCE_MAX_BYTES) return { refusal: PREVIEW_MAKER_TEXT.tooLargeSource };
   return { kind };
+}
+
+/**
+ * A typed film moment as seconds: a finite number of at least 0, else 0. A
+ * decimal comma counts as a decimal point (`2,5` is 2.5).
+ */
+export function momentSeconds(typed: string): number {
+  const value = Number(typed.trim().replace(',', '.'));
+  return Number.isFinite(value) && value > 0 ? value : 0;
 }
 
 /** An entity tag without its weak prefix and quotes, for comparing two forms of it. */
@@ -303,8 +315,9 @@ function bareEntityTag(tag: string): string {
 
 /**
  * Whether the download's answer is the object the details described, read from its headers before its body: the same kind by
- * its own `Content-Type` (a film or a file of no picture is refused whatever
- * the details said), a `Content-Length` within the limit and equal to the
+ * its own `Content-Type` (a file of no picture is refused, and a film answer
+ * to an image or PDF download is a changed file: films are never
+ * downloaded), a `Content-Length` within the limit and equal to the
  * stored size, and the stored entity tag. A header the answer leaves out is
  * not compared (the streamed byte count still bounds the body). Returns the
  * fixed text to show, or null when the answer may be read.
@@ -344,6 +357,12 @@ export function previewSourceAnswerProblem(
  * - `source`, reading the route's file (its details or its bytes): 404 is the
  *   missing file; anything else (a 400, the dashboard gate's 403, a 5xx) is
  *   the generic `failed`.
+ * - `film`, asking for a film's media address (v1.49.0): 404 is the missing
+ *   file, 413 a film too large to open; 400 (the file is no longer a film,
+ *   or its bucket takes no addresses) and 403 (the dashboard gate) are
+ *   `filmRefused`; anything else is `failed`. A refused film load itself has
+ *   no status the page can read: it is `videoUnreadable`
+ *   (`preview-image-canvas.ts`).
  * - `upload`, storing the made image: the two 409s keep their texts (an image
  *   in use; the "object exists" conflict, whose same-image reuse the maker
  *   tries first); 403 and 404 (a read-only bucket, a bucket the Worker does
@@ -351,12 +370,18 @@ export function previewSourceAnswerProblem(
  *   else is `failed`.
  */
 export function apiRefusalText(
-  request: 'source' | 'upload',
+  request: 'source' | 'film' | 'upload',
   status: number,
   code: string | undefined,
 ): PreviewMakerText {
   if (request === 'source') {
     return status === 404 ? PREVIEW_MAKER_TEXT.missingFile : PREVIEW_MAKER_TEXT.failed;
+  }
+  if (request === 'film') {
+    if (status === 404) return PREVIEW_MAKER_TEXT.missingFile;
+    if (status === 413) return PREVIEW_MAKER_TEXT.tooLargeSource;
+    if (status === 400 || status === 403) return PREVIEW_MAKER_TEXT.filmRefused;
+    return PREVIEW_MAKER_TEXT.failed;
   }
   if (status === 409 && code === 'STORE_PREVIEW_IMAGE_IN_USE') return PREVIEW_MAKER_TEXT.imageInUse;
   if (status === 409 && code === 'STORE_OBJECT_EXISTS') return PREVIEW_MAKER_TEXT.conflict;

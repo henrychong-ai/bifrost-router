@@ -287,8 +287,22 @@ export type AppEnv = {
      * unified traffic row is classed `automation`.
      */
     linkPreviewPlatform?: string;
+    /**
+     * The one film a signed media address lets the storage download serve
+     * (v1.49.0), set by the media-address check in `src/routes/admin.ts` once
+     * the address has verified. The download then serves only that bucket,
+     * key and R2 version.
+     */
+    mediaGrant?: MediaGrant;
   };
 };
+
+/** What a verified media address allows: one object at one R2 version (v1.49.0). */
+export interface MediaGrant {
+  bucket: string;
+  key: string;
+  version: string;
+}
 
 /**
  * Route types supported by the router

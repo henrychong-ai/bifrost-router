@@ -90,6 +90,14 @@ service = "your-site-worker"
 
 [observability]
 enabled = true
+# v1.49.0: query strings are removed from request URLs in this Worker's
+# invocation logs and traces (Wrangler schema
+# `observability.redact_query_string`), so a signed media address's `?media=`
+# token never reaches them. It hides every query string in those logs, not
+# only this one. [observability] is inherited by [env.dev] (AGENTS.md ->
+# wrangler.toml Environment Inheritance), so development gets it too;
+# test/observability-config.test.ts reads both environments.
+redact_query_string = true
 [observability.logs]
 enabled = true
 head_sampling_rate = 1

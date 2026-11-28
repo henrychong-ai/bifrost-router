@@ -6,8 +6,9 @@
 import { isInternalHeader } from '@bifrost/shared';
 import type { ProxyOptions } from 'vite';
 import {
+  apiRequestRefusal,
+  BAD_API_PATH_BODY,
   CROSS_SITE_REFUSAL_BODY,
-  crossSiteRefusal,
   type DashboardRequestHeaders,
 } from './src/lib/dashboard-request';
 
@@ -21,6 +22,7 @@ export const DEV_API_PATH = /^\/api\//;
 
 /** The parts of a Node request and response the dev-server guard uses. */
 export interface GuardRequest {
+  method?: string | undefined;
   url?: string | undefined;
   headers: DashboardRequestHeaders;
 }
@@ -33,15 +35,22 @@ export interface GuardResponse {
 /**
  * The dev server's cross-site refusal for /api (`vite.config.ts`), the rule
  * nginx applies in the containers: the dev proxy adds the admin key, so it
- * forwards only the dashboard's own requests. Registered in configureServer,
- * so it runs before Vite's proxy.
+ * forwards only the dashboard's own requests, and a request with `media` only
+ * as a signed film load (v1.49.0, the media rule), after nginx's path
+ * hygiene (400). Registered in
+ * configureServer, so it runs before Vite's proxy.
  */
 export function dashboardApiGuard() {
   return (req: GuardRequest, res: GuardResponse, next: () => void): void => {
-    if (DEV_API_PATH.test(req.url ?? '') && crossSiteRefusal(req.headers) !== null) {
-      res.statusCode = 403;
+    const url = req.url ?? '';
+    const refusal = DEV_API_PATH.test(url)
+      ? apiRequestRefusal(req.method ?? '', url, req.headers)
+      : null;
+    if (refusal !== null) {
+      // nginx's answers: 400 for the path, 403 for the gate
+      res.statusCode = refusal === 'path' ? 400 : 403;
       res.setHeader('Content-Type', 'application/json');
-      res.end(CROSS_SITE_REFUSAL_BODY);
+      res.end(refusal === 'path' ? BAD_API_PATH_BODY : CROSS_SITE_REFUSAL_BODY);
       return;
     }
     next();

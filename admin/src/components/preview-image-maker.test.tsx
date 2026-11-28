@@ -3,8 +3,10 @@
 /**
  * "Create image from file" (v1.49.0), under the test custom-domain map
  * (`preview-buckets.fixture.ts`: `assets` and `files` may hold an image).
- * A film gets the one film refusal; one admin key writes every preview image
- * bucket, so the bucket list is the same for everyone. The storage API and the canvas half are stubbed
+ * A route's film is played from a signed address (never downloaded), with
+ * the fresh-address retry and the address kept out of logs and the page; one
+ * admin key writes every preview image bucket, so the bucket list is the same
+ * for everyone. The storage API and the canvas half are stubbed
  * (happy-dom has no canvas); what is checked is what the operator sees and
  * what is uploaded and filled in.
  */
@@ -29,6 +31,11 @@ const mocks = vi.hoisted(() => ({
   upload:
     vi.fn<(bucket: string, file: File, key: string, options?: UploadOptions) => Promise<unknown>>(),
   image: vi.fn<(blob: Blob, background: string) => Promise<unknown>>(),
+  mediaAddress: vi.fn<(bucket: string, key: string, signal?: AbortSignal) => Promise<string>>(),
+  video:
+    vi.fn<
+      (src: string, seconds: number, background: string, signal?: AbortSignal) => Promise<unknown>
+    >(),
   jpeg: vi.fn<(canvas: unknown) => Promise<unknown>>(),
 }));
 
@@ -38,6 +45,7 @@ vi.mock('@/lib/api-client', () => ({
       getObjectMeta: mocks.meta,
       downloadObject: mocks.download,
       uploadObject: mocks.upload,
+      mediaAddress: mocks.mediaAddress,
     },
   },
 }));
@@ -52,10 +60,12 @@ vi.mock('@/lib/preview-image-pdf-loader', () => ({
 vi.mock('@/lib/preview-image-canvas', () => ({
   imagePreviewCanvas: mocks.image,
   previewJpeg: mocks.jpeg,
+  videoPreviewCanvas: mocks.video,
 }));
 
 import { usePreviewBuckets } from '@/lib/preview-buckets.fixture';
 import {
+  momentSeconds,
   PREVIEW_MAKER_TEXT,
   PREVIEW_SOURCE_DETAILS_TIMEOUT_MS,
   PREVIEW_SOURCE_DOWNLOAD_TIMEOUT_MS,
@@ -101,6 +111,12 @@ beforeEach(() => {
   mocks.image.mockResolvedValue(canvas);
   mocks.jpeg.mockResolvedValue({ blob: jpeg, quality: 0.9 });
   mocks.upload.mockImplementation(async (_bucket, _file, key) => ({ key }));
+  let issued = 0;
+  mocks.mediaAddress.mockImplementation(async () => {
+    issued += 1;
+    return `/api/storage/assets/objects/films/a.mp4?media=m1.1.ADDRESS${issued}.MAC`;
+  });
+  mocks.video.mockResolvedValue({ canvas, duration: 42.5 });
 });
 
 afterEach(async () => {
@@ -197,6 +213,18 @@ const untilShown = async (shown: () => boolean, limitMs = 4000) => {
     });
   }
 };
+/** Type `value` into the moment box, as a person would. */
+const typeMoment = async (value: string) => {
+  const moment = document.getElementById('previewFrameSeconds') as HTMLInputElement;
+  await act(async () => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    setter?.call(moment, value);
+    moment.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+const momentBox = () =>
+  (document.getElementById('previewFrameSeconds') as HTMLInputElement | null)?.value ?? null;
+
 const madeImage = () => document.querySelector('img')?.getAttribute('src') ?? null;
 /** Waits until the alert shows exactly `text` (never any alert, never the last case's). */
 const untilAlert = (text: string) => untilShown(() => alertText() === text);
@@ -364,25 +392,248 @@ describe('PreviewImageMaker', () => {
     expect(loadPdfRenderer).not.toHaveBeenCalled();
   });
 
-  // Films are not supported yet, so a route's film gets one fixed message
-  it.each([
-    ['a stored film type', { size: 10, httpMetadata: { contentType: 'video/mp4' } }, 'a.bin'],
-    ['a film key with no stored type', { size: 10 }, 'films/a.webm'],
-    [
-      'an over-large film',
-      { size: 300_000_000, httpMetadata: { contentType: 'video/mp4' } },
-      'a.mp4',
-    ],
-  ])('%s is refused with the film message; nothing is downloaded', async (_label, meta, key) => {
-    mocks.meta.mockResolvedValue(meta);
-    await render({ file: { bucket: 'assets', key } });
-    await click('Create image from file');
-    await untilShown(() => alertText() !== null);
-    // Kind before size: a film is a film whatever its size
-    expect(alertText()).toBe(PREVIEW_MAKER_TEXT.filmUnsupported);
-    expect(mocks.download).not.toHaveBeenCalled();
-    expect(mocks.image).not.toHaveBeenCalled();
-    expect(loadPdfRenderer).not.toHaveBeenCalled();
+  // v1.49.0: a route's film is played from a signed address, never downloaded
+  describe("a route's film", () => {
+    const filmMeta = { size: 10, httpMetadata: { contentType: 'video/mp4' } };
+    const film = { bucket: 'assets', key: 'films/a.mp4' };
+
+    it.each([
+      ['a stored film type', filmMeta, 'a.bin'],
+      ['a film key with no stored type', { size: 10 }, 'films/a.webm'],
+    ])('%s is played from a fresh address at moment 0', async (_label, meta, key) => {
+      mocks.meta.mockResolvedValue(meta);
+      await render({ file: { bucket: 'assets', key } });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null || alertText() !== null);
+      expect(alertText()).toBeNull();
+      expect(madeImage()).toBe('blob:made');
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(1);
+      expect(mocks.mediaAddress.mock.calls[0]?.slice(0, 2)).toEqual(['assets', key]);
+      expect(mocks.mediaAddress.mock.calls[0]?.[2]).toBeInstanceOf(AbortSignal);
+      const [src, seconds, background, signal] = mocks.video.mock.calls[0] ?? [];
+      expect(src).toBe('/api/storage/assets/objects/films/a.mp4?media=m1.1.ADDRESS1.MAC');
+      expect(seconds).toBe(0);
+      expect(background).toBe('#FFFFFF');
+      expect(signal).toBeInstanceOf(AbortSignal);
+      expect(mocks.download).not.toHaveBeenCalled();
+      expect(mocks.image).not.toHaveBeenCalled();
+      expect(loadPdfRenderer).not.toHaveBeenCalled();
+    });
+
+    it('an over-large film is refused by its size; no address is asked for', async () => {
+      mocks.meta.mockResolvedValue({
+        size: 300_000_000,
+        httpMetadata: { contentType: 'video/mp4' },
+      });
+      await render({ file: film });
+      await click('Create image from file');
+      await untilAlert(PREVIEW_MAKER_TEXT.tooLargeSource);
+      expect(mocks.mediaAddress).not.toHaveBeenCalled();
+      expect(mocks.video).not.toHaveBeenCalled();
+    });
+
+    it('each moment drawn asks for a fresh address, with the typed seconds', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null);
+      const moment = document.getElementById('previewFrameSeconds') as HTMLInputElement;
+      expect(document.body.textContent).toContain('up to 42');
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+        setter?.call(moment, '12.5');
+        moment.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      await click('Use this moment', () => mocks.video.mock.calls.length === 2);
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(2);
+      expect(mocks.video.mock.calls[1]?.[0]).toMatch(/ADDRESS2/);
+      expect(mocks.video.mock.calls[1]?.[1]).toBe(12.5);
+    });
+
+    it('a failed moment keeps the image and the moment box, with the text beside it', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null);
+      mocks.video.mockRejectedValue(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable));
+      await typeMoment('7');
+      await click('Use this moment', () => mocks.video.mock.calls.length === 3);
+      await untilAlert(PREVIEW_MAKER_TEXT.videoUnreadable);
+      // The last made image and the button are still there, and the box shows
+      // the moment of the image that is kept (0), not the one that failed:
+      // an upload stores the image shown
+      expect(madeImage()).toBe('blob:made');
+      expect(momentBox()).toBe('0');
+      expect(button('Use this moment').disabled).toBe(false);
+      expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+      // And another moment can be typed and drawn
+      mocks.video.mockResolvedValue({ canvas, duration: 42.5 });
+      await typeMoment('3');
+      await click('Use this moment', () => mocks.video.mock.calls.length === 4);
+      await untilShown(() => alertText() === null);
+      expect(mocks.video.mock.calls[3]?.[1]).toBe(3);
+      expect(madeImage()).toBe('blob:made');
+      // The image is now the one at 3 s: a later failed redraw goes back to 3
+      mocks.video.mockRejectedValue(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable));
+      await typeMoment('9');
+      await click('Use this moment', () => mocks.video.mock.calls.length === 6);
+      await untilAlert(PREVIEW_MAKER_TEXT.videoUnreadable);
+      expect(momentBox()).toBe('3');
+    });
+
+    it('a fresh Create after a typed moment draws moment 0 and shows it', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null);
+      await typeMoment('12');
+      await click('Create image from file', () => mocks.video.mock.calls.length === 2);
+      await untilShown(() => momentBox() === '0');
+      expect(mocks.video.mock.calls[1]?.[1]).toBe(0);
+    });
+
+    it('a decimal comma is a decimal point in the moment box', async () => {
+      expect(momentSeconds('2,5')).toBe(2.5);
+      expect(momentSeconds(' 2.5 ')).toBe(2.5);
+      expect(momentSeconds('-3')).toBe(0);
+      expect(momentSeconds('soon')).toBe(0);
+      mocks.meta.mockResolvedValue(filmMeta);
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null);
+      await typeMoment('2,5');
+      await click('Use this moment', () => mocks.video.mock.calls.length === 2);
+      expect(mocks.video.mock.calls[1]?.[1]).toBe(2.5);
+    });
+
+    it('a load error is tried once more with a fresh address, then shown', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.video.mockRejectedValue(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable));
+      await render({ file: film });
+      await click('Create image from file');
+      await untilAlert(PREVIEW_MAKER_TEXT.videoUnreadable);
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(2);
+      expect(mocks.video.mock.calls.map(call => call[0])).toEqual([
+        '/api/storage/assets/objects/films/a.mp4?media=m1.1.ADDRESS1.MAC',
+        '/api/storage/assets/objects/films/a.mp4?media=m1.1.ADDRESS2.MAC',
+      ]);
+    });
+
+    it('a second attempt that plays makes the image', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.video
+        .mockRejectedValueOnce(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable))
+        .mockResolvedValueOnce({ canvas, duration: 3 });
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null || alertText() !== null);
+      expect(alertText()).toBeNull();
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(2);
+    });
+
+    it('a frame with no picture is not tried again', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.video.mockRejectedValue(new PreviewMakerError(PREVIEW_MAKER_TEXT.noPicture));
+      await render({ file: film });
+      await click('Create image from file');
+      await untilAlert(PREVIEW_MAKER_TEXT.noPicture);
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [404, undefined, PREVIEW_MAKER_TEXT.missingFile],
+      [413, undefined, PREVIEW_MAKER_TEXT.tooLargeSource],
+      [400, undefined, PREVIEW_MAKER_TEXT.filmRefused],
+      [403, 'AUTH_MEDIA_ADDRESS_INVALID', PREVIEW_MAKER_TEXT.filmRefused],
+      [500, undefined, PREVIEW_MAKER_TEXT.failed],
+    ])(
+      'a refused address request (%i) shows its film text; nothing is played',
+      async (status, code, text) => {
+        mocks.meta.mockResolvedValue(filmMeta);
+        mocks.mediaAddress.mockRejectedValue(
+          new ApiError(
+            status,
+            'Object not found: films/a.mp4 in assets',
+            undefined,
+            code ? { code } : {},
+          ),
+        );
+        await render({ file: film });
+        await click('Create image from file');
+        await untilAlert(text);
+        expect(document.body.textContent).not.toContain('films/a.mp4');
+        expect(mocks.video).not.toHaveBeenCalled();
+      },
+    );
+
+    it('an address answer of another shape is the generic failure', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.mediaAddress.mockRejectedValue(new MalformedAnswerError());
+      await render({ file: film });
+      await click('Create image from file');
+      await untilAlert(PREVIEW_MAKER_TEXT.failed);
+      expect(mocks.video).not.toHaveBeenCalled();
+    });
+
+    it('never writes the address to the console or the page, played or failed', async () => {
+      const logged: string[] = [];
+      for (const method of ['error', 'warn', 'log', 'info', 'debug'] as const) {
+        vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+          logged.push(args.map(String).join(' '));
+        });
+      }
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.video
+        .mockResolvedValueOnce({ canvas, duration: 3 })
+        .mockRejectedValue(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable));
+      await render({ file: film });
+      await click('Create image from file');
+      await untilShown(() => madeImage() !== null);
+      await click('Use this moment');
+      await untilAlert(PREVIEW_MAKER_TEXT.videoUnreadable);
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(3);
+      expect(logged.join('\n')).not.toContain('media=');
+      expect(logged.join('\n')).not.toContain('ADDRESS');
+      expect(document.body.innerHTML).not.toContain('media=');
+    });
+
+    it('closing the form while the film loads ends the load and fills nothing', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      let seen: AbortSignal | undefined;
+      mocks.video.mockImplementation(
+        (_src, _s, _b, signal) =>
+          new Promise((_resolve, reject) => {
+            seen = signal;
+            signal?.addEventListener('abort', () =>
+              reject(new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable)),
+            );
+          }),
+      );
+      const onCreated = await render({ file: film });
+      await click('Create image from file', () => mocks.video.mock.calls.length === 1);
+      await act(async () => {
+        root?.unmount();
+      });
+      root = undefined;
+      await turn();
+      expect(seen?.aborted).toBe(true);
+      // An aborted load is not tried again
+      expect(mocks.mediaAddress).toHaveBeenCalledTimes(1);
+      expect(onCreated).not.toHaveBeenCalled();
+    });
+
+    it('a local film is refused with its own text; no address is asked for', async () => {
+      await render();
+      const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+      const chosen = new File([new Uint8Array([1])], 'clip.mp4', { type: 'video/mp4' });
+      Object.defineProperty(input, 'files', { value: [chosen], configurable: true });
+      await act(async () => {
+        input.dispatchEvent(new Event('change', { bubbles: true }));
+        await turn();
+      });
+      await untilAlert(PREVIEW_MAKER_TEXT.localVideo);
+      expect(mocks.mediaAddress).not.toHaveBeenCalled();
+    });
   });
 
   it('a ZIP is refused with a clear message, nothing downloaded', async () => {
@@ -414,11 +665,13 @@ describe('PreviewImageMaker', () => {
       expect(mocks.image).toHaveBeenCalledTimes(1);
     });
 
-    it.each(notText)('%s: a .mp4 key is a film, refused', async (_label, type) => {
+    it.each(notText)('%s: a .mp4 key is a film, played, never downloaded', async (_l, type) => {
       mocks.meta.mockResolvedValue({ size: 10, httpMetadata: { contentType: type } });
       await render({ file: { bucket: 'assets', key: 'films/a.mp4' } });
       await click('Create image from file');
-      await untilAlert(PREVIEW_MAKER_TEXT.filmUnsupported);
+      await untilShown(() => madeImage() !== null || alertText() !== null);
+      expect(alertText()).toBeNull();
+      expect(mocks.video).toHaveBeenCalledTimes(1);
       expect(mocks.download).not.toHaveBeenCalled();
     });
 
@@ -679,7 +932,7 @@ describe('PreviewImageMaker', () => {
     [
       'swapped for a film',
       { 'Content-Type': 'video/mp4', 'Content-Length': '1000' },
-      PREVIEW_MAKER_TEXT.filmUnsupported,
+      PREVIEW_MAKER_TEXT.sourceChanged,
     ],
     [
       'grown past the limit',
@@ -988,6 +1241,23 @@ describe('PreviewImageMaker', () => {
         expect(signals[0]?.aborted).toBe(true);
         expect(mocks.image).not.toHaveBeenCalled();
         expect(button('Create image from file').disabled).toBe(false);
+      });
+
+      it("a film's address request is given up after 30 seconds too, its request aborted", async () => {
+        mocks.meta.mockResolvedValue({ size: 10, httpMetadata: { contentType: 'video/mp4' } });
+        const signals: (AbortSignal | undefined)[] = [];
+        mocks.mediaAddress.mockImplementationOnce((_bucket, _key, signal) =>
+          hangs(signals)(signal),
+        );
+        await render({ file: { bucket: 'assets', key: 'films/a.mp4' } });
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        await click('Create image from file', () => signals.length === 1);
+        await pass(PREVIEW_SOURCE_DETAILS_TIMEOUT_MS - 1);
+        expect(alertText()).toBeNull();
+        await pass(1);
+        expect(alertText()).toBe(PREVIEW_MAKER_TEXT.sourceTimedOut);
+        expect(signals[0]?.aborted).toBe(true);
+        expect(mocks.video).not.toHaveBeenCalled();
       });
 
       it('a request that ignores its signal is still given up at the deadline', async () => {

@@ -1374,6 +1374,27 @@ describe('handleR2', () => {
       expect(mockBucket.get).toHaveBeenCalledTimes(2);
     });
 
+    it('treats a strong If-Range as stale when the stored tag is weak (strong comparison)', async () => {
+      const app = new Hono<AppEnv>();
+      const weakSlice = { ...sliceObject(), httpEtag: 'W/"abc123"' } as unknown as R2ObjectBody;
+      const full = createMockR2Object('a'.repeat(4096), 'text/plain');
+      const mockBucket = {
+        get: vi.fn<BucketGet>().mockResolvedValueOnce(weakSlice).mockResolvedValueOnce(full),
+      };
+
+      app.get('/media', c => handleR2(c, rangeRoute));
+
+      const response = await app.fetch(
+        new Request('http://localhost/media', {
+          headers: { Range: 'bytes=0-1023', 'If-Range': '"abc123"' },
+        }),
+        { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
+      );
+
+      expect(response.status).toBe(200);
+      expect(mockBucket.get).toHaveBeenCalledTimes(2);
+    });
+
     it('serves 206 when the date-form validator matches the upload time exactly', async () => {
       const app = new Hono<AppEnv>();
       const mockBucket = { get: vi.fn<BucketGet>().mockResolvedValue(sliceObject()) };
@@ -1414,25 +1435,37 @@ describe('handleR2', () => {
       expect(mockBucket.get).toHaveBeenCalledTimes(2);
     });
 
-    it('IGNORES an unusable If-Range value and still serves the 206', async () => {
-      // RFC 9110 §13.1.5: a recipient MUST ignore an If-Range it cannot
-      // evaluate. Treating garbage as a mismatch would let any client (or
-      // attacker) disable seeking by sending a junk validator.
+    it.each([
+      ['a list holding the current tag', '"stale", "abc123"'],
+      ['the current tag with trailing text', '"abc123" x'],
+      // The upload time, but not as a strict IMF-fixdate (RFC 9110 §5.6.7)
+      ['the upload time as ISO 8601', UPLOADED_AT.toISOString()],
+      ['the upload time in lower case', UPLOADED_AT.toUTCString().toLowerCase()],
+      ['the upload time as an obsolete RFC 850 date', 'Tuesday, 03-Feb-26 04:05:06 GMT'],
+      ['the upload time with a numeric zone', UPLOADED_AT.toUTCString().replace('GMT', '+0000')],
+      // Before v1.49.0 an unreadable value was ignored and the 206 served
+      ['a value that is neither a tag nor a date', 'not-a-date-or-etag'],
+      // Present but empty: matches nothing
+      ['an empty value', ''],
+    ])('treats %s as stale: If-Range takes one validator (v1.49.0)', async (_label, ifRange) => {
       const app = new Hono<AppEnv>();
-      const mockBucket = { get: vi.fn<BucketGet>().mockResolvedValue(sliceObject()) };
+      const full = createMockR2Object('a'.repeat(4096), 'text/plain');
+      const mockBucket = {
+        get: vi.fn<BucketGet>().mockResolvedValueOnce(sliceObject()).mockResolvedValueOnce(full),
+      };
 
       app.get('/media', c => handleR2(c, rangeRoute));
 
       const response = await app.fetch(
         new Request('http://localhost/media', {
-          headers: { Range: 'bytes=0-1023', 'If-Range': 'not-a-date-or-etag' },
+          headers: { Range: 'bytes=0-1023', 'If-Range': ifRange },
         }),
         { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
       );
 
-      expect(response.status).toBe(206);
-      expect(response.headers.get('Content-Range')).toBe('bytes 0-1023/4096');
-      expect(mockBucket.get).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(200);
+      expect(response.headers.get('Content-Range')).toBeNull();
+      expect(mockBucket.get).toHaveBeenCalledTimes(2);
     });
 
     it('404s when the If-Range re-read is refused by the surviving precondition', async () => {

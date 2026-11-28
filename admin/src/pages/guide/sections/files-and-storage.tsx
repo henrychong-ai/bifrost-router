@@ -47,22 +47,27 @@ export function FilesAndStorageSection() {
         (the card chat apps show when the link is shared), set in the route dialog. Its image is a
         JPEG or PNG of at most {PREVIEW_IMAGE_MAX_KB} KB in a bucket with its own web address:
         upload one here and name it in the route, or make one in the route dialog.{' '}
-        <strong>Create image from file</strong> draws a 1200 x 630 JPEG in your browser from the
-        first page of the route's PDF, on the domain's background colour (white unless configured)
-        without cropping or stretching; <strong>Use a local image</strong> does the same with an
+        <strong>Create image from file</strong> draws a 1200 x 630 JPEG in your browser from a
+        moment of the route's own film (MP4 or WebM) or the first page of its PDF, on the domain's
+        background colour (white unless configured) without cropping or stretching. A film is
+        played, not downloaded: your browser fetches only the part it needs. For a film, type a
+        moment in seconds and choose <strong>Use this moment</strong> to draw another frame. MP4 and
+        WebM films have been checked in Chrome's engine and MP4 films in Safari's; WebM films are
+        not checked in Safari, and no film is checked in Firefox, so if a WebM film does not play,
+        draw its frame in Chrome or Edge. <strong>Use a local image</strong> does the same with an
         image from your computer. Choose a bucket and <strong>Upload image</strong>: it is stored
         under <code>previews/</code> with a name that carries a fingerprint of its bytes, so it
         never replaces another image, and the image fields are filled in. The route changes only
         when you save it; saving waits for an upload still in progress. Files of up to {sourceMaxMb}{' '}
-        MB can be opened. Films are not supported yet: take a still with another app and use it as a
-        local image. A PDF needs a current browser (Chrome or Edge 147, Firefox 144 or Safari 26.2
-        or later); one that needs a password, is damaged or has no pages gets a message instead.
-        Fonts a PDF does not carry are drawn with your computer's own fonts. The maker needs the
-        dashboard to be opened over HTTPS (or on localhost): opened over plain HTTP from another
-        name, it says so instead of offering its buttons. On a route whose file is an image, a
-        shared link shows the image itself, so no card is sent: both buttons are shown disabled,
-        with that reason under them. While the dashboard is still checking the route's file, the
-        buttons wait a moment.
+        MB can be opened. A film that will not play gets a message: try another moment, or use a
+        still from another app as a local image (a local video file cannot be used). A PDF needs a
+        current browser (Chrome or Edge 147, Firefox 144 or Safari 26.2 or later); one that needs a
+        password, is damaged or has no pages gets a message instead. Fonts a PDF does not carry are
+        drawn with your computer's own fonts. The maker needs the dashboard to be opened over HTTPS
+        (or on localhost): opened over plain HTTP from another name, it says so instead of offering
+        its buttons. On a route whose file is an image, a shared link shows the image itself, so no
+        card is sent: both buttons are shown disabled, with that reason under them. While the
+        dashboard is still checking the route's file, the buttons wait a moment.
       </p>
       <Tip>
         Files in public buckets are served from a CDN — after replacing one, the auto-purge handles

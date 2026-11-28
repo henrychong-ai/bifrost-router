@@ -317,7 +317,8 @@ interface KVRouteConfig {
 | `GET /api/storage/buckets` | List R2 buckets |
 | `GET /api/storage/:bucket/objects` | List objects. Without `offset`, cursor mode (MCP `list_objects`, the shared client): no `meta`. With `offset`, offset mode (the Storage tab): the folder is read in ONE R2 call of at most `STORAGE_LIST_MATERIALISE_CAP` (1,000, `@bifrost/shared`) direct entries and the answer adds `meta` (`total`, `count`, `offset`, `limit`, `hasMore`, `totalIsExact`) and `capped`. A larger folder answers `capped: true` and `meta.totalIsExact: false`: `total` is a floor and paging stops at the cap, so the Storage tab shows "More beyond the first 1,000" with a **Narrow prefix** button. The dashboard client declares `totalIsExact` in its Zod schema too, or it would be stripped |
 | `GET /api/storage/:bucket/meta/:key` | Get object metadata |
-| `GET /api/storage/:bucket/objects/:key` | Download object |
+| `GET` / `HEAD /api/storage/:bucket/objects/:key` | Download object: one byte range (206/416), strict `If-Range`; with `media`, judged by a signed media address alone (v1.49.0, [Film streaming](#film-streaming-v1490)) |
+| `POST /api/storage/:bucket/media-address` | A 120-second signed address of one film for a `<video>` (v1.49.0) |
 | `POST /api/storage/:bucket/upload` | Upload object (a new key create-only; 409 with `code: STORE_OBJECT_EXISTS` for an existing key without `overwrite`, 409 `STORE_PREVIEW_IMAGE_IN_USE` for an overwrite of a link-preview image, v1.48.0) |
 | `DELETE /api/storage/:bucket/objects/:key` | Delete object (409 `STORE_PREVIEW_IMAGE_IN_USE` for a link-preview image) |
 | `POST /api/storage/:bucket/rename` | Rename object within bucket (create-only; a link-preview image source is refused) |
@@ -389,7 +390,7 @@ One rule (`src/utils/internal-headers.ts`) for every path that forwards a reques
 
 **The rule (stricter since v1.47.0):** a log line the Worker writes itself never carries an object key, a visitor's request path, query or body, a URL, a stored route target (redacted or not), an identity (an email, a client IP), a whole payload (a queue message, a request body), or an error's message or stack (its class only) or a remote answer's text. It names identifiers and fixed categories: the domain, the configured route path or route key, the bucket, an audit row id, counts, HTTP statuses, error classes and fixed reasons. One rule for reads and writes: the R2 serve lines name the domain, the matched route path and the bucket (`servingLogFields`, `src/handlers/r2.ts`), and say only whether a Range was sent, never its text; the link-preview line (`R2 link preview`, v1.48.0) adds the fetcher's `platform`, never the preview text; the preview-image refusal names the bucket and `STORE_PREVIEW_IMAGE_IN_USE`, the bulk-read fallback (`route-bulk-read-fallback`) an error class and a key count, and the R2 event consumer's skipped check (`r2-event-preview-check-not-run`) an error class and the bucket; an unknown stored bucket is logged and answered as the fixed `Invalid bucket`, and a file route's other error answers are fixed bodies too, naming no object key or bucket, in every environment: a missing object (and an If-Range re-read that misses) is `{ error: 'File not found' }`, a bucket the Worker does not bind `{ error: 'R2 bucket not configured' }`, and a read that throws (an R2 fault, the If-Range re-read, the edge cache) `{ error: 'Internal Server Error' }`, logged as `R2 read failed` with the domain, route path, bucket and error class, never the development `message` the global error handler adds to other 500s (`handleR2`; `test/handlers/r2-not-found-body.test.ts`; a file served as a download still names its key's last segment in `Content-Disposition`); the storage write, comment and cache-purge lines name the bucket (and the purge lines a URL count, never the URLs, which repeat the key); the R2 event consumer names the action and bucket, and a correlated event its audit row (`auditId`); the audit success line names the row (`auditId`), domain, action and source, never the path; the proxy's refusal and failure lines name the route path and a fixed reason, never the target; the serving route lookup names the domain and whether the exact or a wildcard candidate was unreadable (`logInvalidServedRoute`), never the key built from the visitor's path, while a management read of an unreadable route names its route key; the backup names a skipped record's route or QR key, the date and counts. To find an object from a serve line, read the route (`GET /api/routes?path=`); an audited action's path is in its D1 row. (Until v1.46.1 the rule let operational lines name configured route targets and object keys.) `test/log-rule.test.ts` drives the audit, R2 event, backup, rate-limit, cache-purge, proxy, lookup and R2 serve lines with marker values.
 
-A visitor's path or query can be a secret: a wildcard remainder or an appended query can carry a magic-link token. The request line names the route pattern that answered (`/*` for the router's catch-all, `privacySafeRequestLogger`), the KV lookup line the domain only, and `Route matched` the host and the matched route key. Every caught error is logged by class only (`errorName`, `src/utils/error-name.ts`), never its message or stack: a KV or URL error names the key or URL, and Drizzle wraps a failed D1 statement in an error that holds every bound parameter (`test/drizzle-failure-logs.test.ts` drives real D1 failures through the adapter; `test/error-classification-logs.test.ts` and `test/request-path-logs.test.ts` capture every console channel). The audit success line says whether an actor was recorded (`hasActor`), never who; D1 keeps the login. The R2 event consumer logs an event, a malformed one included, by its validated metadata only (an action it knows, a valid bucket name), never the object key or the message body. The backup jobs log a failure's class only, and the rate limiter names no client IP. **This covers the Worker's own lines only:** Cloudflare's request logs record each request's URL, path and query included, with `[observability]` on as in `wrangler.toml` (`invocation_logs = true`, traces sampled at 1). **The template keeps them on (decided v1.40.0):** they are the one record of what each request did when something goes wrong, and only accounts with Workers observability access can read them. The trade-off is that a secret carried in a path or query (a magic-link token in a wildcard remainder, say) reaches them, as it reaches any access log. A deployer who needs stricter privacy restricts who can read Workers Logs, or sets `invocation_logs = false` and turns `[observability.traces]` off (or lowers their `head_sampling_rate`), losing that record.
+A visitor's path or query can be a secret: a wildcard remainder or an appended query can carry a magic-link token. The request line names the route pattern that answered (`/*` for the router's catch-all, `privacySafeRequestLogger`), the KV lookup line the domain only, and `Route matched` the host and the matched route key. Every caught error is logged by class only (`errorName`, `src/utils/error-name.ts`), never its message or stack: a KV or URL error names the key or URL, and Drizzle wraps a failed D1 statement in an error that holds every bound parameter (`test/drizzle-failure-logs.test.ts` drives real D1 failures through the adapter; `test/error-classification-logs.test.ts` and `test/request-path-logs.test.ts` capture every console channel). The audit success line says whether an actor was recorded (`hasActor`), never who; D1 keeps the login. The R2 event consumer logs an event, a malformed one included, by its validated metadata only (an action it knows, a valid bucket name), never the object key or the message body. The backup jobs log a failure's class only, and the rate limiter names no client IP. **This covers the Worker's own lines only:** Cloudflare's request logs record each request's URL with its path, with `[observability]` on as in `wrangler.toml` (`invocation_logs = true`, traces sampled at 1); since v1.49.0 its query string is removed there (`redact_query_string = true`, so a signed media address never reaches them). **The template keeps them on (decided v1.40.0):** they are the one record of what each request did when something goes wrong, and only accounts with Workers observability access can read them. The trade-off is that a secret carried in a path (a magic-link token in a wildcard remainder, say) reaches them, as it reaches any access log. A deployer who needs stricter privacy restricts who can read Workers Logs, or sets `invocation_logs = false` and turns `[observability.traces]` off (or lowers their `head_sampling_rate`), losing that record.
 
 ## Outbound host policy (v1.37.2)
 
@@ -625,9 +626,9 @@ default images ship `null`.
 
 ## Preview image maker (v1.49.0, dashboard only)
 
-The route dialog's Link preview section has **Create image from file** (the
-first page of the route's PDF) and **Use a local image** (an image on this
-computer); on a route whose file is an image, a shared link shows the image
+The route dialog's Link preview section has **Create image from file** (a
+chosen moment of the route's film, or the first page of its PDF) and **Use a
+local image** (an image on this computer); on a route whose file is an image, a shared link shows the image
 itself and no card is sent, so the maker is shown disabled, with that
 reason. For either,
 the browser draws a 1200 x 630 JPEG, letterboxed on the domain's background
@@ -638,10 +639,10 @@ under `previews/<route path as a slug>-<16 hex of its SHA-256>.jpg`, so a new
 image never overwrites one another route may show. The upload fills the
 image fields; nothing reaches the route until the form is saved, and
 **saving waits while an upload is in flight** (`previewFormBlocked(…,
-uploadPending)`, `PREVIEW_UPLOAD_PENDING`). The Worker, the API, OpenAPI and
-MCP are unchanged: the maker uses the meta, download and create-only upload
-endpoints of v1.48.0, and the Worker measures the image on save as for any
-other. It is shown only while some bucket can take an image
+uploadPending)`, `PREVIEW_UPLOAD_PENDING`). The maker uses the meta, download
+and create-only upload endpoints of v1.48.0, and for a film the signed media
+address (see [Film streaming](#film-streaming-v1490)); the Worker measures the
+image on save as for any other, and MCP is unchanged. It is shown only while some bucket can take an image
 (`previewUploadBuckets()`: `previewImageBuckets()` less the read-only ones,
 read from `R2_BUCKET_CUSTOM_DOMAINS` each call), so a fresh fork, whose map
 is empty, does not offer it. For a route whose file is an image
@@ -673,8 +674,9 @@ work, so no image drawn on the old one is kept.
 - **One decision on the source** (`previewSourceDecision`,
   `admin/src/lib/preview-image.ts`): its kind first (by its stored type
   through the shared `storedContentTypeOf`, else its key; a film by the
-  shared `mediaVideoType`), then its size. A film gets one fixed text (films
-  are not supported yet); a kind with no picture (SVG included) is refused; a
+  shared `mediaVideoType`, the Worker's own film rule), then its size. A
+  route's film is played, never downloaded; a kind with no picture (SVG
+  included) is refused; a
   stored size that is not a finite non-negative number (`knownSize`) is
   refused; so is one over `PREVIEW_SOURCE_MAX_BYTES` (250 MB). A local PDF or
   film is refused. The maker gets the route's file only for a target the
@@ -752,6 +754,132 @@ work, so no image drawn on the old one is kept.
   `use-storage.upload.test.tsx`, `storage.upload-answer.test.tsx`, the form
   wiring in `routes-link-preview.acceptance.test.tsx`. pdf.js is mocked: no
   test here draws a real PDF in a browser.
+
+## Film streaming (v1.49.0)
+
+The image maker draws a frame of a route's film without downloading it: a
+`<video>` cannot send the dashboard's `X-Bifrost-Dashboard` header, so the
+dashboard asks an ordinary gated call for a **signed media address** of ONE
+film and the element loads it by byte range. No new secret, binding,
+migration or MCP change.
+
+- **Issue** (`POST /api/storage/{bucket}/media-address`, body `{ key }`,
+  `src/routes/storage.ts`): a catalogue bucket only (400 for
+  `bifrost-backups`); the object must exist (404), be a film by the shared
+  `mediaVideoType` (400) and be at most 250 MB (413); a failed read is the
+  retryable 503 `STORE_OP_FAILED`. The answer `{ success: true, data: { url,
+  expiresAt } }` (`Cache-Control: no-store`): `url` is the download path, the
+  key encoded segment by segment (the gate refuses `%2F`), plus
+  `?media=<token>`. Any keyed caller may ask; an address is useless without
+  the admin key the dashboard proxy adds.
+- **The token** (`src/utils/media-address.ts`): `m1.<exp>.<b64url(R2
+  version)>.<b64url(HMAC-SHA256)>`, at most 512 characters, 120 s life
+  (`MEDIA_ADDRESS_TTL_SECONDS`, 5 s clock grace on the upper bound). The MAC
+  covers `[m1, bucket, key, version, exp]` as one JSON array; its key is
+  HKDF-SHA256 from `ADMIN_API_KEY` under this repository's own label
+  (`MEDIA_KEY_INFO`, `bifrost-router/storage-media-address/v1`), so the MAC
+  key is never the admin key. The derivation names no environment, so a
+  development and a production Worker refuse each other's addresses only
+  when their admin keys differ: give each environment its own
+  `ADMIN_API_KEY`. Verification is constant time.
+- **Use** (`src/middleware/media-address.ts`, run in `src/routes/admin.ts`
+  after the unchanged admin-key check): any `/api` request carrying a
+  `media` parameter, on any method or path, is judged by the address alone:
+  GET or HEAD of `/api/storage/<bucket>/objects/<key>`, the `media` parameter
+  the only one, the token well formed and current, `Sec-Fetch-Dest: video`
+  and `Sec-Fetch-Site: same-origin`, a catalogue bucket, the MAC; the
+  download then requires the object to still be a film within the size
+  limit at the signed R2 version (`serveMediaAddress`). Every refusal is ONE
+  fixed 403 `{ success: false, error: 'AUTH_MEDIA_ADDRESS_INVALID', message:
+  'This media address is not valid.' }`, a missing object included, logged as
+  `media-address-refused` with a fixed `reason` word only.
+- **The download** (GET and HEAD of the storage download, both paths):
+  one `Range: bytes=` range is a 206 with `Content-Range`, an unsatisfiable
+  one a 416 (`bytes */size`), any other Range is ignored; HEAD is answered
+  from the metadata. Every answer carries `Accept-Ranges: bytes`, the quoted
+  ETag, `Last-Modified`, `Cache-Control: private, no-store`,
+  `Content-Disposition: attachment` and `nosniff`; media answers add
+  `Content-Security-Policy: sandbox` (`MEDIA_ADDRESS_RESPONSE_HEADERS`). A
+  slice of another version than the one sized (replaced between the two
+  reads) is dropped and the new version sent whole (refused through an
+  address); R2's refusal of a range (error 10039) is judged again on what is
+  there; any other failed read is the retryable 503 `STORE_OP_FAILED`.
+- **Strict `If-Range`** (`ifRangeMatches`, `src/handlers/r2.ts`, shared by
+  the storage download and public file routes): only one strong tag equal to
+  the object's, or an IMF-fixdate exactly equal to `Last-Modified`, keeps the
+  Range; anything else (a weak tag on either side, a list, another date
+  form, an empty value) sends the whole object. A deliberate limit: of the
+  three HTTP-date forms only the IMF-fixdate (the form `Last-Modified` is
+  sent in) can match, so a client that echoes the date in the obsolete
+  RFC 850 or asctime form gets the whole file. Before v1.49.0 a public file
+  route ignored an unreadable `If-Range` and served the Range.
+- **The dashboard proxy's one exception** (`admin/nginx.conf.template`, the
+  `$bifrost_media_*` maps): a request whose query names `media` (any case)
+  is judged by the media rule alone, never by the dashboard-header gate: GET
+  or HEAD, the raw target exactly `/api/storage/<bucket>/objects/<key>?media=
+  <token characters, 1 to 512>`, `Sec-Fetch-Dest: video`, `Sec-Fetch-Site:
+  same-origin`, an Origin, when present, on the requested host; anything
+  else with `media` is 403 `CROSS_SITE_REQUEST`. Requests without `media` are
+  judged as before (`$bifrost_dashboard_gate_refused`; the final
+  `$bifrost_api_refused` combines the two). nginx forwards `Range`,
+  `If-Range` and `Sec-Fetch-*` as sent and relays a 206 as it arrives. The
+  dev and preview servers apply the same rule (`apiRequestRefusal`,
+  `admin/src/lib/dashboard-request.ts`, whose `MEDIA_REQUEST_TARGET` and
+  `MEDIA_ADDRESS_TARGET` are the maps' own expressions, compared by
+  `dashboard-request.test.ts`); they compare the fetch metadata exactly where
+  nginx ignores case, so the dev rule is never wider.
+  `scripts/check-dashboard-security.test.mjs` pins every map and models the
+  gate from them (each widening refused, checked by mutation).
+- **Page policy:** `media-src 'self'` (no `blob:` media).
+- **Query strings in Cloudflare's logs:** `[observability]
+  redact_query_string = true` (`wrangler.toml`, inherited by `[env.dev]`;
+  `test/observability-config.test.ts`), so an address never reaches
+  invocation logs or traces. **Where an address can still appear:** the
+  Worker's own lines never hold one, and nginx's access log names no URI;
+  but nginx's ERROR log writes the request line when a proxied request
+  fails (a 120-second address, useless without the admin key nginx adds;
+  the object key stays in that log), and under `pnpm dev` the Vite proxy's
+  default error handler prints the target it could not reach to the dev
+  terminal (TODO.md). This changes the v1.40.0 trade-off described in
+  [Worker logs](#worker-logs-v1390): no query string of any request is in
+  those logs now.
+- **The maker's film path** (`preview-image-maker.tsx`,
+  `videoPreviewCanvas` in `preview-image-canvas.ts`): a detached, muted
+  `<video>` loads the address, draws the frame at the moment (`loadeddata`,
+  then `seeked`; 20 s each; the source removed and reloaded on every exit). A
+  fresh address is asked for every frame (under the 30 s details deadline),
+  and once more after a failed load (`FILM_LOAD_ATTEMPTS`), never after an
+  abort. **Use this moment** draws the typed seconds (`momentSeconds`: a
+  decimal comma counts as a point); a failed moment keeps the last image and
+  the moment box and shows its text beside them; a new Create starts at
+  moment 0; a film of unknown length (`Infinity` or `NaN`) is sought to the
+  typed moment unclamped. Fixed texts by request (`apiRefusalText('film',
+  …)`: 404 missing, 413 too large, 400 and 403 `filmRefused`, else `failed`;
+  a load that fails is `videoUnreadable`). The address answer must match
+  `MEDIA_ADDRESS_TARGET`, else `MalformedAnswerError`; the address never
+  reaches a console line, the page or the feedback capture (a media
+  element's loads are not `fetch` calls). A local film is refused.
+- **Browsers:** MP4 and WebM films play in Chrome's engine, and MP4 films
+  in Safari's (a headless WebKit build). That same WebKit build cannot
+  decode a VP9 WebM at all, so whether a WebM film plays in Safari is
+  unverified, not known to fail. Firefox is unverified. No test here plays a
+  film in a real browser.
+- **Deploy order:** the Worker first. An older Worker behind the new
+  dashboard ignores `media` and answers a plain keyed download to the one
+  request shape the media rule lets through (a same-origin `<video>` load,
+  or a client that forges the fetch metadata, which could already send the
+  dashboard header); that grants nothing new, it only loses the address's
+  narrowing until the pair matches. A new Worker behind an old dashboard
+  only refuses films. An API Shield schema must be uploaded before `?media=`
+  and the new operation validate.
+- **Tests:** `test/routes/media-address.test.ts` (through the whole Worker,
+  and the storage router alone for the read races and 503s),
+  `test/utils/media-address.test.ts`, `test/utils/byte-range.test.ts`, the
+  strict If-Range table in `test/handlers/r2.test.ts`,
+  `test/observability-config.test.ts`, `test/openapi-media-address.test.ts`;
+  the maker's film cases, `preview-image-canvas.test.ts`,
+  `api-client.media.test.ts`, `dashboard-request.test.ts`,
+  `dev-api-proxy.test.ts`, `files-and-storage.film.test.ts`.
 
 ## Dashboard size gate (v1.49.0)
 
@@ -1388,6 +1516,8 @@ If the domain is missing from this list, the binding was never created.
 | `admin/src/lib/preview-image.ts` | The maker's pure rules: the source decision, fixed texts, fit, key, upload buckets, backgrounds |
 | `admin/src/lib/preview-image-pdf.ts` | The PDF first page through pdf.js in its own module worker (loaded on demand) |
 | `scripts/check-dashboard-gzip.mjs` | Dashboard size gate: start-up and on-demand ceilings, pdf.js data contract |
+| `src/utils/media-address.ts`, `src/middleware/media-address.ts` | Signed media addresses: the token, and the check of a request carrying one (v1.49.0) |
+| `src/utils/byte-range.ts` | One `Range: bytes=` read against an object's size, for the storage download |
 | `scripts/upload-api-shield.mjs` | Auto-upload schema to API Shield (called by CI/CD) |
 
 ## MCP Server
@@ -1595,7 +1725,7 @@ pnpm -C admin lint           # Lint (oxlint)
 
 ### Docker Container Architecture
 
-**Security model:** the dashboard has no login of its own, and its `/api` proxy authenticates every call it forwards with the admin key, so **its security boundary is whoever can reach it**: anyone who can open the dashboard can use the full admin API through it. Keep it on a private network or behind an authenticating front door (Tailscale Serve, as the `:tailscale` image does, or Cloudflare Access or similar), never directly on the internet. Both compose files publish `127.0.0.1:3001:3001`. A page on another site cannot use it through a visitor's browser: before it adds the key, nginx refuses (403 `CROSS_SITE_REQUEST`) a request without `X-Bifrost-Dashboard: 1` (a CORS preflight included, so none is ever approved), with a `Sec-Fetch-Site` other than `same-origin`, or with an `Origin` that is not the host the browser asked for. That host is the `Host` header, so **a front door in front of the plain image must pass the browser's `Host` through unchanged** and `DASHBOARD_HOSTNAMES` must name it; behind Tailscale Serve (which sends `Host: localhost` to the socket) it is the `X-Forwarded-Host` Serve sets. Only `/api/` is proxied (bare `/api` is the page); a raw target that does not start `/api/`, holds `%2F`, `%2E`, `%5C` or `//`, or holds any character outside RFC 3986 path and query characters (a raw `#`, which ends nginx's decoded path while the Worker resolves what follows, a backslash, `|`, `"`) answers 400 `BAD_API_PATH` (nginx matches the decoded path but forwards the raw one); the dashboard and the API client encode every route path and slug with `pathSegments` and every object key with `objectKeySegments` (`@bifrost/shared`), which sends a key exactly or throws: a leading slash, an empty segment or a `.` or `..` segment would address another key (`pathSegments` drops a route path's leading slash). Any `Host` but the dashboard's gets no answer (a `default_server` returning 444), except `/health`, answered for any `Host` with no key or proxy, so a load balancer or Kubernetes probe by address gets 200. **Identity:** `Tailscale-User-*` headers are trusted only with `DASHBOARD_TAILSCALE_SERVE=on`; elsewhere the identity endpoint answers unauthenticated, the CSP receiver keys on the address and the proxy forwards none, so the Worker's audit actor (`Tailscale-User-Login`) is Serve's identity in the `:tailscale` image and `api-key` otherwise, never a value a client chose. The identity endpoint's JSON is built by pasting the values, so a value holding `"`, `\` or a control character is blanked first (`$bifrost_identity_json_*` maps): always valid JSON, no injected key. An audit row's `ipAddress` is the dashboard container's egress address, not the viewer's. **Logs:** both servers log metadata only (`bifrost_access`: method, a fixed scope per path, status, bytes, timings), never the target, query, Referer or a forwarded header; nginx's error log still names the request line (query included), the client address and the Referer of a call that fails at the proxy (a refused upstream certificate, a timeout, a body over the limit); a refused CSP report is logged only in its access line. **Kept as it is (decided v1.40.0):** that line is the one record of why a call answered 502, and a quieter error log in the `/api` location would lose it; the container's error log is as private as the host it runs on, so treat it like the request URLs it holds. The Worker's certificate is verified (`proxy_ssl_verify on`, the image's CA bundle, depth 3, SNI and name `API_PROXY_ORIGIN`'s host). Every `/api` answer carries an enforced `default-src 'none'; frame-ancestors 'none'; sandbox` policy instead of the page policy, and one that is not JSON is `Content-Disposition: attachment` (the Worker's object download says the same), so a stored file never renders on the dashboard origin; no dashboard feature renders an `/api` answer inline (feedback screenshots are shown from blobs of the PNG, JPEG or WebP types the Worker accepted). Uploads stream through (`proxy_request_buffering off`, `client_max_body_size 101m`) and downloads never spool to disk (`proxy_max_temp_file_size 0`); a hashed asset is cached immutable on a 200, 206 or 304 only. The key never enters the image: `.dockerignore` keeps `**/.env*` (except `.env.example`), `.dev.vars` and `admin/auth.env` out of the build context, and `.gitignore` and `.dockerignore` both exclude `auth.env` and the mounted Tailscale state `admin/tailscale/`. `scripts/check-dashboard-security.test.mjs` renders the template and builds the bundle with synthetic keys; `pnpm run check:dashboard-container` (Docker, not in `check`) builds the image and checks all of this on the wire; CI runs it on every push in its own `dashboard-container` job (v1.40.0), and it is worth running locally after any change to a dashboard image, the nginx template or its renderer.
+**Security model:** the dashboard has no login of its own, and its `/api` proxy authenticates every call it forwards with the admin key, so **its security boundary is whoever can reach it**: anyone who can open the dashboard can use the full admin API through it. Keep it on a private network or behind an authenticating front door (Tailscale Serve, as the `:tailscale` image does, or Cloudflare Access or similar), never directly on the internet. Both compose files publish `127.0.0.1:3001:3001`. A page on another site cannot use it through a visitor's browser: before it adds the key, nginx refuses (403 `CROSS_SITE_REQUEST`) a request without `X-Bifrost-Dashboard: 1` (a CORS preflight included, so none is ever approved), except a same-origin film load from a signed media address ([Film streaming](#film-streaming-v1490)), with a `Sec-Fetch-Site` other than `same-origin`, or with an `Origin` that is not the host the browser asked for. That host is the `Host` header, so **a front door in front of the plain image must pass the browser's `Host` through unchanged** and `DASHBOARD_HOSTNAMES` must name it; behind Tailscale Serve (which sends `Host: localhost` to the socket) it is the `X-Forwarded-Host` Serve sets. Only `/api/` is proxied (bare `/api` is the page); a raw target that does not start `/api/`, holds `%2F`, `%2E`, `%5C` or `//`, or holds any character outside RFC 3986 path and query characters (a raw `#`, which ends nginx's decoded path while the Worker resolves what follows, a backslash, `|`, `"`) answers 400 `BAD_API_PATH` (nginx matches the decoded path but forwards the raw one); the dashboard and the API client encode every route path and slug with `pathSegments` and every object key with `objectKeySegments` (`@bifrost/shared`), which sends a key exactly or throws: a leading slash, an empty segment or a `.` or `..` segment would address another key (`pathSegments` drops a route path's leading slash). Any `Host` but the dashboard's gets no answer (a `default_server` returning 444), except `/health`, answered for any `Host` with no key or proxy, so a load balancer or Kubernetes probe by address gets 200. **Identity:** `Tailscale-User-*` headers are trusted only with `DASHBOARD_TAILSCALE_SERVE=on`; elsewhere the identity endpoint answers unauthenticated, the CSP receiver keys on the address and the proxy forwards none, so the Worker's audit actor (`Tailscale-User-Login`) is Serve's identity in the `:tailscale` image and `api-key` otherwise, never a value a client chose. The identity endpoint's JSON is built by pasting the values, so a value holding `"`, `\` or a control character is blanked first (`$bifrost_identity_json_*` maps): always valid JSON, no injected key. An audit row's `ipAddress` is the dashboard container's egress address, not the viewer's. **Logs:** both servers log metadata only (`bifrost_access`: method, a fixed scope per path, status, bytes, timings), never the target, query, Referer or a forwarded header; nginx's error log still names the request line (query included), the client address and the Referer of a call that fails at the proxy (a refused upstream certificate, a timeout, a body over the limit); a refused CSP report is logged only in its access line. **Kept as it is (decided v1.40.0):** that line is the one record of why a call answered 502, and a quieter error log in the `/api` location would lose it; the container's error log is as private as the host it runs on, so treat it like the request URLs it holds. The Worker's certificate is verified (`proxy_ssl_verify on`, the image's CA bundle, depth 3, SNI and name `API_PROXY_ORIGIN`'s host). Every `/api` answer carries an enforced `default-src 'none'; frame-ancestors 'none'; sandbox` policy instead of the page policy, and one that is not JSON is `Content-Disposition: attachment` (the Worker's object download says the same), so a stored file never renders on the dashboard origin; no dashboard feature renders an `/api` answer inline (feedback screenshots are shown from blobs of the PNG, JPEG or WebP types the Worker accepted). Uploads stream through (`proxy_request_buffering off`, `client_max_body_size 101m`) and downloads never spool to disk (`proxy_max_temp_file_size 0`); a hashed asset is cached immutable on a 200, 206 or 304 only. The key never enters the image: `.dockerignore` keeps `**/.env*` (except `.env.example`), `.dev.vars` and `admin/auth.env` out of the build context, and `.gitignore` and `.dockerignore` both exclude `auth.env` and the mounted Tailscale state `admin/tailscale/`. `scripts/check-dashboard-security.test.mjs` renders the template and builds the bundle with synthetic keys; `pnpm run check:dashboard-container` (Docker, not in `check`) builds the image and checks all of this on the wire; CI runs it on every push in its own `dashboard-container` job (v1.40.0), and it is worth running locally after any change to a dashboard image, the nginx template or its renderer.
 
 The `:tailscale` image includes nginx (serves the SPA on the Unix socket `/run/bifrost/nginx.sock` in a root-only 0700 directory, and no TCP port: tailscaled's userspace networking hands a tailnet connection to any port of the node to `127.0.0.1:<port>`, so a loopback listener would be reachable around Serve, without its identity headers), tailscaled (userspace networking), and Tailscale Serve (`tailscale serve --https=443 unix:/run/bifrost/nginx.sock`; the `tailscale/tailscale:stable` CLI supports `unix:` targets, checked with 1.102.5). Authenticates to tailnet as `bifrost.your-tailnet.ts.net`. Its compose healthcheck asks nginx over the socket only (v1.41.0; the TCP fallback for an image from before v1.39.0 is gone), so `admin/docker-compose.tailscale.yml` needs a v1.39.0 or later `:tailscale` image, and rolling back further needs that release's compose file. `pnpm run check:dashboard-container` proves nothing listens on TCP 3001 in the image with specific evidence (`scripts/closed-port-probe.mjs`, run in the container with `docker exec -i … sh -s`: `/proc/net/tcp` and, when it exists, `tcp6` read strictly as socket tables with no LISTEN socket on the port, a `tcp6` that does not exist counting as IPv6 disabled, and `curl http://127.0.0.1:3001/` refused with exit 7; anything else prints no marker and fails), and that the healthcheck fails on an image that answers on TCP 3001 only; `scripts/check-dashboard-security.test.mjs` pins the healthcheck and runs the probe against synthetic socket tables and a real listener.
 

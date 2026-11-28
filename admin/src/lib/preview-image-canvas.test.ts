@@ -1,21 +1,22 @@
 // @vitest-environment happy-dom
 
 /**
- * The canvas half of making a preview image (v1.49.0; no frame is taken
- * from a film, since films are not supported yet). happy-dom has no canvas or decoder, so the
- * 2D context, `toBlob` and the image element's size and events are stubbed;
- * what is checked is the drawing contract: background first, the source
- * letterboxed, failures refused, every blob URL released.
+ * The canvas half of making a preview image (v1.49.0). happy-dom has no
+ * canvas, decoder or media pipeline, so the 2D context, `toBlob`, the image
+ * and video elements' sizes and events are stubbed; what is checked is the
+ * drawing contract: background first, the source letterboxed, the chosen
+ * moment, failures refused, every blob URL released, and a film's element
+ * emptied (source removed, reloaded) on every exit.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PreviewMakerError, PREVIEW_MAKER_TEXT as TEXT } from './preview-image';
-import * as canvasModule from './preview-image-canvas';
 import {
   canvasToJpeg,
   imagePreviewCanvas,
   paintPreviewCanvas,
   previewJpeg,
+  videoPreviewCanvas,
 } from './preview-image-canvas';
 
 let context: {
@@ -126,9 +127,123 @@ describe('the raster pixel cap', () => {
   });
 });
 
-describe('no film frame', () => {
-  it('the module has no film drawing', () => {
-    expect('videoPreviewCanvas' in canvasModule).toBe(false);
+describe('videoPreviewCanvas (v1.49.0)', () => {
+  const FILM_URL = '/api/storage/assets/objects/films/a.mp4?media=m1.1.AAAA.BBBB';
+  const frame = { videoWidth: 1920, videoHeight: 1080 };
+  let videos: HTMLVideoElement[];
+  let load: ReturnType<typeof vi.spyOn>;
+  const nth = (index: number): HTMLVideoElement => {
+    const video = videos[index];
+    if (!video) throw new Error(`no video ${index}`);
+    return video;
+  };
+
+  beforeEach(() => {
+    videos = [];
+    const createElement = document.createElement.bind(document);
+    vi.spyOn(document, 'createElement').mockImplementation((tag: string) => {
+      const element = createElement(tag);
+      if (element instanceof HTMLVideoElement) videos.push(element);
+      return element;
+    });
+    load = vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {});
+  });
+
+  it('draws the first frame at 0 seconds without seeking', async () => {
+    const pending = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA');
+    await vi.waitFor(() => expect(videos).toHaveLength(1));
+    const video = nth(0);
+    expect(video.muted).toBe(true);
+    expect(video.src).toContain(FILM_URL);
+    sized(video, { ...frame, duration: 12 });
+    video.dispatchEvent(new Event('loadeddata'));
+    const { canvas, duration } = await pending;
+    expect(duration).toBe(12);
+    expect(canvas.height).toBe(630);
+    expect(context.drawImage).toHaveBeenCalledWith(video, 40, 0, 1120, 630);
+    // Played from the address itself: no blob URL, and the element is emptied
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(video.getAttribute('src')).toBeNull();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it('seeks to the chosen moment, clamped to the length', async () => {
+    const pending = videoPreviewCanvas(FILM_URL, 99, '#FAFAFA');
+    await vi.waitFor(() => expect(videos).toHaveLength(1));
+    const video = nth(0);
+    sized(video, { ...frame, duration: 10 });
+    const seekTo = vi.fn<(value: number) => void>();
+    Object.defineProperty(video, 'currentTime', { configurable: true, set: seekTo, get: () => 0 });
+    video.dispatchEvent(new Event('loadeddata'));
+    await vi.waitFor(() => expect(seekTo).toHaveBeenCalledWith(10));
+    video.dispatchEvent(new Event('seeked'));
+    await pending;
+    expect(context.drawImage).toHaveBeenCalled();
+  });
+
+  it.each([
+    ['Infinity', Number.POSITIVE_INFINITY],
+    ['NaN', Number.NaN],
+  ])(
+    'a video of length %s is sought to the typed moment unclamped, length 0',
+    async (_l, length) => {
+      const pending = videoPreviewCanvas(FILM_URL, 5, '#FAFAFA');
+      await vi.waitFor(() => expect(videos).toHaveLength(1));
+      const video = nth(0);
+      sized(video, { ...frame, duration: length });
+      const seekTo = vi.fn<(value: number) => void>();
+      Object.defineProperty(video, 'currentTime', {
+        configurable: true,
+        set: seekTo,
+        get: () => 0,
+      });
+      video.dispatchEvent(new Event('loadeddata'));
+      await vi.waitFor(() => expect(seekTo).toHaveBeenCalledWith(5));
+      video.dispatchEvent(new Event('seeked'));
+      expect((await pending).duration).toBe(0);
+      expect(context.drawImage).toHaveBeenCalled();
+    },
+  );
+
+  it('a video the browser cannot read, or one that never loads, is refused', async () => {
+    const broken = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA');
+    await vi.waitFor(() => expect(videos).toHaveLength(1));
+    nth(0).dispatchEvent(new Event('error'));
+    await expect(broken).rejects.toBeInstanceOf(PreviewMakerError);
+    await expect(broken).rejects.toThrow(TEXT.videoUnreadable);
+    expect(nth(0).getAttribute('src')).toBeNull();
+
+    vi.useFakeTimers();
+    const stuck = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA');
+    const caught = stuck.catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(20_000);
+    const timedOut = await caught;
+    expect(timedOut).toBeInstanceOf(PreviewMakerError);
+    expect((timedOut as Error).message).toBe(TEXT.videoUnreadable);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it('a stop signal ends loading or seeking, and an already stopped one loads nothing', async () => {
+    const controller = new AbortController();
+    const loading = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA', controller.signal);
+    await vi.waitFor(() => expect(videos).toHaveLength(1));
+    controller.abort();
+    await expect(loading).rejects.toThrow(TEXT.videoUnreadable);
+    expect(nth(0).getAttribute('src')).toBeNull();
+
+    const seeking = new AbortController();
+    const pending = videoPreviewCanvas(FILM_URL, 5, '#FAFAFA', seeking.signal);
+    await vi.waitFor(() => expect(videos).toHaveLength(2));
+    sized(nth(1), { ...frame, duration: 10 });
+    nth(1).dispatchEvent(new Event('loadeddata'));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    seeking.abort();
+    await expect(pending).rejects.toThrow(TEXT.videoUnreadable);
+    expect(context.drawImage).not.toHaveBeenCalled();
+
+    const stopped = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA', controller.signal);
+    await expect(stopped).rejects.toThrow(TEXT.videoUnreadable);
+    expect(videos).toHaveLength(2);
   });
 });
 

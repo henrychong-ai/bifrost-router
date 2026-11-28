@@ -2,7 +2,9 @@ import type { AllR2BucketName, AuditAction, R2ObjectInfo } from '@bifrost/shared
 import {
   ALL_R2_BUCKETS,
   CommentSchema,
+  mediaVideoType,
   normalizeR2Key,
+  PREVIEW_SOURCE_MAX_BYTES,
   R2MoveRequestSchema,
   R2RenameRequestSchema,
   R2UpdateCommentRequestSchema,
@@ -13,7 +15,7 @@ import {
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import type { ZodType } from 'zod';
+import { type ZodType, z } from 'zod';
 import { recordAuditLog } from '../db/analytics';
 import {
   carryFileComment,
@@ -23,10 +25,16 @@ import {
   listFileComments,
   setFileComment,
 } from '../db/file-comments';
-import type { AppEnv, Bindings } from '../types';
-import { ALL_BUCKET_BINDINGS } from '../types';
+import { ifRangeMatches } from '../handlers/r2';
+import { refuseMediaAddress } from '../middleware/media-address';
+import type { AppEnv, Bindings, MediaGrant } from '../types';
+import { ALL_BUCKET_BINDINGS, isValidR2Bucket } from '../types';
+import { type ByteRange, isR2InvalidRange, parseByteRange } from '../utils/byte-range';
 import { purgeR2CacheForObject } from '../utils/cache';
+import { CodedHTTPException } from '../utils/coded-http-exception';
 import { errorName } from '../utils/error-name';
+import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
+import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
 import { validateR2Key } from '../utils/path-validation';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 
@@ -362,8 +370,172 @@ storageRoutes.get('/:bucket/meta/:key{.+}', async c => {
   return c.json({ success: true, data: info });
 });
 
-// GET /:bucket/objects/:key{.+} - Download object
+/**
+ * The headers of a download answer (v1.49.0): the object's type, its quoted entity tag (`httpEtag`,
+ * never the raw unquoted `etag`, which is an invalid entity-tag and makes R2
+ * reject a client echoing it back; and the form `If-Range` compares against),
+ * its upload date, `Accept-Ranges`, and never a cache. Every download is a
+ * download, never a page (v1.39.0): `attachment` and `nosniff`, so a
+ * stored HTML or script file fetched through the admin API cannot render on
+ * the origin that serves it. The dashboard's proxy enforces the same.
+ */
+function downloadHeaders(obj: R2Object, length: number, contentType?: string): Headers {
+  const headers = new Headers({
+    'Content-Length': String(length),
+    ETag: obj.httpEtag,
+    'Last-Modified': obj.uploaded.toUTCString(),
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'private, no-store',
+    'Content-Disposition': 'attachment',
+    'X-Content-Type-Options': 'nosniff',
+  });
+  const type = contentType ?? obj.httpMetadata?.contentType;
+  if (type) headers.set('Content-Type', type);
+  return headers;
+}
+
+/**
+ * The single byte range a GET asks for, judged against `head` (v1.49.0):
+ * null for no usable range, or a stale `If-Range` (RFC 9110 §13.1.5: the
+ * whole object is then sent, whatever the range said).
+ */
+function requestedRange(c: Context<AppEnv>, head: R2Object): ByteRange | null {
+  const rangeHeader = c.req.header('Range');
+  if (rangeHeader === undefined) return null;
+  const ifRange = c.req.header('If-Range');
+  if (ifRange !== undefined && !ifRangeMatches(ifRange, head)) return null;
+  const range = parseByteRange(rangeHeader, head.size);
+  return range.kind === 'none' ? null : range;
+}
+
+/**
+ * The catch for a ranged read (v1.49.0): R2's own refusal of a range the
+ * object it reads cannot satisfy (`isR2InvalidRange`) is the shorter-object
+ * race, answered by the caller; any other read failure is storage being
+ * unavailable, a retryable 503, never a refused address or a fallback.
+ */
+function rangeRejectedOrUnavailable(error: unknown): 'rejected' {
+  if (isR2InvalidRange(error)) return 'rejected';
+  return storageUnavailable();
+}
+
+/** The retryable answer for a storage read that failed (v1.49.0). */
+function storageUnavailable(): never {
+  throw new CodedHTTPException(503, 'STORE_OP_FAILED', 'Storage is unavailable. Please retry.');
+}
+
+/**
+ * A download's other R2 reads (the metadata read, the recovery read, the
+ * whole-object read): a read that rejects is storage being unavailable, the
+ * same retryable 503 as a failed ranged read, never a generic 500. A missing
+ * object is still `null`, answered by the caller.
+ */
+function readOrUnavailable<T>(read: Promise<T>): Promise<T> {
+  return read.catch(() => storageUnavailable());
+}
+
+/**
+ * The 416 answer for an unsatisfiable range: the download's own headers
+ * (`downloadHeaders`: the quoted ETag, Last-Modified, Accept-Ranges, no-store,
+ * attachment and nosniff; the media hardening too when `extra` is it), no
+ * body and no type, and `Content-Range: bytes *` + `/size`.
+ */
+function unsatisfiable(obj: R2Object, extra: Readonly<Record<string, string>> = {}): Response {
+  const headers = downloadHeaders(obj, 0);
+  headers.delete('Content-Type');
+  for (const [name, value] of Object.entries(extra)) headers.set(name, value);
+  headers.set('Content-Range', `bytes */${obj.size}`);
+  return new Response(null, { status: 416, headers });
+}
+
+/** 206 for a slice, 200 for the whole object. */
+function partialOrWhole(
+  body: ReadableStream,
+  headers: Headers,
+  size: number,
+  slice: ByteRange | null,
+): Response {
+  if (slice?.kind !== 'range') return new Response(body, { headers });
+  headers.set('Content-Range', `bytes ${slice.offset}-${slice.offset + slice.length - 1}/${size}`);
+  return new Response(body, { status: 206, headers });
+}
+
+/** The film type, or null when `obj` may not be served through an address. */
+function servableFilmType(obj: R2Object, key: string): string | null {
+  const type = mediaVideoType(obj.httpMetadata?.contentType, key);
+  return type && obj.size <= PREVIEW_SOURCE_MAX_BYTES ? type : null;
+}
+
+/**
+ * A download through a signed media address (v1.49.0): only the film the address was issued for
+ * (bucket, key and R2 version), only while it is still a film within the size
+ * limit, with the hardened headers (`MEDIA_ADDRESS_RESPONSE_HEADERS`). Every
+ * failure, a missing object included, is the one fixed refusal: nothing here
+ * names a key.
+ */
+async function serveMediaAddress(c: Context<AppEnv>, grant: MediaGrant): Promise<Response> {
+  // The address was verified against the URL's own path; the router's
+  // parameters must name the same object
+  if (grant.bucket !== c.req.param('bucket') || grant.key !== c.req.param('key')) {
+    return refuseMediaAddress('path');
+  }
+  const bucket = isValidR2Bucket(grant.bucket) ? getBucket(c.env, grant.bucket) : null;
+  const validation = validateR2Key(grant.key);
+  if (!bucket || !validation.valid) return refuseMediaAddress('path');
+  const objectKey = validation.sanitizedKey;
+
+  const head = await readOrUnavailable(bucket.head(objectKey));
+  if (!head) return refuseMediaAddress('gone');
+  if (head.version !== grant.version) return refuseMediaAddress('version');
+  const type = servableFilmType(head, objectKey);
+  if (!type) return refuseMediaAddress('type');
+
+  const hardened = (length: number) => {
+    const headers = downloadHeaders(head, length, type);
+    for (const [name, value] of Object.entries(MEDIA_ADDRESS_RESPONSE_HEADERS)) {
+      headers.set(name, value);
+    }
+    return headers;
+  };
+  // HEAD is answered from the metadata, whole, and opens no body
+  if (c.req.method === 'HEAD') return new Response(null, { headers: hardened(head.size) });
+
+  const range = requestedRange(c, head);
+  if (range?.kind === 'unsatisfiable') {
+    return unsatisfiable(head, MEDIA_ADDRESS_RESPONSE_HEADERS);
+  }
+  const slice = range?.kind === 'range' ? range : null;
+  // R2 rejects a range the object read can no longer satisfy (replaced by a
+  // shorter one since `head`): that object is not the address's version
+  const read = await bucket
+    .get(objectKey, slice ? { range: { offset: slice.offset, length: slice.length } } : undefined)
+    .catch(rangeRejectedOrUnavailable);
+  if (read === 'rejected') return refuseMediaAddress('version');
+  if (!read) return refuseMediaAddress('gone');
+  // The version is checked on the object actually read, not only on `head`
+  if (read.version !== grant.version) {
+    await read.body.cancel().catch(() => {});
+    return refuseMediaAddress('version');
+  }
+  return partialOrWhole(read.body, hardened(slice ? slice.length : read.size), read.size, slice);
+}
+
+/**
+ * GET (and HEAD) /:bucket/objects/:key{.+} - Download an object
+ *
+ * Streams the object, whole or one byte range (v1.49.0): a single `Range: bytes=` gives 206 with
+ * `Content-Range`, an unsatisfiable one 416, and an `If-Range` whose one
+ * validator no longer matches gives the whole object. Anything else in
+ * `Range` is ignored, and a HEAD is answered from the metadata, whole. A
+ * request with a verified signed media address (`mediaGrant`, set by the
+ * admin chain) is served by `serveMediaAddress` instead.
+ */
 storageRoutes.get('/:bucket/objects/:key{.+}', async c => {
+  const grant = c.get('mediaGrant');
+  // Awaited here, not handed back: a refusal before its first read is an
+  // already-rejected promise, which workerd reports as unhandled while it is
+  // only being adopted by this handler's promise
+  if (grant) return await serveMediaAddress(c, grant);
   const bucketName = c.req.param('bucket');
   const key = c.req.param('key');
   const bucket = getBucket(c.env, bucketName);
@@ -375,29 +547,120 @@ storageRoutes.get('/:bucket/objects/:key{.+}', async c => {
   if (!validation.valid) {
     throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
   }
+  const objectKey = validation.sanitizedKey;
+  const notFound = () => new HTTPException(404, { message: `Object not found: ${objectKey}` });
+  const whole = async () => {
+    const obj = await readOrUnavailable(bucket.get(objectKey));
+    if (!obj) throw notFound();
+    return new Response(obj.body, { headers: downloadHeaders(obj, obj.size) });
+  };
 
-  const obj = await bucket.get(validation.sanitizedKey);
-  if (!obj) {
-    throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
+  if (c.req.method === 'HEAD') {
+    const head = await readOrUnavailable(bucket.head(objectKey));
+    if (!head) throw notFound();
+    return new Response(null, { headers: downloadHeaders(head, head.size) });
+  }
+  // A plain download is one read, as before
+  if (c.req.header('Range') === undefined) return whole();
+
+  // A range: the size is read first, then the slice. A slice of another
+  // version than the one sized (replaced between the two reads) is dropped
+  // and the new version is sent whole
+  const head = await readOrUnavailable(bucket.head(objectKey));
+  if (!head) throw notFound();
+  const range = requestedRange(c, head);
+  if (range?.kind === 'unsatisfiable') return unsatisfiable(head);
+  if (range?.kind !== 'range') return whole();
+  const read = await bucket
+    .get(objectKey, { range: { offset: range.offset, length: range.length } })
+    .catch(rangeRejectedOrUnavailable);
+  if (read === 'rejected') {
+    // R2 refused the range: the object was replaced by a shorter one since
+    // `head`. Judge the range again against what is there now: 416 when it
+    // still cannot be met, else the new version whole (never a retried slice)
+    const now = await readOrUnavailable(bucket.head(objectKey));
+    if (!now) throw notFound();
+    if (requestedRange(c, now)?.kind === 'unsatisfiable') return unsatisfiable(now);
+    return whole();
+  }
+  if (!read) throw notFound();
+  if (read.version !== head.version) {
+    await read.body.cancel().catch(() => {});
+    return whole();
+  }
+  return partialOrWhole(read.body, downloadHeaders(read, range.length), read.size, range);
+});
+
+const MediaAddressBodySchema = z.looseObject({ key: z.string().min(1) });
+
+/**
+ * An object key as a URL path, encoded segment by segment: the dashboard
+ * nginx refuses an encoded `/` (`%2F`) in an /api path, so a whole-key
+ * `encodeURIComponent` would make every address of a film in a folder
+ * unusable (as the dashboard's `objectKeySegments`).
+ */
+function keyPath(key: string): string {
+  return key.split('/').map(encodeURIComponent).join('/');
+}
+
+/**
+ * POST /:bucket/media-address - A signed address for ONE film (v1.49.0), for
+ * a `<video>` element, which cannot send the dashboard's custom header.
+ *
+ * Body `{ key }`. A catalogue bucket only (400 for `bifrost-backups`); the
+ * object must exist (404) and be a film (`mediaVideoType`, 400) within
+ * `PREVIEW_SOURCE_MAX_BYTES` (413). The address is bound to the bucket, the
+ * key, the object's current R2 version and an expiry, and lives
+ * `MEDIA_ADDRESS_TTL_SECONDS`; the HMAC key is derived from `ADMIN_API_KEY`
+ * (`src/utils/media-address.ts`). With one admin key, any keyed caller may
+ * ask, and the
+ * address works only through the dashboard nginx's media rule (or a direct
+ * keyed request that sends the same fetch metadata). `url` is a path on the
+ * dashboard origin: the download plus `?media=`.
+ */
+storageRoutes.post('/:bucket/media-address', async c => {
+  const bucketName = c.req.param('bucket');
+  const bucket = getBucket(c.env, bucketName);
+  if (!bucket) {
+    throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
+  }
+  if (!isValidR2Bucket(bucketName)) {
+    throw new HTTPException(400, {
+      message: 'Media addresses are issued for catalogue buckets only.',
+    });
+  }
+  const body = await parseJsonBody(c, MediaAddressBodySchema, 'media address request');
+  const validation = validateR2Key(body.key);
+  if (!validation.valid) {
+    throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
   }
 
-  const headers = new Headers();
-  if (obj.httpMetadata?.contentType) {
-    headers.set('Content-Type', obj.httpMetadata.contentType);
+  const objectKey = validation.sanitizedKey;
+  // A storage outage is the retryable 503, as on the download
+  const head = await readOrUnavailable(bucket.head(objectKey));
+  if (!head) {
+    // A fixed text: the answer names no object key
+    throw new HTTPException(404, { message: 'Object not found' });
   }
-  headers.set('Content-Length', obj.size.toString());
-  // httpEtag (quoted), never the raw `etag` hash — an unquoted entity-tag is
-  // invalid, and a client echoing it back in If-None-Match makes R2 reject the
-  // request outright.
-  headers.set('ETag', obj.httpEtag);
-  // Always a download, never a page (v1.39.0): a stored HTML or script file
-  // fetched through the admin API must not render on the host that serves it
-  // (its Content-Type is whatever the uploader declared). The dashboard's
-  // /api proxy enforces the same; feedback attachments already did this.
-  headers.set('Content-Disposition', 'attachment');
-  headers.set('X-Content-Type-Options', 'nosniff');
+  if (!mediaVideoType(head.httpMetadata?.contentType, objectKey)) {
+    throw new HTTPException(400, { message: 'Media addresses are issued for films only.' });
+  }
+  if (head.size > PREVIEW_SOURCE_MAX_BYTES) {
+    throw new HTTPException(413, { message: 'This file is too large to open in the browser.' });
+  }
 
-  return new Response(obj.body, { headers });
+  // The admin key check ran before this handler, so the key is set
+  const { token, expiresAt } = await issueMediaToken(
+    c.env.ADMIN_API_KEY ?? '',
+    { bucket: bucketName, key: objectKey, version: head.version },
+    Date.now(),
+  );
+  const url = `/api/storage/${encodeURIComponent(bucketName)}/objects/${keyPath(objectKey)}?${MEDIA_TOKEN_PARAM}=${token}`;
+  return c.json(
+    { success: true, data: { url, expiresAt: new Date(expiresAt).toISOString() } },
+    200,
+    { 'Cache-Control': 'no-store' },
+  );
 });
 
 // POST /:bucket/upload - Upload file

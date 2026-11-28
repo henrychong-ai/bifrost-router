@@ -1,12 +1,14 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
 import { storageKeys } from '@/hooks/use-storage';
 import { api } from '@/lib/api-client';
 import { ApiError, DownloadStoppedError, MalformedAnswerError } from '@/lib/api-error';
 import {
   apiRefusalText,
   defaultPreviewImageBucket,
+  momentSeconds,
   PREVIEW_MAKER_TEXT,
   PREVIEW_RENDERER_LOAD_TIMEOUT_MS,
   PREVIEW_SOURCE_DETAILS_TIMEOUT_MS,
@@ -15,6 +17,7 @@ import {
   PREVIEW_UPLOAD_TIMEOUT_MS,
   PreviewMakerError,
   type PreviewMakerText,
+  type PreviewSourceKind,
   previewBackgroundFor,
   previewImageKeyFor,
   previewMakerAvailable,
@@ -24,7 +27,7 @@ import {
   requestDeadline,
   shortContentHash,
 } from '@/lib/preview-image';
-import { imagePreviewCanvas, previewJpeg } from '@/lib/preview-image-canvas';
+import { imagePreviewCanvas, previewJpeg, videoPreviewCanvas } from '@/lib/preview-image-canvas';
 import { loadPdfRenderer, pdfRendererSupported } from '@/lib/preview-image-pdf-loader';
 import { knownSize } from '@/lib/stored-values';
 
@@ -34,19 +37,39 @@ export interface PreviewMakerFile {
   key: string;
 }
 
+/**
+ * How many times one frame's film load is tried, each with a fresh signed
+ * address (v1.49.0): the first, and one more after a failed load, whatever
+ * its cause.
+ */
+export const FILM_LOAD_ATTEMPTS = 2;
+
 /** The Worker's code for an upload whose key is taken (409, v1.48.0). */
 const STORE_OBJECT_EXISTS = 'STORE_OBJECT_EXISTS';
 
-/** What an image is drawn from: an image's or a PDF's downloaded or chosen bytes. */
-type Source = { kind: 'image' | 'pdf'; blob: Blob };
+/**
+ * What an image is drawn from: a film is played from a signed address of the
+ * route's file, asked for again for every frame (v1.49.0); an image or a PDF
+ * from its downloaded or chosen bytes.
+ */
+type Source =
+  | { kind: 'video'; file: PreviewMakerFile }
+  | { kind: Exclude<PreviewSourceKind, 'video'>; blob: Blob };
 
-type Ready = { source: Source; jpeg: Blob; url: string };
+/**
+ * A made image; `duration` is the film's length in seconds (0 for any other
+ * source), and `moment` the second it was drawn at (0 for any other source),
+ * which the moment box shows again when a redraw fails.
+ */
+type Ready = { source: Source; jpeg: Blob; url: string; duration: number; moment: number };
 
 type State =
   | { status: 'idle' }
   | { status: 'working' }
-  | { status: 'ready'; ready: Ready; uploadError?: string }
+  | { status: 'ready'; ready: Ready; uploadError?: string; drawError?: string }
   | { status: 'uploading'; ready: Ready }
+  // Another moment of a film being drawn: the last made image stays shown
+  | { status: 'drawing'; ready: Ready }
   | { status: 'done'; bucket: string; key: string }
   | { status: 'error'; message: string };
 
@@ -57,7 +80,10 @@ type State =
  * again.
  */
 const abandonTransient = (state: State): State =>
-  state.status === 'working' || state.status === 'ready' || state.status === 'uploading'
+  state.status === 'working' ||
+  state.status === 'ready' ||
+  state.status === 'uploading' ||
+  state.status === 'drawing'
     ? { status: 'idle' }
     : state;
 
@@ -80,8 +106,9 @@ const messageOf = (error: unknown, request: 'source' | 'upload'): PreviewMakerTe
 
 /**
  * "Create image from file" (v1.49.0): makes a 1200 x 630 JPEG
- * preview image in the browser from the first page of the route's PDF, or
- * from a local image ("Use a local image"); on a route whose file is an
+ * preview image in the browser from a chosen moment of the route's film or
+ * the first page of its PDF, or from a local image ("Use a local image"); on
+ * a route whose file is an
  * image a shared link shows the image itself and no card is sent, so the
  * maker is shown with both actions disabled and that reason (`fileIsImage`);
  * until the form's read of the stored type has answered, both wait
@@ -90,8 +117,10 @@ const messageOf = (error: unknown, request: 'source' | 'upload'): PreviewMakerTe
  * and key. Nothing is saved to the route until the form is saved. The PDF
  * renderer (`@/lib/preview-image-pdf`, with pdf.js) is loaded through a
  * dynamic import (`loadPdfRenderer`) only when a PDF is processed, so it is
- * never start-up code. A film gets one fixed message: films are not
- * supported yet.
+ * never start-up code. A film is never downloaded: a `<video>` plays it from
+ * a signed same-origin address (`api.storage.mediaAddress`), fresh for every
+ * frame drawn, so a moment chosen after any pause, however long, gets an
+ * address that is still valid.
  *
  * Work in flight belongs to the source it started from: when the route's
  * file changes, or the form closes, a later result is discarded (never
@@ -137,6 +166,8 @@ export function PreviewImageMaker({
   const reasonId = useId();
   const offered = previewUploadBuckets();
   const [chosenBucket, setBucket] = useState<string | null>(null);
+  // The film moment to draw, in seconds, as typed
+  const [seconds, setSeconds] = useState('0');
   const wanted = chosenBucket ?? (file && defaultPreviewImageBucket(file.bucket)) ?? '';
   const bucket = offered.includes(wanted) ? wanted : '';
   const localInput = useRef<HTMLInputElement>(null);
@@ -182,8 +213,11 @@ export function PreviewImageMaker({
   }, [uploading]);
 
   // The preview's blob URL is released when it is replaced or the form closes
+  // (kept while another moment of the film is drawn)
   const readyUrl =
-    state.status === 'ready' || state.status === 'uploading' ? state.ready.url : null;
+    state.status === 'ready' || state.status === 'uploading' || state.status === 'drawing'
+      ? state.ready.url
+      : null;
   useEffect(() => {
     if (!readyUrl) return undefined;
     return () => URL.revokeObjectURL(readyUrl);
@@ -220,25 +254,101 @@ export function PreviewImageMaker({
     return renderer.pdfPreviewCanvas(blob, background, { signal });
   }
 
-  async function render(source: Source, mine: number) {
-    setState({ status: 'working' });
+  /**
+   * A signed address of the route's film (v1.49.0), asked for under the
+   * details deadline: a refusal of the request shows the address request's
+   * own fixed text (`apiRefusalText('film', …)`), never the API's message;
+   * an answer of another shape is `failed`.
+   */
+  async function filmAddress(film: PreviewMakerFile, stop: AbortSignal): Promise<string> {
+    const deadline = requestDeadline(stop, PREVIEW_SOURCE_DETAILS_TIMEOUT_MS);
     try {
-      const canvas =
-        source.kind === 'pdf'
-          ? await pdfCanvas(source.blob, mine)
-          : await imagePreviewCanvas(source.blob, background);
+      return await Promise.race([
+        api.storage.mediaAddress(film.bucket, film.key, deadline.signal),
+        deadline.expired,
+      ]);
+    } catch (error) {
+      if (error instanceof ApiError) {
+        throw new PreviewMakerError(apiRefusalText('film', error.status, error.code));
+      }
+      throw error;
+    } finally {
+      deadline.clear();
+    }
+  }
+
+  /**
+   * A frame of the route's film at `at` seconds, played from a fresh signed
+   * address (v1.49.0) so that only the bytes the frame needs are fetched,
+   * never the whole file. A load that fails, whatever the cause, is tried
+   * once more with another fresh address (`FILM_LOAD_ATTEMPTS`); an aborted
+   * load is not. The address is never logged, shown or kept past this
+   * attempt.
+   */
+  async function videoFrame(film: PreviewMakerFile, at: number, mine: number) {
+    const signal = stopSignal();
+    for (let attempt = 1; ; attempt += 1) {
+      const src = await filmAddress(film, signal);
+      if (signal.aborted || !current(mine)) {
+        throw new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable);
+      }
+      try {
+        return await videoPreviewCanvas(src, at, background, signal);
+      } catch (error) {
+        const loadFailed =
+          error instanceof PreviewMakerError && error.text === PREVIEW_MAKER_TEXT.videoUnreadable;
+        if (attempt >= FILM_LOAD_ATTEMPTS || !loadFailed || signal.aborted || !current(mine)) {
+          throw error;
+        }
+      }
+    }
+  }
+
+  /**
+   * Draw `source` (at `at` seconds for a film) and show the made image.
+   * `kept` is the image shown while another moment of the same film is drawn
+   * (Use this moment): it stays shown, with the moment control, and a failure
+   * is shown beside it (`drawError`) instead of replacing it.
+   */
+  async function render(source: Source, at: number, mine: number, kept?: Ready) {
+    setState(kept ? { status: 'drawing', ready: kept } : { status: 'working' });
+    const fail = (message: PreviewMakerText) => {
+      // The image kept is the one that will be uploaded: the box shows its
+      // moment again, never the moment that failed
+      if (kept) setSeconds(String(kept.moment));
+      setState(
+        kept ? { status: 'ready', ready: kept, drawError: message } : { status: 'error', message },
+      );
+    };
+    try {
+      const drawn =
+        source.kind === 'video'
+          ? await videoFrame(source.file, at, mine)
+          : {
+              canvas:
+                source.kind === 'pdf'
+                  ? await pdfCanvas(source.blob, mine)
+                  : await imagePreviewCanvas(source.blob, background),
+              duration: 0,
+            };
       // Drawn after the source changed or the form closed: not encoded
       if (!current(mine)) return;
-      const encoded = await previewJpeg(canvas);
+      const encoded = await previewJpeg(drawn.canvas);
       // Finished after the source changed or the form closed: no blob URL
       if (!current(mine)) return;
-      if (!encoded) return setState({ status: 'error', message: PREVIEW_MAKER_TEXT.tooLargeImage });
+      if (!encoded) return fail(PREVIEW_MAKER_TEXT.tooLargeImage);
       setState({
         status: 'ready',
-        ready: { source, jpeg: encoded.blob, url: URL.createObjectURL(encoded.blob) },
+        ready: {
+          source,
+          jpeg: encoded.blob,
+          url: URL.createObjectURL(encoded.blob),
+          duration: drawn.duration,
+          moment: source.kind === 'video' ? at : 0,
+        },
       });
     } catch (error) {
-      if (current(mine)) setState({ status: 'error', message: messageOf(error, 'source') });
+      if (current(mine)) fail(messageOf(error, 'source'));
     }
   }
 
@@ -261,11 +371,17 @@ export function PreviewImageMaker({
         details.clear();
       }
       if (!current(mine)) return;
-      // Kind first, then size: the stored type and size are unvalidated data,
-      // and a film is refused whatever its size
+      // Kind first, then size: the stored type and size are unvalidated data;
+      // a film past the limit is refused too
       const decision = previewSourceDecision(meta.httpMetadata?.contentType, file.key, meta.size);
       if ('refusal' in decision) return setState({ status: 'error', message: decision.refusal });
       const { kind } = decision;
+      // A film is not downloaded into a blob: the element loads it by range.
+      // A new Create always draws moment 0, and the box shows it
+      if (kind === 'video') {
+        setSeconds('0');
+        return await render({ kind, file }, 0, mine);
+      }
       // A browser that cannot draw PDFs is told before the file is downloaded
       if (kind === 'pdf' && !pdfRendererSupported()) {
         return setState({ status: 'error', message: PREVIEW_MAKER_TEXT.pdfUnsupportedBrowser });
@@ -303,7 +419,7 @@ export function PreviewImageMaker({
         download.clear();
       }
       if (!current(mine)) return;
-      await render({ kind, blob }, mine);
+      await render({ kind, blob }, 0, mine);
     } catch (error) {
       if (current(mine)) setState({ status: 'error', message: messageOf(error, 'source') });
     }
@@ -314,7 +430,9 @@ export function PreviewImageMaker({
     // The same decision as a route's file: kind first, then size
     const decision = previewSourceDecision(chosen.type, chosen.name, chosen.size, { local: true });
     if ('refusal' in decision) return setState({ status: 'error', message: decision.refusal });
-    await render({ kind: decision.kind, blob: chosen }, generation.current);
+    // A film is refused as a local file by the decision above
+    if (decision.kind === 'video') return;
+    await render({ kind: decision.kind, blob: chosen }, 0, generation.current);
   }
 
   async function upload(ready: Ready) {
@@ -417,7 +535,8 @@ export function PreviewImageMaker({
     fileIsImage ||
     checking ||
     state.status === 'working' ||
-    state.status === 'uploading';
+    state.status === 'uploading' ||
+    state.status === 'drawing';
   // The one line that says why both actions are off, if they are
   const reason = fileIsImage
     ? PREVIEW_MAKER_TEXT.fileIsImage
@@ -428,8 +547,12 @@ export function PreviewImageMaker({
     ? PREVIEW_MAKER_TEXT.targetUnreadable
     : PREVIEW_MAKER_TEXT.targetFirst;
 
-  const ready = state.status === 'ready' || state.status === 'uploading' ? state.ready : null;
+  const ready =
+    state.status === 'ready' || state.status === 'uploading' || state.status === 'drawing'
+      ? state.ready
+      : null;
   const uploadError = state.status === 'ready' ? state.uploadError : undefined;
+  const drawError = state.status === 'ready' ? state.drawError : undefined;
 
   return (
     <div className="space-y-2 rounded-md border border-dashed border-charcoal-200 p-2">
@@ -502,6 +625,36 @@ export function PreviewImageMaker({
             height={158}
             className="rounded-sm border"
           />
+          {ready.source.kind === 'video' && (
+            <div className="flex items-center gap-2">
+              <label htmlFor="previewFrameSeconds" className="text-xs text-charcoal-700">
+                Moment (seconds{ready.duration > 0 ? `, up to ${Math.floor(ready.duration)}` : ''})
+              </label>
+              <Input
+                id="previewFrameSeconds"
+                inputMode="decimal"
+                value={seconds}
+                onChange={e => setSeconds(e.target.value)}
+                className="h-8 w-24"
+              />
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() =>
+                  void render(ready.source, momentSeconds(seconds), generation.current, ready)
+                }
+              >
+                {state.status === 'drawing' ? 'Drawing…' : 'Use this moment'}
+              </Button>
+            </div>
+          )}
+          {drawError && (
+            <p role="alert" className="text-sm text-destructive">
+              {drawError}
+            </p>
+          )}
           <div className="flex flex-wrap items-center gap-2">
             <label htmlFor="previewMakerBucket" className="text-xs text-charcoal-700">
               Upload to
