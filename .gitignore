@@ -25,9 +25,10 @@ Thumbs.db
 npm-debug.log*
 pnpm-debug.log*
 
-# Coverage reports
+# Coverage reports and Vitest 5 artifacts (attachments, reports)
 coverage/
 .ci-artifacts/
+.vitest/
 
 # Environment variables (examples stay tracked)
 .env

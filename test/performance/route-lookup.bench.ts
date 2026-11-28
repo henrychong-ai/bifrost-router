@@ -1,4 +1,4 @@
-import { bench, describe } from 'vitest';
+import { test } from 'vitest';
 import { lookupRoute } from '../../src/kv/lookup';
 import { routeKey } from '../../src/kv/schema';
 import type { KVRouteConfig } from '../../src/types';
@@ -61,45 +61,31 @@ const missKv = createLatencyModel(new Map());
 const exactKey = routeKey(DOMAIN, DEEP_PATH);
 const wildcardKeys = DEEP_PATH_WILDCARD_CANDIDATES.map(path => routeKey(DOMAIN, path));
 
-describe(`route lookup with ${READ_LATENCY_MS} ms per KV read`, () => {
-  bench(
-    'deep exact hit',
-    async () => {
+// Vitest 5: `bench` is a fixture of a test in a `*.bench.ts` file. The
+// default provider runs the benchmarks of one `bench.compare` one after
+// another in this order (the references last), as the Vitest 4 `bench()`
+// calls of one `describe` ran, so a load spike during one of them is not
+// shared by the others; the gate's median of three runs absorbs that. Each
+// benchmark keeps its own name, which the gate reads from the JSON
+// reporter's `benchmarks` field.
+test(`route lookup with ${READ_LATENCY_MS} ms per KV read`, async ({ bench }) => {
+  await bench.compare(
+    bench('deep exact hit', async () => {
       await lookupRoute(exactHitKv, DOMAIN, DEEP_PATH);
-    },
-    BENCH_OPTIONS,
-  );
-
-  bench(
-    'deep root-wildcard hit',
-    async () => {
+    }),
+    bench('deep root-wildcard hit', async () => {
       await lookupRoute(rootWildcardHitKv, DOMAIN, DEEP_PATH);
-    },
-    BENCH_OPTIONS,
-  );
-
-  bench(
-    'deep miss',
-    async () => {
+    }),
+    bench('deep miss', async () => {
       await lookupRoute(missKv, DOMAIN, DEEP_PATH);
-    },
-    BENCH_OPTIONS,
-  );
-
-  bench(
-    'reference: one KV read',
-    async () => {
+    }),
+    bench('reference: one KV read', async () => {
       await missKv.get(exactKey);
-    },
-    BENCH_OPTIONS,
-  );
-
-  bench(
-    'reference: two KV rounds',
-    async () => {
+    }),
+    bench('reference: two KV rounds', async () => {
       await missKv.get(exactKey);
       await Promise.all(wildcardKeys.map(key => missKv.get(key)));
-    },
+    }),
     BENCH_OPTIONS,
   );
 });

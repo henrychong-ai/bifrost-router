@@ -15,7 +15,7 @@
     "dist"
   ],
   "engines": {
-    "node": ">=24.0.0"
+    "node": "^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "build": "tsc",
@@ -33,6 +33,6 @@
     "jsqr": "1.4.0",
     "sharp": "0.35.5",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.12"
+    "vitest": "^5.1.2"
   }
 }
