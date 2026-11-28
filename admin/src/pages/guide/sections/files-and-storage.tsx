@@ -1,9 +1,14 @@
-import { STORAGE_LIST_MATERIALISE_CAP } from '@bifrost/shared';
+import {
+  PREVIEW_IMAGE_MAX_KB,
+  PREVIEW_SOURCE_MAX_BYTES,
+  STORAGE_LIST_MATERIALISE_CAP,
+} from '@bifrost/shared';
 import { GuideSection, MediaSlot, Tip, Warn } from '../guide-primitives';
 import { GUIDE_SECTIONS } from '../guide-registry';
 
 const meta = GUIDE_SECTIONS.find(s => s.id === 'files-and-storage')!;
 const listCap = STORAGE_LIST_MATERIALISE_CAP.toLocaleString('en-GB');
+const sourceMaxMb = PREVIEW_SOURCE_MAX_BYTES / 1_000_000;
 
 export function FilesAndStorageSection() {
   return (
@@ -36,6 +41,28 @@ export function FilesAndStorageSection() {
         manual <strong>Purge Cache</strong> action if a stale copy ever lingers. If the purge warns
         that the route lookup failed, the file's own URLs were purged but a short link to it may
         still show the old version for a while: purge again.
+      </p>
+      <p>
+        <strong>Link preview images:</strong> a route that serves one file can carry a link preview
+        (the card chat apps show when the link is shared), set in the route dialog. Its image is a
+        JPEG or PNG of at most {PREVIEW_IMAGE_MAX_KB} KB in a bucket with its own web address:
+        upload one here and name it in the route, or make one in the route dialog.{' '}
+        <strong>Create image from file</strong> draws a 1200 x 630 JPEG in your browser from the
+        first page of the route's PDF, on the domain's background colour (white unless configured)
+        without cropping or stretching; <strong>Use a local image</strong> does the same with an
+        image from your computer. Choose a bucket and <strong>Upload image</strong>: it is stored
+        under <code>previews/</code> with a name that carries a fingerprint of its bytes, so it
+        never replaces another image, and the image fields are filled in. The route changes only
+        when you save it; saving waits for an upload still in progress. Files of up to {sourceMaxMb}{' '}
+        MB can be opened. Films are not supported yet: take a still with another app and use it as a
+        local image. A PDF needs a current browser (Chrome or Edge 147, Firefox 144 or Safari 26.2
+        or later); one that needs a password, is damaged or has no pages gets a message instead.
+        Fonts a PDF does not carry are drawn with your computer's own fonts. The maker needs the
+        dashboard to be opened over HTTPS (or on localhost): opened over plain HTTP from another
+        name, it says so instead of offering its buttons. On a route whose file is an image, a
+        shared link shows the image itself, so no card is sent: both buttons are shown disabled,
+        with that reason under them. While the dashboard is still checking the route's file, the
+        buttons wait a moment.
       </p>
       <Tip>
         Files in public buckets are served from a CDN — after replacing one, the auto-purge handles

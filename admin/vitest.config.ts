@@ -2,6 +2,11 @@ import path from 'path';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // The build defines it from the pdf.js data's hash (vite.config.ts); tests
+  // use a fixed stand-in
+  define: {
+    BIFROST_PDFJS_DATA_PATH: JSON.stringify('/assets/pdfjs-6.5.438-0123456789ab/'),
+  },
   resolve: {
     alias: {
       '@': path.resolve(import.meta.dirname, './src'),

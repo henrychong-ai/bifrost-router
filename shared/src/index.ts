@@ -179,7 +179,13 @@ export {
   servablePreview,
 } from './link-preview.js';
 // MIME detection
-export { EXTENSION_MIME_MAP, getContentTypeFromKey } from './mime.js';
+export {
+  EXTENSION_MIME_MAP,
+  getContentTypeFromKey,
+  mediaVideoType,
+  PREVIEW_SOURCE_MAX_BYTES,
+  storedContentTypeOf,
+} from './mime.js';
 // A route path, slug or object key as URL path segments (v1.39.0), for the
 // dashboard and the API client alike
 export { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments.js';

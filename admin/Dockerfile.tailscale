@@ -45,8 +45,10 @@ WORKDIR /app/admin
 # image layers and build cache entirely.
 # Vite's dependency pre-bundling cache lives at node_modules/.vite — mounted
 # here so it survives across builds.
+# The build manifest (dist/.vite/, read by the size check, v1.49.0) is
+# removed, so nginx never serves it.
 RUN --mount=type=cache,id=vite-deps,target=/app/admin/node_modules/.vite \
-    pnpm run build
+    pnpm run build && rm -rf dist/.vite
 
 # Production stage with Tailscale
 FROM nginx:alpine

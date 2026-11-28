@@ -7,6 +7,7 @@ import {
   PREVIEW_VIDEO_DIMENSION_MAX,
   sanitizePreviewDescription,
   sanitizePreviewTitle,
+  storedContentTypeOf,
 } from '@bifrost/shared';
 import type { Route, UpdateRouteInput } from './schemas';
 import { isR2BucketName, isRedirectStatusCode } from './schemas';
@@ -120,11 +121,11 @@ export function previewFileContentType(target: string, storedContentType: unknow
 
 /**
  * A stored content type as read from the network: only a non-empty string
- * counts; anything else is no stored type, so the file name decides.
+ * counts; anything else is no stored type, so the file name decides. One
+ * guard for every dashboard reader, the image maker included (v1.49.0: moved
+ * to `@bifrost/shared`, re-exported here for the route form).
  */
-export function storedContentTypeOf(value: unknown): string | undefined {
-  return typeof value === 'string' && value !== '' ? value : undefined;
-}
+export { storedContentTypeOf };
 
 /**
  * Whether the form's file previews as itself rather than as a card: judged
@@ -232,15 +233,28 @@ export function previewFormErrors(
   };
 }
 
-/** Whether the link-preview section blocks saving: one of its fields has an error. */
+/** Why saving waits while the preview image is still uploading (v1.49.0). */
+export const PREVIEW_UPLOAD_PENDING =
+  'The preview image is still uploading. Save once it has finished.';
+
+/**
+ * Whether the link-preview section blocks saving: one of its fields has an
+ * error, or an image upload is still in flight (v1.49.0: saving then would
+ * close the form, leave the uploaded object unreferenced and keep the old
+ * image). The button and the submit handler both ask.
+ */
 export function previewFormBlocked(
   opened: RouteFormValues,
   current: RouteFormValues,
   allowed: boolean,
+  uploadPending = false,
 ): boolean {
   const errors = previewFormErrors(opened, current, allowed);
-  return [errors.title, errors.image, errors.videoWidth, errors.videoHeight].some(
-    error => error !== null,
+  return (
+    uploadPending ||
+    [errors.title, errors.image, errors.videoWidth, errors.videoHeight].some(
+      error => error !== null,
+    )
   );
 }
 

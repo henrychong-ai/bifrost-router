@@ -140,6 +140,11 @@ jobs:
       - name: Changelog chunk ceiling
         run: pnpm run check:changelog-chunk
 
+      - name: Dashboard size gate
+        # Start-up code and on-demand files under their ceilings, and the
+        # pdf.js data directory the PDF preview image needs (v1.49.0)
+        run: pnpm run check:dashboard-size
+
       - name: Analytics performance gate
         run: pnpm run benchmark:analytics
 

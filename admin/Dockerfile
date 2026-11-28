@@ -33,7 +33,9 @@ WORKDIR /app/admin
 # The bundle takes no environment: it calls its own origin, and the runtime
 # nginx proxies /api to the Worker with the key (v1.39.0). ADMIN_API_KEY is a
 # runtime env var of the container, never a build arg.
-RUN pnpm run build
+# The build manifest (dist/.vite/, read by the size check, v1.49.0) is
+# removed, so nginx never serves it.
+RUN pnpm run build && rm -rf dist/.vite
 
 # Production stage
 FROM nginx:alpine

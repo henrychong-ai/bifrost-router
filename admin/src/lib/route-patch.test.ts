@@ -14,6 +14,7 @@ import {
   PREVIEW_DIMENSION_INVALID,
   PREVIEW_IMAGE_INCOMPLETE,
   PREVIEW_TITLE_NEEDED,
+  PREVIEW_UPLOAD_PENDING,
   PREVIEW_VIDEO_PAIR_NEEDED,
   parsePreviewDimension,
   previewCreateFields,
@@ -267,6 +268,17 @@ const errorsOf = (route: Route | undefined, edit: Partial<RouteFormValues>) => {
 };
 
 describe('link-preview fields in the route form (v1.48.0)', () => {
+  it('an image upload in flight blocks saving, even with no field error (v1.49.0)', () => {
+    const opened = routeFormValues(withPreview);
+    const allowed = formAllowsPreview({ type: 'r2', path: withPreview.path });
+    expect(previewFormBlocked(opened, opened, allowed)).toBe(false);
+    expect(previewFormBlocked(opened, opened, allowed, true)).toBe(true);
+    expect(previewFormBlocked(opened, opened, allowed, false)).toBe(false);
+    expect(PREVIEW_UPLOAD_PENDING).toBe(
+      'The preview image is still uploading. Save once it has finished.',
+    );
+  });
+
   it('the form shows the stored fields, sizes as text; a new form has them blank', () => {
     expect(routeFormValues(withPreview)).toMatchObject({
       previewTitle: 'Title',

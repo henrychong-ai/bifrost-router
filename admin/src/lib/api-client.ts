@@ -23,7 +23,12 @@ import {
 } from '@bifrost/shared';
 import { z } from 'zod';
 import { env } from '@/env';
-import { ApiError, UNCONFIRMED_ANSWER_STATUS } from './api-error';
+import {
+  ApiError,
+  DownloadStoppedError,
+  MalformedAnswerError,
+  UNCONFIRMED_ANSWER_STATUS,
+} from './api-error';
 import { DASHBOARD_REQUEST_HEADER, DASHBOARD_REQUEST_VALUE } from './dashboard-request';
 import {
   type AnalyticsQueryParams,
@@ -144,6 +149,60 @@ async function fetchApi<T>(
  * (`UNADDRESSABLE_OBJECT_KEY`), and the page reports that message.
  */
 export { objectKeySegments, pathSegments };
+
+/**
+ * The upload's 2xx answer, read as untrusted data (v1.49.0): only the stored
+ * object's key is used. `success` must be `true`, and `data.key` a string.
+ */
+const UploadAnswerSchema = z.object({
+  success: z.literal(true),
+  data: z.object({ key: z.string() }),
+});
+
+/** How a download is bounded (`storageApi.downloadObject`, v1.49.0). */
+export interface DownloadOptions {
+  signal?: AbortSignal | undefined;
+  /** Read before the body: false refuses the answer, its body unread. */
+  check?: ((headers: Headers) => boolean) | undefined;
+  /** The most bytes read from the body, counted as they stream. */
+  maxBytes?: number | undefined;
+}
+
+/**
+ * The body as a Blob, never more than `maxBytes` (v1.49.0). An answer that
+ * states a `Content-Length` within the limit is read by the browser
+ * (`response.blob()`): the browser delivers no more than that length, and
+ * holds the bytes itself instead of a JavaScript copy beside the Blob. One
+ * that states more is cancelled unread. One with no usable length is read
+ * chunk by chunk and cancelled as soon as it passes the limit. Either way
+ * `DownloadStoppedError('too-large')`; the request's signal ends both reads.
+ */
+async function readBounded(response: Response, maxBytes: number): Promise<Blob> {
+  const stated = response.headers.get('Content-Length')?.trim() ?? '';
+  if (/^\d+$/.test(stated)) {
+    if (Number(stated) > maxBytes) {
+      await response.body?.cancel().catch(() => {});
+      throw new DownloadStoppedError('too-large');
+    }
+    return response.blob();
+  }
+  const type = response.headers.get('Content-Type') ?? '';
+  if (!response.body) return new Blob([], { type });
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    received += value.byteLength;
+    if (received > maxBytes) {
+      await reader.cancel().catch(() => {});
+      throw new DownloadStoppedError('too-large');
+    }
+    chunks.push(value);
+  }
+  return new Blob(chunks, { type });
+}
 
 function buildQueryString(params: Record<string, string | number | boolean | undefined>): string {
   const filtered = Object.entries(params).filter(
@@ -813,9 +872,10 @@ export const storageApi = {
   },
 
   /**
-   * Get metadata for a specific object
+   * Get metadata for a specific object. `signal` aborts the request (the
+   * preview image maker closing, v1.49.0).
    */
-  async getObjectMeta(bucket: string, key: string): Promise<R2ObjectInfo> {
+  async getObjectMeta(bucket: string, key: string, signal?: AbortSignal): Promise<R2ObjectInfo> {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/meta/${objectKeySegments(key)}`,
       z.object({
@@ -840,19 +900,22 @@ export const storageApi = {
           commentUpdatedAt: z.number().optional(),
         }),
       }),
+      signal ? { signal } : {},
     );
     return response.data;
   },
 
   /**
    * Download an object as a blob. `signal` aborts the request and the reading
-   * of its body (v1.47.0: the QR logo download's time limit).
+   * of its body (v1.47.0: the QR logo download's time limit). For the preview
+   * image maker (v1.49.0): `check` reads the answer's headers before the body
+   * and refuses it with `DownloadStoppedError('refused')`, cancelling the
+   * body unread; `maxBytes` bounds the body (`readBounded`: a stated length
+   * within it is read by the browser, one past it is cancelled unread, and a
+   * body with no stated length is counted as it streams) with
+   * `DownloadStoppedError('too-large')`. A refusal carries its code.
    */
-  async downloadObject(
-    bucket: string,
-    key: string,
-    options: { signal?: AbortSignal | undefined } = {},
-  ): Promise<Blob> {
+  async downloadObject(bucket: string, key: string, options: DownloadOptions = {}): Promise<Blob> {
     const url = new URL(
       `/api/storage/${encodeURIComponent(bucket)}/objects/${objectKeySegments(key)}`,
       API_BASE,
@@ -862,21 +925,32 @@ export const storageApi = {
 
     if (!response.ok) {
       const error = await readErrorBody(response);
-      throw new ApiError(response.status, error.error || `HTTP ${response.status}`);
+      throw new ApiError(response.status, error.error || `HTTP ${response.status}`, undefined, {
+        code: error.code,
+      });
     }
 
-    return response.blob();
+    if (options.check && !options.check(response.headers)) {
+      await response.body?.cancel().catch(() => {});
+      throw new DownloadStoppedError('refused');
+    }
+    if (options.maxBytes === undefined) return response.blob();
+    return readBounded(response, options.maxBytes);
   },
 
   /**
-   * Upload a file to a bucket
+   * Upload a file to a bucket. The 2xx answer must name the stored object
+   * (`{ success: true, data: { key } }`), else `MalformedAnswerError`
+   * (v1.49.0): an answer of another shape is an error, never a success.
+   * `signal` aborts the request (the preview image maker closing). A refusal
+   * carries its code (`STORE_OBJECT_EXISTS`, `STORE_PREVIEW_IMAGE_IN_USE`).
    */
   async uploadObject(
     bucket: string,
     file: File,
     key: string,
-    options?: { overwrite?: boolean },
-  ): Promise<R2ObjectInfo> {
+    options?: { overwrite?: boolean; signal?: AbortSignal | undefined },
+  ): Promise<{ key: string }> {
     const url = new URL(`/api/storage/${encodeURIComponent(bucket)}/upload`, API_BASE);
 
     const formData = new FormData();
@@ -889,15 +963,25 @@ export const storageApi = {
     const response = await apiFetch(url, {
       method: 'POST',
       body: formData,
+      ...(options?.signal && { signal: options.signal }),
     });
 
     if (!response.ok) {
       const error = await readErrorBody(response);
-      throw new ApiError(response.status, error.error || `HTTP ${response.status}`);
+      throw new ApiError(response.status, error.error || `HTTP ${response.status}`, undefined, {
+        code: error.code,
+      });
     }
 
-    const data: unknown = await response.json();
-    return (data as { data: R2ObjectInfo }).data;
+    let data: unknown;
+    try {
+      data = await response.json();
+    } catch {
+      throw new MalformedAnswerError();
+    }
+    const parsed = UploadAnswerSchema.safeParse(data);
+    if (!parsed.success) throw new MalformedAnswerError();
+    return { key: parsed.data.data.key };
   },
 
   /**

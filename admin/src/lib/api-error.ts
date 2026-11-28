@@ -36,6 +36,37 @@ export class ApiError extends Error {
 }
 
 /**
+ * A storage upload answered 2xx with a body the dashboard cannot read as the
+ * stored object (v1.49.0): not `{ success: true, data: { key } }`. Treated as
+ * an error, never as a success, so nothing is filled in from an answer that
+ * does not name the stored object; whether the bytes were stored is unknown.
+ * A fixed message.
+ */
+export class MalformedAnswerError extends Error {
+  constructor() {
+    super("The upload's answer could not be read.");
+    this.name = 'MalformedAnswerError';
+  }
+}
+
+/**
+ * A download stopped by the dashboard itself (v1.49.0): its answer was
+ * refused before the body was read (`DownloadOptions.check`), or the body
+ * passed `maxBytes` and was cancelled. `reason` says which; the message is a
+ * fixed text.
+ */
+export class DownloadStoppedError extends Error {
+  readonly reason: 'refused' | 'too-large';
+  constructor(reason: 'refused' | 'too-large') {
+    super(
+      reason === 'too-large' ? 'The download passed its size limit.' : 'The download was refused.',
+    );
+    this.name = 'DownloadStoppedError';
+    this.reason = reason;
+  }
+}
+
+/**
  * The status of an {@link ApiError} the dashboard builds itself from an answer
  * that says nothing definite (v1.41.2): a route write the server answered 2xx
  * with `success: false` or no route. A 2xx means the request was not refused,

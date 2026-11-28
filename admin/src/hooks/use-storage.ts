@@ -3,6 +3,7 @@ import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback } from 'react';
 import type { R2MetadataUpdate, StorageListParams } from '@/lib/api-client';
 import { api } from '@/lib/api-client';
+import { MalformedAnswerError } from '@/lib/api-error';
 import type { RouteWithDomain } from '@/lib/schemas';
 import { routeKeys, usePendingRouteView } from './use-routes';
 
@@ -77,8 +78,23 @@ export function useUploadObject() {
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: storageKeys.all });
     },
+    // An answer that could not be read may follow a stored upload (v1.49.0):
+    // the lists are reloaded to show what is really there
+    onError: error => {
+      if (error instanceof MalformedAnswerError) {
+        void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+      }
+    },
   });
 }
+
+/**
+ * The Storage page's text for an upload or Replace whose 2xx answer could not
+ * be read (v1.49.0): the file may have been stored, so the operator checks
+ * the list before uploading again.
+ */
+export const UPLOAD_ANSWER_UNREADABLE =
+  "The upload's answer could not be read; check the list before uploading again.";
 
 export function useDeleteObject() {
   const queryClient = useQueryClient();

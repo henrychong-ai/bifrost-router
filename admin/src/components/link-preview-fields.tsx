@@ -8,10 +8,16 @@ import {
 } from '@bifrost/shared';
 import { FieldHint } from '@/components/field-hint';
 import { LinkPreviewCard } from '@/components/link-preview-card';
+import { PreviewImageMaker, type PreviewMakerFile } from '@/components/preview-image-maker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import type { LivePreviewCard } from '@/lib/live-preview-card';
+import {
+  previewBackgroundFor,
+  previewMakerAvailable,
+  previewUploadBuckets,
+} from '@/lib/preview-image';
 import type { PreviewFieldErrors, RouteFormValues } from '@/lib/route-patch';
 
 /** The form fields this section edits. */
@@ -36,11 +42,22 @@ export type LinkPreviewFieldValues = Pick<
  * stored bucket no longer among them is still listed, disabled, so it shows.
  * `errors` are the form's field errors (`previewFormErrors`), shown as given.
  * `card` is the live card (`livePreviewCard`): what a save now would send.
+ * `maker` is the route "Create image from file" works for (v1.49.0), shown
+ * only while some bucket can take an uploaded image; when the route's file is
+ * itself an image (`fileIsImage`: an image file is never answered with a
+ * card, so the file is the preview image) it is shown with both actions
+ * disabled and that reason beside them, in place of the section's own note
+ * (the live card at the end also says no card is sent); until the form's
+ * read of the stored type has answered (`maker.checking`) both wait;
+ * `maker.onUploadingChange`
+ * reports an upload in flight, so the form holds saving until the image
+ * fields are filled.
  */
 export function LinkPreviewFields({
   values,
   onChange,
   errors,
+  maker,
   fileIsImage = false,
   card,
   disabled = false,
@@ -48,6 +65,16 @@ export function LinkPreviewFields({
   values: LinkPreviewFieldValues;
   onChange: (patch: Partial<LinkPreviewFieldValues>) => void;
   errors: PreviewFieldErrors;
+  /** The route the "Create image from file" action works for; absent hides it. */
+  maker?: {
+    file: PreviewMakerFile | null;
+    targetUnreadable?: boolean;
+    /** The read of the file's stored type has not answered: the maker waits. */
+    checking?: boolean;
+    routePath: string;
+    host: string;
+    onUploadingChange?: (uploading: boolean) => void;
+  };
   /** The route's file is an image: it previews as itself, and no card is sent. */
   fileIsImage?: boolean;
   /** The live card; absent shows none. */
@@ -57,6 +84,15 @@ export function LinkPreviewFields({
   const buckets: readonly string[] = previewImageBuckets();
   const stored = values.previewImageBucket;
   const storedOutside = stored !== '' && !buckets.includes(stored);
+  // Nothing to make an image for without a bucket to put it in
+  const showMaker = maker !== undefined && previewUploadBuckets().length > 0;
+  // One explanation for an image file: the maker's own line when it can show
+  // it, else the section's note (no maker, or no secure context)
+  const makerExplainsImage = showMaker && previewMakerAvailable();
+  // Judged by the stored type once the form's read of it has answered; until
+  // then the maker waits, with no image reason
+  const makerChecking = maker?.checking === true;
+  const makerFileIsImage = fileIsImage && !makerChecking;
   const {
     title: titleError,
     image: imageError,
@@ -80,7 +116,7 @@ export function LinkPreviewFields({
         </p>
       </div>
 
-      {fileIsImage && (
+      {fileIsImage && !makerExplainsImage && (
         <p role="note" className="font-inter text-tiny text-muted-foreground">
           This file is an image: a shared link already shows the image itself, so these details are
           not sent as a card.
@@ -168,7 +204,7 @@ export function LinkPreviewFields({
           <FieldHint
             htmlFor="previewImageKey"
             label="Image key"
-            hint={`A JPEG or PNG of at most ${PREVIEW_IMAGE_MAX_KB} KB, ideally 1200 x 630 pixels. Upload it on the Storage page first; its size is read from the file when you save.`}
+            hint={`A JPEG or PNG of at most ${PREVIEW_IMAGE_MAX_KB} KB, ideally 1200 x 630 pixels. Upload it on the Storage page first, or make one below; its size is read from the file when you save.`}
           />
           <Input
             id="previewImageKey"
@@ -188,6 +224,34 @@ export function LinkPreviewFields({
           </p>
         )}
       </div>
+
+      {maker && showMaker && (
+        <PreviewImageMaker
+          // A new file, or a domain with another background, is a new
+          // instance: work for the old one is discarded, so no image drawn on
+          // another background is kept (the route path is read when the image
+          // is uploaded, so typing in the path field keeps a made image)
+          // An image route's disabled maker is its own instance too, so no
+          // image made before the file was found to be an image is kept
+          key={JSON.stringify([
+            maker.file?.bucket ?? '',
+            maker.file?.key ?? '',
+            previewBackgroundFor(maker.host),
+            makerFileIsImage,
+          ])}
+          fileIsImage={makerFileIsImage}
+          checking={makerChecking}
+          file={maker.file}
+          targetUnreadable={maker.targetUnreadable}
+          routePath={maker.routePath}
+          host={maker.host}
+          onUploadingChange={maker.onUploadingChange}
+          disabled={disabled}
+          onCreated={(bucket, key) =>
+            onChange({ previewImageBucket: bucket, previewImageKey: key })
+          }
+        />
+      )}
 
       <div className="space-y-1">
         <Label className="font-inter text-small text-charcoal-700">

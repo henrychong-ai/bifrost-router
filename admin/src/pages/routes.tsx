@@ -106,6 +106,7 @@ import type { QrPageNavState } from '@/lib/qr-page-domain';
 import {
   formAllowsPreview,
   NEW_ROUTE_FORM_VALUES,
+  PREVIEW_UPLOAD_PENDING,
   previewCreateFields,
   previewFileIsImage,
   previewFormBlocked,
@@ -323,13 +324,18 @@ function RouteForm(props: RouteFormProps) {
   // changed in this dialog: the Update button and the submit handler share
   // the one decision
   const previewErrors = previewFormErrors(opened, formData, previewAllowed);
-  const previewBlocked = previewFormBlocked(opened, formData, previewAllowed);
+  // An image upload in flight holds saving too (v1.49.0): saving would close
+  // the form before the upload fills the image fields
+  const [previewUploadPending, setPreviewUploadPending] = useState(false);
+  const previewBlocked = previewFormBlocked(opened, formData, previewAllowed, previewUploadPending);
   // The file is judged as serving judges it: by its stored content type once
   // read, else by its name. The bucket and key settle together (typing sends
   // no request until both stop changing), the read is made only while the form
   // allows a preview, and once: a missing file is expected while a key is typed
+  const previewTargetReadable =
+    formData.target !== '' && routeTargetProblem('r2', formData.target) === null;
   const livePreviewFile =
-    previewAllowed && formData.target && routeTargetProblem('r2', formData.target) === null
+    previewAllowed && previewTargetReadable
       ? JSON.stringify([formData.bucket, formData.target])
       : '';
   const settledPreviewFile = useDebounce(livePreviewFile, 400);
@@ -339,6 +345,17 @@ function RouteForm(props: RouteFormProps) {
     previewFileSettled ? formData.target : '',
     { retry: false, refetchOnWindowFocus: false },
   );
+  // The read of the file's stored type has not answered yet (or the key is
+  // still settling): the image maker waits, so it never judges the file by
+  // its key's extension alone and then flips over work in flight. A failed
+  // or refused read is an answer: the extension decides then
+  const previewFileChecking =
+    livePreviewFile !== '' &&
+    !(
+      previewFileSettled &&
+      (previewFileMeta.data !== undefined ||
+        (previewFileMeta.error !== null && previewFileMeta.error !== undefined))
+    );
   // The read is unvalidated network data: only a non-empty string is a type
   const storedContentType = previewFileSettled
     ? storedContentTypeOf(previewFileMeta.data?.httpMetadata?.contentType)
@@ -918,6 +935,18 @@ function RouteForm(props: RouteFormProps) {
               errors={previewErrors}
               fileIsImage={previewFileIsImage(formData, storedContentType)}
               card={previewCardDecision}
+              maker={{
+                // Only a target the storage API would read, as the live card;
+                // otherwise the button is off with its hint
+                file: previewTargetReadable
+                  ? { bucket: formData.bucket, key: formData.target }
+                  : null,
+                targetUnreadable: formData.target !== '' && !previewTargetReadable,
+                checking: previewFileChecking,
+                routePath: formData.path,
+                host: previewHost,
+                onUploadingChange: setPreviewUploadPending,
+              }}
               disabled={isSubmitting}
             />
           )}
@@ -974,6 +1003,12 @@ function RouteForm(props: RouteFormProps) {
         />
       </div>
 
+      {previewUploadPending && (
+        <output className="block font-inter text-tiny text-muted-foreground">
+          {PREVIEW_UPLOAD_PENDING}
+        </output>
+      )}
+
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} className="font-inter">
           Cancel
@@ -987,6 +1022,7 @@ function RouteForm(props: RouteFormProps) {
             unsupported.length > 0 ||
             previewBlocked
           }
+          title={previewUploadPending ? PREVIEW_UPLOAD_PENDING : undefined}
           className="font-inter bg-blue-950 hover:bg-blue-900"
         >
           {isSubmitting ? 'Saving...' : route ? 'Update' : 'Create'}

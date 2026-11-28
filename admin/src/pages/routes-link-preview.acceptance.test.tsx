@@ -5,9 +5,12 @@
  * data hooks mocked: the section shows for a single-file r2 route, an edit
  * sends only the changed preview field, a field error holds the save, the
  * live card follows the fields and the dashboard's read of the file, and a
- * create sends the preview fields that hold a value.
+ * create sends the preview fields that hold a value. The image maker
+ * (v1.49.0) is a stub here: its own behaviour is
+ * `preview-image-maker.test.tsx`'s; here the form's wiring is checked.
  */
 
+import { R2_BUCKET_CUSTOM_DOMAINS } from '@bifrost/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -15,6 +18,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '@/lib/api-error';
 import { usePreviewBuckets } from '@/lib/preview-buckets.fixture';
+import { PREVIEW_UPLOAD_PENDING } from '@/lib/route-patch';
 import type { Route } from '@/lib/schemas';
 
 const state = vi.hoisted(() => ({
@@ -73,6 +77,40 @@ vi.mock('@/context', () => ({
   useRoutesFilters: () => ({ filters: state.filters, setFilters: vi.fn<() => void>() }),
 }));
 vi.mock('@/components/link-preview', () => ({ LinkPreview: () => null }));
+vi.mock('@/components/preview-image-maker', () => ({
+  PreviewImageMaker: (props: {
+    file: { bucket: string; key: string } | null;
+    targetUnreadable?: boolean;
+    fileIsImage?: boolean;
+    checking?: boolean;
+    routePath: string;
+    host: string;
+    onCreated: (bucket: string, key: string) => void;
+    onUploadingChange?: (uploading: boolean) => void;
+  }) => (
+    <div
+      data-testid="maker"
+      data-file={JSON.stringify(props.file)}
+      data-host={props.host}
+      data-target-unreadable={String(props.targetUnreadable ?? false)}
+      data-file-is-image={String(props.fileIsImage ?? false)}
+      data-checking={String(props.checking ?? false)}
+    >
+      <button type="button" onClick={() => props.onUploadingChange?.(true)}>
+        Stub start upload
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          props.onCreated('assets', `previews/${props.routePath.slice(1)}-0123456789abcdef.jpg`);
+          props.onUploadingChange?.(false);
+        }}
+      >
+        Stub finish upload
+      </button>
+    </div>
+  ),
+}));
 vi.mock('sonner', () => ({ toast: toasts }));
 
 import { RoutesPage } from './routes';
@@ -286,15 +324,132 @@ describe('the route dialog link-preview section (v1.48.0)', () => {
     expect(card()).toContain('No card will be sent. The file was not found in its bucket');
   });
 
-  it('a file stored as an image gets the image note, by its stored type', async () => {
+  it('a file stored as an image: the maker gives the reason in place of the note, by its stored type', async () => {
     state.meta = { data: { httpMetadata: { contentType: 'image/png' } }, error: null };
     await editing({ ...withPreview, target: 'docs/report' });
-    expect(document.querySelector('[role="note"]')?.textContent).toContain('This file is an image');
+    expect(
+      document.querySelector('[data-testid="maker"]')?.getAttribute('data-file-is-image'),
+    ).toBe('true');
+    expect(document.querySelector('[role="note"]')).toBeNull();
   });
 
   it('a target that cannot be an object key is not read', async () => {
     await editing({ ...file, target: 'https://example.com/a.pdf' });
     expect(state.metaCalls.every(([bucket, key]) => bucket === '' && key === '')).toBe(true);
+  });
+});
+
+const maker = () => document.querySelector('[data-testid="maker"]');
+
+describe('the image maker in the route dialog (v1.49.0)', () => {
+  it("works for the route's own file and domain", async () => {
+    await editing(withPreview);
+    expect(maker()?.getAttribute('data-host')).toBe(DOMAIN);
+    expect(JSON.parse(maker()?.getAttribute('data-file') ?? 'null')).toEqual({
+      bucket: 'files',
+      key: 'docs/report.pdf',
+    });
+    expect(maker()?.getAttribute('data-target-unreadable')).toBe('false');
+  });
+
+  // Only a target the storage API would read, as the live card
+  it.each([
+    ['a folder', 'docs/'],
+    ['a leading slash', '/docs/report.pdf'],
+    ['a parent segment', 'docs/../report.pdf'],
+  ])('a target that is %s gives the maker no file, with its own hint', async (_label, target) => {
+    await editing(withPreview);
+    await typeInto(input('target'), target);
+    expect(maker()?.getAttribute('data-file')).toBe('null');
+    expect(maker()?.getAttribute('data-target-unreadable')).toBe('true');
+  });
+
+  it('an empty target gives no file and the plain hint', async () => {
+    await editing(withPreview);
+    await typeInto(input('target'), '');
+    expect(maker()?.getAttribute('data-file')).toBe('null');
+    expect(maker()?.getAttribute('data-target-unreadable')).toBe('false');
+  });
+
+  it('an upload in flight holds saving and says why; the made image is then sent', async () => {
+    await editing(file);
+    await typeInto(input('previewTitle'), 'Annual report');
+    expect(button('Update').disabled).toBe(false);
+    await click(button('Stub start upload'));
+    expect(button('Update').disabled).toBe(true);
+    expect(button('Update').title).toBe(PREVIEW_UPLOAD_PENDING);
+    expect(document.body.textContent).toContain(PREVIEW_UPLOAD_PENDING);
+    // A submit while it uploads sends nothing
+    await act(async () => {
+      button('Update').closest('form')?.requestSubmit();
+    });
+    expect(state.update).not.toHaveBeenCalled();
+    await click(button('Stub finish upload'));
+    expect(button('Update').disabled).toBe(false);
+    expect(document.body.textContent).not.toContain(PREVIEW_UPLOAD_PENDING);
+    await save();
+    expect(sentData()).toEqual({
+      previewTitle: 'Annual report',
+      previewImageBucket: 'assets',
+      previewImageKey: 'previews/report-0123456789abcdef.jpg',
+    });
+  });
+
+  it('is shown disabled for a route whose file is an image, by its stored type', async () => {
+    state.meta = { data: { httpMetadata: { contentType: 'image/png' } }, error: null };
+    await editing({ ...file, target: 'docs/cover' });
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('true');
+  });
+
+  it('while the stored type is being read, waits, with no image reason, whatever the key says', async () => {
+    // state.meta: no answer yet
+    await editing({ ...file, target: 'docs/cover.png' });
+    expect(maker()?.getAttribute('data-checking')).toBe('true');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('false');
+    await act(async () => root?.unmount());
+    container?.remove();
+    await editing({ ...file, target: 'docs/cover' });
+    expect(maker()?.getAttribute('data-checking')).toBe('true');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('false');
+  });
+
+  it('a read settled as an image shows the reason; as a PDF it is enabled, whatever the key', async () => {
+    state.meta = { data: { httpMetadata: { contentType: 'image/png' } }, error: null };
+    await editing({ ...file, target: 'docs/cover' });
+    expect(maker()?.getAttribute('data-checking')).toBe('false');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('true');
+    await act(async () => root?.unmount());
+    container?.remove();
+    // A `.png` key stored as a PDF is a PDF
+    state.meta = { data: { httpMetadata: { contentType: 'application/pdf' } }, error: null };
+    await editing({ ...file, target: 'docs/cover.png' });
+    expect(maker()?.getAttribute('data-checking')).toBe('false');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('false');
+  });
+
+  it('after a failed or refused read, the key extension decides', async () => {
+    state.meta = { data: undefined, error: new ApiError(500, 'Server error') };
+    await editing({ ...file, target: 'docs/cover.png' });
+    expect(maker()?.getAttribute('data-checking')).toBe('false');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('true');
+    await act(async () => root?.unmount());
+    container?.remove();
+    state.meta = { data: undefined, error: new ApiError(403, 'Forbidden') };
+    await editing(file);
+    expect(maker()?.getAttribute('data-checking')).toBe('false');
+    expect(maker()?.getAttribute('data-file-is-image')).toBe('false');
+  });
+
+  it('is not offered while no bucket can take an uploaded image', async () => {
+    const saved = structuredClone(R2_BUCKET_CUSTOM_DOMAINS);
+    for (const key of Object.keys(R2_BUCKET_CUSTOM_DOMAINS)) delete R2_BUCKET_CUSTOM_DOMAINS[key];
+    try {
+      await editing(file);
+      expect(section()).not.toBeNull();
+      expect(maker()).toBeNull();
+    } finally {
+      Object.assign(R2_BUCKET_CUSTOM_DOMAINS, saved);
+    }
   });
 });
 

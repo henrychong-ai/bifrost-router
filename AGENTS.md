@@ -145,6 +145,7 @@ pnpm run format:check # Format and import-order check (CI)
 pnpm run typecheck    # TypeScript check
 pnpm run check        # Full quality, test, build, performance, dry-run, and public gate
 pnpm run boundary:check # Boundary-read gate (scripts/check-boundary-reads.mjs)
+pnpm run check:dashboard-size # Dashboard size gate: start-up code and on-demand files under their ceilings, the pdf.js data contract (v1.49.0; needs a build)
 pnpm run check:dashboard-container # Docker: build the dashboard image and check it on the wire (not in `check`; CI runs it in its own job)
 pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CHANGELOG.md
 ```
@@ -177,7 +178,7 @@ pnpm run deploy
 
 | Trigger | Actions |
 |---------|---------|
-| Push to any branch / PR | Gitleaks → Public sanitisation → Commit-message sanitisation (the commits the run adds) → Lint → Boundary-read gate → Format → Typecheck → Tests + coverage → Runtime types → Dashboard build → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
+| Push to any branch / PR | Gitleaks → Public sanitisation → Commit-message sanitisation (the commits the run adds) → Lint → Boundary-read gate → Format → Typecheck → Tests + coverage → Runtime types → Dashboard build → changelog and dashboard size gates → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
 | Version tag (`v1.2.3`) | No run, and no deployment is enabled by default. The run for the tag's branch tests the same commit: trust the tag only once that run has finished green, and re-run it if it failed or was cancelled. Other tags still run CI |
 | Manual dispatch | Same CI checks |
 
@@ -241,7 +242,7 @@ Defined in `src/types.ts`:
 
 ### Adding a New Supported Domain
 
-Update **all 7 locations** — missing any one causes silent failures (routes rejected, MCP tools broken, API 403s, or domain missing from dashboard dropdown):
+Update **all 8 locations** — missing any one causes silent failures (routes rejected, MCP tools broken, API 403s, or domain missing from dashboard dropdown):
 
 | # | File | What to update |
 |---|------|----------------|
@@ -252,8 +253,9 @@ Update **all 7 locations** — missing any one causes silent failures (routes re
 | 5 | Cloudflare Dashboard | Add as Custom Domain on the Worker |
 | 6 | `wrangler.toml` | Add service binding if domain uses Worker-to-Worker fallback |
 | 7 | `shared/src/link-preview.ts` | `PREVIEW_SITE_NAMES` and `PREVIEW_DEFAULT_IMAGES`: classify the domain in both (`null` for no site name, no default image; v1.48.0) |
+| 8 | `admin/src/lib/preview-image.ts` | `PREVIEW_BRAND_BACKGROUNDS`: the letterbox colour of an image the dashboard makes for the domain (`null` for white; v1.49.0) |
 
-A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts that copies 1-4 stay in sync — CI will fail if they drift. `shared/src/link-preview.test.ts` fails until the domain is in both link-preview maps (row 7).
+A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts that copies 1-4 stay in sync — CI will fail if they drift. `shared/src/link-preview.test.ts` fails until the domain is in both link-preview maps (row 7), and `admin/src/lib/preview-image.test.ts` until it is in the background map (row 8).
 
 ## Route Types
 
@@ -617,8 +619,172 @@ default images ship `null`.
   image and warns before Replace; the by-target projection keeps a saved
   route naming the image. Dashboard tests set the map with
   `admin/src/lib/preview-buckets.fixture.ts`.
+- **Making the image in the dashboard** (v1.49.0): see the next section.
 - **Tests** configure the maps per file with `test/link-preview-config.ts`;
   image headers come from `test/image-bytes.ts`.
+
+## Preview image maker (v1.49.0, dashboard only)
+
+The route dialog's Link preview section has **Create image from file** (the
+first page of the route's PDF) and **Use a local image** (an image on this
+computer); on a route whose file is an image, a shared link shows the image
+itself and no card is sent, so the maker is shown disabled, with that
+reason. For either,
+the browser draws a 1200 x 630 JPEG, letterboxed on the domain's background
+(`PREVIEW_BRAND_BACKGROUNDS`, every domain white in the template), never
+stretched or cropped, steps the JPEG quality down until it fits the
+600,000-byte preview image limit, and uploads it to a preview image bucket
+under `previews/<route path as a slug>-<16 hex of its SHA-256>.jpg`, so a new
+image never overwrites one another route may show. The upload fills the
+image fields; nothing reaches the route until the form is saved, and
+**saving waits while an upload is in flight** (`previewFormBlocked(…,
+uploadPending)`, `PREVIEW_UPLOAD_PENDING`). The Worker, the API, OpenAPI and
+MCP are unchanged: the maker uses the meta, download and create-only upload
+endpoints of v1.48.0, and the Worker measures the image on save as for any
+other. It is shown only while some bucket can take an image
+(`previewUploadBuckets()`: `previewImageBuckets()` less the read-only ones,
+read from `R2_BUCKET_CUSTOM_DOMAINS` each call), so a fresh fork, whose map
+is empty, does not offer it. For a route whose file is an image
+(`fileIsImage`: `isCardEligibleFile` never answers an image file with a card,
+so the file is the preview image) both actions are disabled, with
+`PREVIEW_MAKER_TEXT.fileIsImage` ("This route's file is already an image: a
+shared link shows the image itself, so no card is sent and no separate image
+is needed.") as the `title` of a wrapper around each (a disabled `Button` has
+`pointer-events: none`, so its own title would never show) and as one line
+under them that each button's `aria-describedby` names. The maker's line
+gives the reason beside the actions, in place of the section's own
+image-file note (kept when the maker cannot say it: no bucket, or no secure
+context), and the live card at the end of the section also states that no
+card is sent. **Until the form's read of the file's stored type has
+answered** (`previewFileChecking` in `routes.tsx`: the key still settling,
+or the read pending), both actions wait with `checkingFile` ("Checking the
+file…") and no image reason, so the file is never judged by its key alone
+and then flipped over work in flight; after a failed or refused read the
+key's extension decides. A disabled maker starts no request and holds no
+upload, and becoming one discards an image already made. **It needs a secure context:** the
+upload key's SHA-256 uses `crypto.subtle`, which exists only over HTTPS or on
+localhost, and this template may be opened over plain HTTP (the plain image
+on port 3001, a single-label name in `DASHBOARD_HOSTNAMES`); there the maker
+shows one fixed text (`insecureContext`, `previewMakerAvailable`) instead of
+its actions. The maker's identity is the route's file and the domain's
+background: a domain with another background discards ready and in-flight
+work, so no image drawn on the old one is kept.
+
+- **One decision on the source** (`previewSourceDecision`,
+  `admin/src/lib/preview-image.ts`): its kind first (by its stored type
+  through the shared `storedContentTypeOf`, else its key; a film by the
+  shared `mediaVideoType`), then its size. A film gets one fixed text (films
+  are not supported yet); a kind with no picture (SVG included) is refused; a
+  stored size that is not a finite non-negative number (`knownSize`) is
+  refused; so is one over `PREVIEW_SOURCE_MAX_BYTES` (250 MB). A local PDF or
+  film is refused. The maker gets the route's file only for a target the
+  storage API would read (`routeTargetProblem`, as the live card), with its
+  own hint otherwise.
+- **A bounded, abortable download** (`storageApi.downloadObject(bucket, key,
+  { signal, check, maxBytes })`): `check` reads the answer's headers before
+  its body (`previewSourceAnswerProblem`: the answer's own `Content-Type`
+  kind, a `Content-Length` within the limit and equal to the stored size, the
+  stored ETag with quotes and `W/` ignored; a header left out is not
+  compared) and a refusal cancels the body unread
+  (`DownloadStoppedError('refused')`); a stated length within `maxBytes` is
+  read by the browser, one past it is cancelled unread, and a body with no
+  usable length is counted chunk by chunk and cancelled past it
+  (`DownloadStoppedError('too-large')`). Each read has its own deadline
+  (`requestDeadline`): 30 s for the details (`PREVIEW_SOURCE_DETAILS_TIMEOUT_MS`,
+  as the renderer load) and 300 s for the whole download, body included
+  (`PREVIEW_SOURCE_DOWNLOAD_TIMEOUT_MS`: a file may be 250 MB); past it the
+  request is aborted and the maker shows `sourceTimedOut`, also when a
+  request ignores its signal. Closing the form, or a new file, aborts the
+  reads (the maker's stop signal) and drops every later result.
+- **Rasters:** decoded from a `blob:` URL (the policy already has
+  `img-src blob:`), refused past 50,000,000 pixels before they are drawn
+  (`PREVIEW_MAX_SOURCE_PIXELS`), 20 s to load.
+- **PDFs** (`admin/src/lib/preview-image-pdf.ts`, loaded with a dynamic
+  `import()` through `preview-image-pdf-loader.ts`, so neither it nor pdf.js
+  is start-up code): pdfjs-dist **6.5.438, pinned exactly** (its optional
+  native `@napi-rs/canvas` is ignored, `pnpm.ignoredOptionalDependencies`).
+  A browser without the built-ins pdf.js 6 calls unguarded
+  (`PDF_RENDERER_BUILT_INS`: Chrome or Edge 147, Firefox 144, Safari 26.2 or
+  later) is told before the download. Each run creates its own module worker
+  from a same-origin file and hands it to pdf.js as its `port`, so pdf.js
+  never falls back to parsing on the page's thread, and the run terminates
+  it on every exit; a worker error before its first message is "could not be
+  loaded", after it the PDF's failure, and so is the deadline: passing it
+  before the worker's first message (its script request never answered) is
+  "could not be loaded", after it "took too long". No WebAssembly (`useWasm: false`: the
+  policy has no `'wasm-unsafe-eval'`; pdf.js's JavaScript decoders instead),
+  no font files (system fonts), packed character maps fetched by the worker
+  only when needed, no XFA, embedded images past the pixel cap skipped, 30 s
+  for the renderer to load and 30 s to draw, a password or damaged or empty
+  PDF its own fixed text, and what pdf.js added to the page (font faces, its
+  filter container, owned by the document's `docId`) removed afterwards.
+- **pdf.js data under a content-hashed directory**
+  (`admin/vite.config.ts`, `pdfjsStaticData`): the worker as
+  `pdf.worker.min.js` (nginx's stock MIME table has no `.mjs`, and serves it
+  as `application/octet-stream`, which a browser will not run as a module
+  worker), `cmaps/`, the two JavaScript decoders in `wasm/` and the licences,
+  in `assets/pdfjs-<version>-<12 hex of a SHA-256 over the files>/`, so
+  nginx's year-long immutable cache of `/assets/` never serves an old file at
+  an unchanged address; the path reaches the bundle as
+  `BIFROST_PDFJS_DATA_PATH`, and `vite dev` serves the same files. The CSP
+  needs no change: it already has `worker-src 'self' blob:`,
+  `script-src 'self'` and `connect-src 'self'`, and no `media-src` is added.
+- **Fixed texts only** (`PREVIEW_MAKER_TEXT`, `PreviewMakerError`): every
+  failure shows one of them, never a library's or the storage API's message
+  (which can name a key). A storage refusal's text is chosen by which request
+  was refused (`apiRefusalText`): reading the source, 404 is the missing file
+  and anything else `failed`; the upload, `STORE_PREVIEW_IMAGE_IN_USE` and
+  `STORE_OBJECT_EXISTS` keep their texts, 403 and 404 are "does not accept
+  uploads", 400, 413 and 415 "refused this image", anything else `failed`.
+  The dashboard's upload and download errors now carry the answer's code.
+- **The upload's answer is untrusted data** (`storageApi.uploadObject`): a
+  2xx must be `{ success: true, data: { key } }`, else
+  `MalformedAnswerError`, never a success; the maker fills the fields only
+  when the answer names the key it asked for. A 409 `STORE_OBJECT_EXISTS` at
+  the hashed key is this very image when the object there has the same byte
+  length (read back), else a conflict. The upload is given up after 120 s
+  (the image is kept for a retry and Save released). The Storage page's
+  Upload and Replace say "check the list before uploading again" for an
+  unreadable answer, and the lists reload (`useUploadObject`).
+- **Tests:** `admin/src/lib/preview-image*.test.ts`,
+  `admin/src/components/preview-image-maker*.test.tsx` (the `.client` file
+  goes through the real storage client), `api-client.upload.test.ts`,
+  `use-storage.upload.test.tsx`, `storage.upload-answer.test.tsx`, the form
+  wiring in `routes-link-preview.acceptance.test.tsx`. pdf.js is mocked: no
+  test here draws a real PDF in a browser.
+
+## Dashboard size gate (v1.49.0)
+
+`scripts/check-dashboard-gzip.mjs` (`pnpm run check:dashboard-size`, in
+`check` and CI after the dashboard build) splits the built dashboard, every
+served file in exactly one part: **start-up code** (`index.html`, the
+same-origin files it references, and the closure over static imports of the
+Vite manifest's entry and of the landing page, `ALWAYS_LOADED`) and
+**on-demand files** (every other lazy page, the PDF renderer and the pdf.js
+data, fonts no page preloads); the changelog route chunk is in neither and
+keeps its own gate (`check:changelog-chunk`). Each part has a **fixed
+ceiling** written in the script (start-up 688,128 gzip bytes, on-demand
+2,588,672 at level 9): the v1.49.0 measurement plus 8%, rounded up to 16 KiB.
+**Why fixed:** the template has no production step to re-measure a stored
+baseline from, and a fork changes its own dashboard, so a baseline would
+either fire on ordinary work or absorb a regression (the same reason the
+changelog chunk has one ceiling). **To raise one:** build the dashboard
+(`pnpm -C admin run build`), run `pnpm run check:dashboard-size` for the new
+measurement, set `STARTUP_GZIP_CEILING_BYTES` or
+`ON_DEMAND_GZIP_CEILING_BYTES` to it plus 8%, rounded up to a whole 16 KiB,
+update the measurement in the constant's comment and here, and give the
+reason in the commit; it is never automatic. The split is what catches
+the costly mistake: a static import of the PDF renderer moves about 1.6 MB
+into start-up code. The gate also checks the **pdf.js data contract**
+(exactly one `assets/pdfjs-<installed version>-<hash>/` directory, named for
+the hash of its files, with the worker, every character map pdfjs-dist ships
+and both decoders, and no `.wasm`, `.mjs` or font file), since pdf.js
+swallows a missing data file. It reads `admin/dist/.vite/manifest.json`
+(`build.manifest`); both Dockerfiles delete `dist/.vite/` after the build,
+which `scripts/check-dashboard-security.test.mjs` pins. It fails closed on a
+missing manifest or `index.html`, a manifest of the wrong shape, a start-up
+file the build did not emit, or a changelog chunk that is not exactly one
+file. Tests: `scripts/check-dashboard-gzip.test.mjs`.
 
 ## Wildcard remainders (v1.37.2)
 
@@ -1218,6 +1384,10 @@ If the domain is missing from this list, the binding was never created.
 | `src/utils/link-preview.ts`, `src/utils/link-preview-html.ts` | The preview document and its HTML |
 | `src/routes/route-preview-image.ts` | Preview image measuring and the in-use refusal of storage writes |
 | `src/kv/route-preview.ts` | How preview fields are written, patched and cleared |
+| `admin/src/components/preview-image-maker.tsx` | Create image from file / Use a local image in the route dialog (v1.49.0) |
+| `admin/src/lib/preview-image.ts` | The maker's pure rules: the source decision, fixed texts, fit, key, upload buckets, backgrounds |
+| `admin/src/lib/preview-image-pdf.ts` | The PDF first page through pdf.js in its own module worker (loaded on demand) |
+| `scripts/check-dashboard-gzip.mjs` | Dashboard size gate: start-up and on-demand ceilings, pdf.js data contract |
 | `scripts/upload-api-shield.mjs` | Auto-upload schema to API Shield (called by CI/CD) |
 
 ## MCP Server

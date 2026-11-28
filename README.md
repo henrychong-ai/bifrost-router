@@ -307,7 +307,9 @@ comparisons, leading domains/countries/referrers, and actionable signals such as
 proxy 5xx rates, low R2 cache-hit rates, scanner-like paths, and material traffic
 changes. Cloudflare Health Checks are excluded by default and can be restored
 with the labelled toggle. Dashboard analytics inherit the same admin API-key
-middleware as route management.
+middleware as route management. The route dialog can also make a file route's
+link-preview image in the browser, from the first page of the route's PDF or
+from an image on your computer (see "Optional: Link previews for file routes").
 
 ```bash
 # Development: the Vite dev server proxies /api to your Worker and adds the key
@@ -450,7 +452,8 @@ A GitHub Actions template is provided at `.github/workflows/ci-cd.yml.example`.
 
 The active CI pipeline (`.github/workflows/ci.yml`) runs secret and public-sanitisation
 scans, lint/format/type checks, tests with locked coverage floors, the dashboard
-build, analytics/routing/dormant-path performance gates, and production plus
+build and its size gates (`pnpm run check:changelog-chunk` and
+`pnpm run check:dashboard-size`), analytics/routing/dormant-path performance gates, and production plus
 development Wrangler dry-runs on branch pushes and PRs to main; version-tag
 pushes (v1.2.3) are skipped, and other tags still run it. It does not deploy.
 
@@ -526,7 +529,7 @@ A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Si
 It changes nothing until you act: a route gets a card only once it has a `previewTitle`, and with the template's empty configuration no route can name an image, so a card is text only.
 
 1. **Text-only cards need nothing.** Set `previewTitle` (up to 120 characters) and optionally `previewDescription` (up to 240) on an `r2` route that serves one file (`POST`/`PUT /api/routes`, seed, migrate with changes, or MCP `create_route` / `update_route`). A wildcard route never gets a card, and an image file is served as itself.
-2. **Images need a bucket with an R2 custom domain.** A preview image must have a public address outside the Worker, so it must live in a bucket listed in `R2_BUCKET_CUSTOM_DOMAINS` in `shared/src/types.ts` (for example `assets: ['assets.example.com']`, with the bucket's custom domain set up in Cloudflare R2). Add the zone of that domain to `CLOUDFLARE_ZONE_IDS` too: when a bucket has several custom domains, the card uses the one in the same zone as the short link. Rebuild `shared` and redeploy. Then upload a JPEG or PNG of at most 600,000 bytes (1200 x 630 recommended) and set `previewImageBucket` and `previewImageKey`; the Worker reads the image's pixel size from the file itself when the route is saved.
+2. **Images need a bucket with an R2 custom domain.** A preview image must have a public address outside the Worker, so it must live in a bucket listed in `R2_BUCKET_CUSTOM_DOMAINS` in `shared/src/types.ts` (for example `assets: ['assets.example.com']`, with the bucket's custom domain set up in Cloudflare R2). Add the zone of that domain to `CLOUDFLARE_ZONE_IDS` too: when a bucket has several custom domains, the card uses the one in the same zone as the short link. Rebuild `shared` and redeploy. Then upload a JPEG or PNG of at most 600,000 bytes (1200 x 630 recommended) and set `previewImageBucket` and `previewImageKey`; the Worker reads the image's pixel size from the file itself when the route is saved. Or let the dashboard make one (v1.49.0): **Create image from file** in the route dialog draws a 1200 x 630 JPEG from the first page of the route's PDF, and **Use a local image** from an image on your computer, and uploads it (on a route whose file is an image, a shared link shows the image itself and no card is sent, so the maker is shown disabled, with that reason); it needs the dashboard opened over HTTPS (or on localhost).
 3. **Site names (optional).** `PREVIEW_SITE_NAMES` in `shared/src/link-preview.ts` gives the `og:site_name` per supported domain; every domain ships `null` (no site name).
 4. **A default image per domain (optional).** `PREVIEW_DEFAULT_IMAGES` in the same file names the image a titled route with no image of its own shows on that domain: `{ bucket, key, width, height }`, a JPEG or PNG in a preview image bucket, with its real pixel size (nothing measures it at serve time). Every domain ships `null`. An entry a route could not serve (a bucket with no custom domain, an invalid key, a size out of range) is skipped, never served.
 5. **Video (optional).** For an MP4 or WebM file, `previewVideoWidth` and `previewVideoHeight` add playback tags that point at the file's custom-domain address.

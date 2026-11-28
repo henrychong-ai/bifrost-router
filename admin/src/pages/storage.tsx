@@ -84,6 +84,7 @@ import {
   useUpdateObjectMetadata,
   useUploadObject,
 } from '@/hooks';
+import { UPLOAD_ANSWER_UNREADABLE } from '@/hooks/use-storage';
 import type {
   PurgeCacheResult,
   R2MetadataUpdate,
@@ -91,6 +92,7 @@ import type {
   StorageListParams,
 } from '@/lib/api-client';
 import { storageApi } from '@/lib/api-client';
+import { MalformedAnswerError } from '@/lib/api-error';
 import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/constants';
 import { purgeCacheMessages } from '@/lib/purge-cache-messages';
 import { copyToClipboard } from '@/lib/utils';
@@ -222,6 +224,10 @@ function UploadDialog({
       setKey('');
       setOverwrite(false);
     } catch (err) {
+      if (err instanceof MalformedAnswerError) {
+        toast.error(UPLOAD_ANSWER_UNREADABLE);
+        return;
+      }
       const status =
         err instanceof Error && 'status' in err ? (err as { status: number }).status : 0;
       if (status === 413) {
@@ -500,7 +506,11 @@ function StorageEditDialog({
       toast.success(`Replaced ${getBasename(object.key)}`);
       setReplaceFile(null);
     } catch (err) {
-      toast.error(`Replace failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(
+        err instanceof MalformedAnswerError
+          ? UPLOAD_ANSWER_UNREADABLE
+          : `Replace failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
+      );
     }
   };
 

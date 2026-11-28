@@ -55,3 +55,36 @@ export function getContentTypeFromKey(key: string): string | null {
   const ext = key.split('.').pop()?.toLowerCase();
   return ext ? (EXTENSION_MIME_MAP[ext] ?? null) : null;
 }
+
+/**
+ * The largest source file the dashboard's preview image maker opens (250 MB,
+ * by its stored size, and the bytes it receives are checked too; v1.49.0).
+ * An image or a PDF is downloaded and held whole in memory; a larger one
+ * needs a local image.
+ */
+export const PREVIEW_SOURCE_MAX_BYTES = 250 * 1000 * 1000;
+
+/**
+ * A stored content type as read from the network (v1.49.0): only a
+ * non-empty string counts; anything else (a number, an object, a list, null,
+ * '') is no stored type, so the key's extension decides and nothing calls a
+ * string method on a value that is not one. The one non-text guard for the
+ * dashboard's readers of a stored type (the route form's live card, the
+ * preview image maker). What each reader then makes of a string is its own
+ * rule.
+ */
+export function storedContentTypeOf(value: unknown): string | undefined {
+  return typeof value === 'string' && value !== '' ? value : undefined;
+}
+
+/**
+ * The film type of an object (v1.49.0): its stored type without parameters
+ * or, when none is stored, the type its key's extension names; null unless
+ * that is a `video/` type. The preview image maker tells a film apart by it
+ * (it makes no image from a film yet).
+ */
+export function mediaVideoType(contentType: string | undefined, key: string): string | null {
+  const stored = (contentType?.split(';')[0] ?? '').trim().toLowerCase();
+  const type = stored || (getContentTypeFromKey(key) ?? '');
+  return /^video\/[a-z0-9][a-z0-9.+-]*$/.test(type) ? type : null;
+}

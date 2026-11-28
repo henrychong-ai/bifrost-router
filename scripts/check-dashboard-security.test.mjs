@@ -1461,6 +1461,15 @@ test('both Dockerfiles build an environment-free bundle and serve only the rende
     assert.doesNotMatch(source, /VITE_|ADMIN_API_KEY=|env-config|write-env-config/, dockerfile);
     assert.doesNotMatch(source, /^ARG /m, dockerfile);
     assert.match(source, /^\s+pnpm run build$|^RUN pnpm run build$/m, dockerfile);
+    // v1.49.0: the dashboard build writes its manifest (dist/.vite/, read by
+    // the size check); the admin build step deletes it, so nginx never
+    // serves it
+    const adminStage = source.slice(source.indexOf('WORKDIR /app/admin'));
+    assert.match(
+      adminStage.replace(/\\\n/g, ''),
+      /^RUN .*pnpm run build && rm -rf dist\/\.vite$/m,
+      dockerfile,
+    );
     // Only the rendered config can serve: the stock site is removed and no
     // static nginx config is copied in
     assert.match(source, /^RUN rm -f \/etc\/nginx\/conf\.d\/default\.conf$/m, dockerfile);
