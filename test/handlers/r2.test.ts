@@ -130,7 +130,37 @@ describe('handleR2', () => {
 
       expect(response.status).toBe(500);
       const data = await response.json();
-      expect(data.error).toBe('R2 bucket not configured: files');
+      expect(data).toEqual({ error: 'R2 bucket not configured' });
+    });
+
+    it('names neither the bucket nor the key in the unbound-bucket answer (planted values)', async () => {
+      const app = new Hono<AppEnv>();
+      const plantedKey = 'planted-unbound-q7x/report.pdf';
+      const route: KVRouteConfig = {
+        path: '/media',
+        type: 'r2',
+        target: plantedKey,
+        bucket: 'files-user3',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+      app.get('/media', c => handleR2(c, route));
+
+      // FILES_BUCKET is bound, the route's own bucket is not
+      const response = await app.fetch(new Request('http://localhost/media'), {
+        ENVIRONMENT: 'development',
+        FILES_BUCKET: { get: vi.fn<BucketGet>() } as unknown as R2Bucket,
+      });
+
+      expect(response.status).toBe(500);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({ error: 'R2 bucket not configured' });
+      expect(text).not.toContain('files-user3');
+      expect(text).not.toContain('FILES_USER3_BUCKET');
+      expect(text).not.toContain('planted-unbound-q7x');
+      // The operator's log line still says which bucket and binding
+      expect(JSON.stringify(error.mock.calls)).toContain('FILES_USER3_BUCKET');
     });
   });
 
@@ -158,7 +188,36 @@ describe('handleR2', () => {
 
       expect(response.status).toBe(404);
       const data = await response.json();
-      expect(data.error).toBe('File not found');
+      expect(data).toEqual({ error: 'File not found' });
+    });
+
+    it('never names the stored key or bucket in the 404 for a missing object (planted values)', async () => {
+      const app = new Hono<AppEnv>();
+      const plantedKey = 'planted-missing-k4v/quarterly-numbers.xlsx';
+      const route: KVRouteConfig = {
+        path: '/media',
+        type: 'r2',
+        target: plantedKey,
+        bucket: 'files-user2',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+      };
+      const mockBucket = { get: vi.fn<BucketGet>().mockResolvedValue(null) };
+      vi.spyOn(caches.default, 'match').mockResolvedValue(undefined);
+      app.get('/media', c => handleR2(c, route));
+
+      const response = await app.fetch(new Request('http://localhost/media'), {
+        ENVIRONMENT: 'development',
+        FILES_USER2_BUCKET: mockBucket as unknown as R2Bucket,
+      });
+
+      expect(response.status).toBe(404);
+      expect(mockBucket.get.mock.calls[0]?.[0]).toBe(plantedKey);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({ error: 'File not found' });
+      expect(text).not.toContain('planted-missing-k4v');
+      expect(text).not.toContain('quarterly-numbers');
+      expect(text).not.toContain('files-user2');
     });
 
     it('serves file with correct content type from metadata', async () => {
@@ -1559,22 +1618,26 @@ describe('handleR2', () => {
       expect(mockBucket.get.mock.calls[2][1]).toBeUndefined();
     });
 
-    it('rethrows an R2 failure on a plain unconditional read', async () => {
+    it('answers a fixed 500 for an R2 failure on a plain unconditional read', async () => {
       // Degradation is scoped to unusable REQUEST OPTIONS. A genuine R2 outage
       // on a request that carried neither a Range nor a precondition has
       // nothing to degrade to and must surface, not be swallowed as a 200.
+      // It surfaces as a fixed body: never the error's text, which can quote
+      // the object key.
       const app = new Hono<AppEnv>();
-      const mockBucket = { get: vi.fn<BucketGet>().mockRejectedValue(new Error('R2 unavailable')) };
+      const mockBucket = {
+        get: vi.fn<BucketGet>().mockRejectedValue(new Error('R2 unavailable for test-file.txt')),
+      };
       vi.spyOn(caches.default, 'match').mockResolvedValue(undefined);
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       app.get('/media', c => handleR2(c, baseRoute));
 
-      // Hono's default error boundary turns the propagated throw into a 500 —
-      // the point is that it is NOT silently degraded into a 200.
       const response = await app.fetch(new Request('http://localhost/media'), {
         ENVIRONMENT: 'development',
         FILES_BUCKET: mockBucket as unknown as R2Bucket,
       });
       expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: 'Internal Server Error' });
       expect(mockBucket.get).toHaveBeenCalledTimes(1);
     });
 
@@ -1597,6 +1660,33 @@ describe('handleR2', () => {
       );
       expect(response.status).toBe(404);
       expect(response.headers.get('Content-Range')).toBeNull();
+      expect(await response.json()).toEqual({ error: 'File not found' });
+    });
+
+    it('never names the stored key in the If-Range re-read 404 (planted value)', async () => {
+      const app = new Hono<AppEnv>();
+      const plantedKey = 'planted-ifrange-z9m/board-pack.pdf';
+      const mockBucket = {
+        get: vi
+          .fn<BucketGet>()
+          .mockResolvedValueOnce(createMockR2RangeObject('slice', { offset: 0, length: 5 }, 4096))
+          .mockResolvedValueOnce(null),
+      };
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      app.get('/media', c => handleR2(c, { ...baseRoute, target: plantedKey }));
+      const response = await app.fetch(
+        new Request('http://localhost/media', {
+          headers: { Range: 'bytes=0-4', 'If-Range': '"stale-etag"' },
+        }),
+        { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
+      );
+      expect(response.status).toBe(404);
+      expect(mockBucket.get).toHaveBeenCalledTimes(2);
+      expect(mockBucket.get.mock.calls[1]?.[0]).toBe(plantedKey);
+      const text = await response.text();
+      expect(JSON.parse(text)).toEqual({ error: 'File not found' });
+      expect(text).not.toContain('planted-ifrange-z9m');
+      expect(text).not.toContain('board-pack');
     });
 
     it('ignores If-Unmodified-Since when a present If-Match passes (RFC 9110 §13.2.2)', async () => {
@@ -1963,7 +2053,7 @@ describe('handleR2', () => {
 
         expect(response.status).toBe(404);
         const data = await response.json();
-        expect(data.error).toBe('File not found');
+        expect(data).toEqual({ error: 'File not found' });
       });
     });
 

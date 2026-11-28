@@ -4,7 +4,7 @@ import { pruneUnifiedTrafficEvents, recordAuditLog } from '../src/db/analytics';
 import worker from '../src/index';
 import type { Bindings } from '../src/types';
 import { errorName } from '../src/utils/error-name';
-import { clearAllRoutes, seedRoute, TEST_DOMAIN } from './helpers';
+import { TEST_DOMAIN } from './helpers';
 
 /**
  * Failure paths log a fixed error classification (v1.39.0): `errorName`, the
@@ -78,25 +78,18 @@ describe('errorName', () => {
 
 describe('the unhandled-error logger', () => {
   it('logs the class and route pattern only, on every channel', async () => {
-    await clearAllRoutes();
-    await seedRoute({
-      path: '/boom',
-      type: 'r2',
-      target: 'boom.txt',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
     class KvReadError extends Error {
       override name = 'KvReadError';
     }
+    // Driven through the router's KV lookup: a file route's read failure no
+    // longer reaches the global error handler (handleR2 answers it itself)
+    const fail = () => {
+      throw new KvReadError(`read failed for ${TEST_DOMAIN}:/boom?token=${MARKER}`);
+    };
     const bindings = {
       ...env,
       ENVIRONMENT: 'production',
-      FILES_BUCKET: {
-        get: () => {
-          throw new KvReadError(`read failed for ${TEST_DOMAIN}:/boom?token=${MARKER}`);
-        },
-      } as unknown as R2Bucket,
+      ROUTES: { get: fail, getWithMetadata: fail, list: fail } as unknown as KVNamespace,
     } as Bindings;
     const response = await worker.fetch(
       new Request(`https://${TEST_DOMAIN}/boom?token=${MARKER}`),

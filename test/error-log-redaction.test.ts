@@ -2,26 +2,25 @@ import { env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Bindings } from '../src/types';
-import { clearAllRoutes, seedRoute, TEST_DOMAIN } from './helpers';
+import { TEST_DOMAIN } from './helpers';
+
+/**
+ * A route store whose every read throws `message`. The global error handler
+ * is driven through the router's own KV lookup: a file route's read failure
+ * no longer reaches it (handleR2 answers a fixed 500 itself).
+ */
+function throwingRoutes(message: string): KVNamespace {
+  const fail = () => {
+    throw new Error(message);
+  };
+  return { get: fail, getWithMetadata: fail, list: fail } as unknown as KVNamespace;
+}
 
 async function serveThrowingRoute(message: string): Promise<{ lines: string[]; body: string }> {
-  await clearAllRoutes();
-  await seedRoute({
-    path: '/boom',
-    type: 'r2',
-    target: 'boom.txt',
-    createdAt: Date.now(),
-    updatedAt: Date.now(),
-  });
-
   const bindings = {
     ...env,
     ENVIRONMENT: 'development',
-    FILES_BUCKET: {
-      get: () => {
-        throw new Error(message);
-      },
-    } as unknown as R2Bucket,
+    ROUTES: throwingRoutes(message),
   } as Bindings;
 
   const errors: string[] = [];
@@ -94,26 +93,13 @@ describe('unhandled-error logs', () => {
   });
 
   it('omits the diagnostic entirely outside development', async () => {
-    await clearAllRoutes();
-    await seedRoute({
-      path: '/boom-prod',
-      type: 'r2',
-      target: 'boom.txt',
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
-    });
-
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const response = await worker.fetch(
       new Request(`https://${TEST_DOMAIN}/boom-prod`),
       {
         ...env,
         ENVIRONMENT: 'production',
-        FILES_BUCKET: {
-          get: () => {
-            throw new Error('Bearer sk-live-abcdef123456');
-          },
-        } as unknown as R2Bucket,
+        ROUTES: throwingRoutes('Bearer sk-live-abcdef123456'),
       } as Bindings,
       {
         waitUntil: () => {},

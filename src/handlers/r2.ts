@@ -284,6 +284,34 @@ function resolveRange(range: R2Range, size: number): { offset: number; length: n
  * - Range + conditional requests (206 / 304 / 412) served straight from R2
  */
 export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promise<Response> {
+  try {
+    return await serveR2File(c, route);
+  } catch (error) {
+    // A read that throws (an R2 fault on a plain read, the final
+    // unconditional read of the degrade ladder, the If-Range re-read, the
+    // edge cache) answers a fixed 500 in every environment: the global
+    // onError adds the error's message on a development deployment, and an
+    // R2 error's text can quote the object key, which a visitor on any
+    // remainder of a wildcard route would then see. The log line names the
+    // domain, the route path, the bucket and the error class only.
+    const bucketName = route.bucket ?? 'files';
+    console.error(
+      JSON.stringify({
+        level: 'error',
+        message: 'R2 read failed',
+        ...servingLogFields(
+          new URL(c.req.url).hostname,
+          route,
+          isValidR2Bucket(bucketName) ? bucketName : 'invalid',
+        ),
+        errorName: errorName(error),
+      }),
+    );
+    return c.json({ error: 'Internal Server Error' }, 500);
+  }
+}
+
+async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Response> {
   // Only GET and HEAD read a file. The catch-all reaches this handler with
   // every method, and without this check a POST, PUT or OPTIONS was served the
   // object (from the edge cache on a HIT). Decided first, before the bucket
@@ -328,7 +356,9 @@ export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promis
         binding: bindingName,
       }),
     );
-    return c.json({ error: `R2 bucket not configured: ${bucketName}` }, 500);
+    // The answer is fixed text: a visitor never learns which bucket the route
+    // names (the log line above keeps the bucket for the operator)
+    return c.json({ error: 'R2 bucket not configured' }, 500);
   }
 
   // Validate and sanitize R2 key for path traversal protection
@@ -513,7 +543,9 @@ export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promis
     if (requestHeaders.has('if-match')) {
       return new Response(null, { status: 412 });
     }
-    return c.json({ error: 'File not found', key: route.target }, 404);
+    // Never the stored object key: on a wildcard route it would be shown for
+    // any remainder a visitor types
+    return c.json({ error: 'File not found' }, 404);
   }
 
   // A bodiless R2Object means `onlyIf` was not satisfied: R2 declined to read
@@ -586,7 +618,7 @@ export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promis
           ...logFields,
         }),
       );
-      return c.json({ error: 'File not found', key: route.target }, 404);
+      return c.json({ error: 'File not found' }, 404);
     }
   }
 
