@@ -6,6 +6,125 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.49.0 (2026-11-29) — Preview image maker and film previews
+
+**Why:** a file route's link preview needed its image made by hand. The
+route dialog now makes one in the browser from the route's own film or PDF,
+or from a local image, and uploads it. A film is played from a short-lived
+signed address by byte range and never downloaded. **No migration**, no new
+secret, no stored-record change. A MINOR release: a new endpoint, new
+dashboard features and a new gate; where the stricter `If-Range` used to
+serve a Range it now sends the whole file, which is always a valid answer to
+a Range request.
+
+### Added
+
+- **Preview image maker** in the route dialog's Link preview section.
+  **Create image from file** draws a 1200 x 630 JPEG in the browser from a
+  chosen moment of the route's film (MP4 or WebM) or the first page of its
+  PDF; **Use a local image** draws one from an image on this computer. The
+  image is letterboxed on the domain's background
+  (`PREVIEW_BRAND_BACKGROUNDS`, white in the template), its JPEG quality
+  stepped down until it fits 600,000 bytes, and uploaded create-only under
+  `previews/<route slug>-<16 hex of its SHA-256>.jpg`, which fills the image
+  fields. Nothing changes until the route is saved, and saving waits for an
+  upload in flight.
+  - **When it is offered:** only while a bucket in
+    `R2_BUCKET_CUSTOM_DOMAINS` can take an image, and only over HTTPS or on
+    localhost (elsewhere one fixed text says so). On a route whose file is an
+    image, a shared link shows the image itself and no card is sent, so the
+    maker is shown disabled, with that reason. Until the dashboard's read of
+    the file's stored type has answered, both actions wait ("Checking the
+    file…"); after a failed read the file's extension decides.
+  - **Reading the source:** its kind first, then its size (250 MB at most).
+    The download is bounded and abortable, and checked against the stored
+    type, size and ETag before its body is read. Deadlines: 30 s for the
+    file's details and for a film's address, 300 s for the download. Images
+    over 50,000,000 pixels are refused. Every failure shows a fixed text
+    chosen by the request that was refused, never the API's message.
+  - **PDFs:** pdfjs-dist 6.5.438, pinned exactly, in a module worker each run
+    creates and ends; no WebAssembly, no font files; its data files under a
+    content-hashed `assets/pdfjs-<version>-<hash>/`. A PDF needs Chrome or
+    Edge 147, Firefox 144 or Safari 26.2.
+  - **Films:** a fresh signed address for every frame, and one retry after a
+    failed load. **Use this moment** draws another frame (a decimal comma
+    counts as a point); a failed moment keeps the last image and shows its
+    moment again. The address never reaches a console line or the page.
+  - **Browsers:** MP4 and WebM play in Chrome's engine; MP4 plays in Safari's
+    engine; WebM is unverified in Safari; Firefox is unverified.
+- **`POST /api/storage/{bucket}/media-address`:** a 120-second address of one
+  film (catalogue buckets only, at most 250 MB), bound to the bucket, the key,
+  the object's R2 version and the expiry. Its key is derived by HKDF from
+  `ADMIN_API_KEY`, so give development and production different admin keys
+  if their addresses must not work in each other's environment. A missing
+  object answers the fixed `Object not found`.
+- **Dashboard size gate** (`pnpm run check:dashboard-size`, in `check` and
+  CI): start-up code (ceiling 688,128 gzip bytes) and on-demand files
+  (ceiling 2,588,672), both fixed in the script, plus the pdf.js data
+  directory. The ceilings are an explicit edit, never a stored baseline.
+
+Dashboard start-up code: 608.2 KiB gzip (ceiling 672.0 KiB); on-demand files 2327.9 KiB gzip (ceiling 2528.0 KiB).
+
+### Changed (for scripted consumers)
+
+- **The storage download streams one byte range.** A single `Range: bytes=`
+  gets 206 with `Content-Range`; an unsatisfiable one gets 416 with no body,
+  `Content-Range: bytes */size` and the download's own headers; any other
+  Range is ignored; HEAD is answered from the metadata. Every answer carries
+  `Accept-Ranges: bytes`, the quoted ETag, `Last-Modified`,
+  `Cache-Control: private, no-store`, `attachment` and `nosniff`. A failed
+  storage read answers the retryable 503 `STORE_OP_FAILED` (it was a generic
+  500), and so does the media-address request.
+- **A request with a `media` query parameter is judged by the address
+  alone**, after the admin-key check, on any method and any path. Every
+  refusal is 403 `{ success: false, error: "AUTH_MEDIA_ADDRESS_INVALID",
+  message }`.
+- **`If-Range` is strict** on the storage download and on public file
+  routes. Only one strong ETag, or the exact `Last-Modified` as the
+  IMF-fixdate it is sent in, keeps the Range. Anything else gets the whole
+  file: a weak tag, a list, an empty value, or the same time in the obsolete
+  RFC 850 or asctime form (a deliberate limit). An unreadable value used to
+  be ignored.
+
+### Changed
+
+- **Dashboard proxy (nginx and `pnpm dev`):** exactly one request shape
+  passes without the dashboard header: a same-origin `<video>` GET or HEAD of
+  the storage download whose whole query is one `media=<token>`. Any other
+  request with `media` is 403 `CROSS_SITE_REQUEST`. The dev and preview
+  servers now apply nginx's path checks first (400 `BAD_API_PATH`).
+- **The page policy gains `media-src 'self'`.**
+- **Query strings are removed from the Worker's Cloudflare invocation logs
+  and traces** (`redact_query_string = true`, every environment, every
+  request). nginx's error log still writes the request line of a proxied
+  request that fails.
+- **The upload's answer is read as untrusted data.** The Storage page says so
+  when it cannot be read, and reloads its lists. Upload and download errors
+  keep the answer's code.
+- **Shared:** `storedContentTypeOf`, `mediaVideoType` and
+  `PREVIEW_SOURCE_MAX_BYTES` (`shared/src/mime.ts`). Adding a supported
+  domain now has 8 locations (`PREVIEW_BRAND_BACKGROUNDS`).
+  `pnpm.ignoredOptionalDependencies` names `@napi-rs/canvas`. Both dashboard
+  images delete the Vite build manifest after the build.
+- **OpenAPI:** the media-address operation; `media` on GET and HEAD of the
+  download; the `Range` and `If-Range` headers; the 206, 403, 416 and 503
+  answers.
+
+### Upgrading
+
+Deploy the Worker first, then the dashboard image. Upload the API Shield
+schema before films are played: until then `?media=` and the new operation
+fail its validation.
+
+### Not verified before release
+
+- Film playback and PDF drawing in a real browser: both paths are tested
+  with the media element, pdf.js and the storage client stubbed.
+- The dashboard image with the media rule: `pnpm run check:dashboard-container`
+  and `nginx -t` on the rendered config were not run.
+
+---
+
 ## v1.48.1 (2026-11-28) — File route errors name nothing stored; Vitest 5
 
 **Why:** a file route's error answers showed a visitor values the router
