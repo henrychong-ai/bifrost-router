@@ -6,6 +6,62 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.48.1 (2026-11-28) — File route errors name nothing stored; Vitest 5
+
+**Why:** a file route's error answers showed a visitor values the router
+stores (an object key, a bucket name), and on a development deployment
+the text of a storage error. They now answer fixed bodies. The test
+runner moves to Vitest 5, which also uncovered two places where a check
+could pass without measuring. **No migration**; no stored-record change.
+A PATCH release: the answer change is a security fix (it removes stored
+values from error answers), and the rest is test tooling.
+
+### Changed (for scripted consumers)
+
+- **A file route's error answers name nothing stored.** A missing
+  object, and an If-Range re-read that finds the object gone, answer
+  404 `{ "error": "File not found" }` without the `key` field; a bucket
+  the Worker does not bind answers 500
+  `{ "error": "R2 bucket not configured" }` without the bucket name; a
+  read that throws answers 500 `{ "error": "Internal Server Error" }`
+  in every environment, without the `message` a development deployment
+  adds to other errors (an R2 error's text can quote the object key).
+  On a wildcard file route the old answers showed the stored key for
+  any remainder a visitor typed. The Worker's log lines name the
+  bucket, its binding and the error class. A client that read `key`
+  from the 404 reads the route instead (`GET /api/routes?path=`).
+
+### Changed
+
+- **Vitest 5** (5.1.2) in all four packages, with
+  `@vitest/coverage-istanbul` and `@vitest/coverage-v8` 5.1.2.
+  `@cloudflare/vitest-plugin` stays at 1.7.0, which accepts Vitest 5 and
+  is built against the pinned Wrangler 4.160.0. Test tooling only: no
+  runtime change.
+- **Node.js for development:** `engines.node` is `^24.0.0 || >=26.0.0`
+  in all four packages (it was `>=24.0.0`), because Vitest 5 does not
+  support Node 25. This is a development-environment requirement that
+  follows from the test runner; the Worker's runtime is unaffected, and
+  `.nvmrc`, CI and the dashboard images stay on Node 24.
+- **Benchmarks:** the route-lookup benchmark uses Vitest 5's `bench`
+  fixture (`bench.compare`), and the routing gate reads the JSON
+  reporter, since `--outputJson` is gone. It keeps the default reporter
+  in the log, deletes a report left by an earlier run first, and takes
+  each run's means from one reader that refuses stored timings
+  (`fromStore`), a missing or repeated benchmark name and a mean that is
+  not finite and positive. The analytics performance gate runs with
+  `--fsModuleCache=false`: Vitest 5 caches transformed modules on disk
+  by default, and the cached test kept the `import.meta.env` of its
+  first transform, so after `pnpm test` the gate skipped its
+  measurement.
+- **Coverage:** the root coverage exclude list is matched relative to
+  the project root under Vitest 5. A run from a checkout nested under
+  an excluded directory now measures the Worker; Vitest 4 reported 0/0
+  there and passed the thresholds without measuring anything.
+- `.vitest/` (Vitest 5's artifact directory) is ignored.
+
+---
+
 ## v1.48.0 (2026-11-27) — Link previews for file routes; preview images protected in Storage
 
 **Why:** a link to a file route shared in a chat app showed a bare URL.
