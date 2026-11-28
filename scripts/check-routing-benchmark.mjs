@@ -11,8 +11,9 @@
  * of reads, or more time between reads, still shows.
  */
 import { spawnSync } from 'node:child_process';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { runMeans } from './routing-benchmark-report.mjs';
 
 const artifactRoot = resolve('.ci-artifacts/benchmarks/routing');
 const runs = 3;
@@ -22,7 +23,8 @@ const TWO_ROUNDS = 'reference: two KV rounds';
 /**
  * Each lookup, its reference, and its expected ratio to it: 1, since the
  * lookup's own work is small next to a 2 ms read (measured at 0.95-1.13 per
- * run, medians 0.99-1.09, at load average 20).
+ * run, medians 0.99-1.09, at load average 20; under Vitest 5's benchmark
+ * runner, medians 1.00-1.11 over four gate runs at load average 10-14).
  */
 const benchmarks = {
   'deep exact hit': { reference: ONE_READ, baselineRatio: 1 },
@@ -39,6 +41,8 @@ const means = Object.fromEntries(
 
 for (let index = 1; index <= runs; index += 1) {
   const outputPath = resolve(artifactRoot, `run-${index}.json`);
+  // A report left by an earlier invocation must never stand in for this run
+  await rm(outputPath, { force: true });
   const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
   const completed = spawnSync(
     command,
@@ -48,18 +52,21 @@ for (let index = 1; index <= runs; index += 1) {
       'bench',
       '--run',
       'test/performance/route-lookup.bench.ts',
-      '--outputJson',
-      outputPath,
+      // Vitest 5 removed `--outputJson`: the JSON reporter carries each
+      // test's benchmarks (`benchmarks[].tasks[]`, the mean in
+      // `latency.mean`, milliseconds). The default reporter stays on, so
+      // the log still shows the table and any failure.
+      '--reporter=default',
+      '--reporter=json',
+      `--outputFile.json=${outputPath}`,
     ],
     { env: { ...process.env, CI: '1' }, stdio: 'inherit' },
   );
   if (completed.status !== 0) process.exit(completed.status ?? 1);
-  const report = JSON.parse(await readFile(outputPath, 'utf8'));
-  for (const benchmark of report.files.flatMap(file =>
-    file.groups.flatMap(group => group.benchmarks),
-  )) {
-    if (benchmark.name in means) means[benchmark.name].push(benchmark.mean);
-  }
+  // One fresh, finite mean per expected name, or the gate fails here, before
+  // any ratio is computed (routing-benchmark-report.mjs)
+  const runResult = runMeans(JSON.parse(await readFile(outputPath, 'utf8')), Object.keys(means));
+  for (const [name, mean] of Object.entries(runResult)) means[name].push(mean);
 }
 
 for (const [name, values] of Object.entries(means)) {

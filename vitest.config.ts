@@ -23,7 +23,7 @@ if (!wranglerConfig.compatibility_date) {
 }
 
 export default defineConfig({
-  // @cloudflare/vitest-plugin (the renamed vitest-pool-workers; vitest 4):
+  // @cloudflare/vitest-plugin (the renamed vitest-pool-workers; vitest 5):
   // workers options live in the cloudflareTest() plugin, not
   // test.poolOptions.workers. The old
   // singleWorker/isolatedStorage options were removed upstream — isolation is
@@ -67,8 +67,9 @@ export default defineConfig({
     // gate asserts on. Benchmarks have their own exclude list.
     benchmark: {
       exclude: [
-        // vitest's own defaults, restored — naming an exclude list REPLACES
-        // them, so dropping these would sweep build output and tool caches.
+        // Vitest 4's defaults, kept (Vitest 5's are only node_modules and
+        // .git) — naming an exclude list REPLACES the defaults, so dropping
+        // these would sweep build output and tool caches.
         '**/node_modules/**',
         '**/dist/**',
         '**/cypress/**',
@@ -84,6 +85,10 @@ export default defineConfig({
       // coverage API. Cloudflare requires instrumented Istanbul coverage here.
       provider: 'istanbul',
       reporter: ['text', 'json', 'html'],
+      // Vitest 5 matches these against each file's path relative to the
+      // project root. Vitest 4 matched absolute paths, so a run from inside a
+      // worktree under `.claude/worktrees/` excluded every file and reported
+      // 0/0, which passed the thresholds without measuring anything.
       exclude: [
         'node_modules/**',
         '**/node_modules/**',

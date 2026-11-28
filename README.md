@@ -85,7 +85,7 @@ This repo is designed as a forkable template. Follow these steps to deploy your 
 
 ### Prerequisites
 
-- Node.js >= 24 (see `.nvmrc`)
+- Node.js 24, or 26 and later (see `.nvmrc`; Vitest 5 does not support Node 25)
 - [pnpm](https://pnpm.io/) (`corepack enable && corepack prepare`)
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) with Workers enabled (free plan works)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) authenticated (`wrangler login`)
@@ -759,7 +759,7 @@ pnpm run deploy:dev   # Deploy to dev environment
 | **Storage** | Cloudflare KV | — |
 | **Database** | Cloudflare D1 (analytics) | — |
 | **Object Storage** | Cloudflare R2 | — |
-| **Testing** | Vitest + @cloudflare/vitest-plugin | 4.1.12 / 1.7.0 |
+| **Testing** | Vitest + @cloudflare/vitest-plugin | 5.1.2 / 1.7.0 |
 | **Linting** | Oxlint + Biome (formatter) | — |
 | **Package Manager** | pnpm (workspaces) | 10.33.0 |
 | **Admin Dashboard** | React 19 + Vite 8 + Tailwind CSS 4 + shadcn/ui | — |

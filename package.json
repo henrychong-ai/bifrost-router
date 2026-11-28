@@ -62,7 +62,7 @@
   "license": "MIT",
   "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319",
   "engines": {
-    "node": ">=24.0.0"
+    "node": "^24.0.0 || >=26.0.0"
   },
   "dependencies": {
     "@bifrost/shared": "workspace:*",
@@ -74,8 +74,8 @@
   "devDependencies": {
     "@biomejs/biome": "^2.5.15",
     "@cloudflare/vitest-plugin": "1.7.0",
-    "@vitest/coverage-istanbul": "^4.1.12",
-    "@vitest/coverage-v8": "^4.1.12",
+    "@vitest/coverage-istanbul": "^5.1.2",
+    "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "^0.31.11",
     "husky": "^9.1.7",
     "lint-staged": "^17.6.0",
@@ -84,7 +84,7 @@
     "parse5": "^8.1.1",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.12",
+    "vitest": "^5.1.2",
     "wrangler": "4.160.0",
     "yaml": "^2.9.1"
   },
