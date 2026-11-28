@@ -263,7 +263,8 @@ describe('link previews on file routes (v1.48.0)', () => {
     match.mockClear();
     const { response, body } = await send('/briefing', { 'User-Agent': WHATSAPP });
     expect(response.status).toBe(404);
-    expect(JSON.parse(body)).toEqual({ error: 'File not found', key: FILE_KEY });
+    expect(JSON.parse(body)).toEqual({ error: 'File not found' });
+    expect(body).not.toContain(FILE_KEY);
     expect(match).not.toHaveBeenCalled();
   });
 
