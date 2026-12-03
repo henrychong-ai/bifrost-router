@@ -118,6 +118,7 @@
       "esbuild@>=0.27.3 <0.28.1": "0.28.1",
       "@babel/core@<=7.29.0": "7.29.6",
       "sharp": ">=0.35.5",
+      "@modelcontextprotocol/sdk>cross-spawn@>=7.0.0 <7.1.0": "7.1.0",
       "source-map-js@<1.2.2": "1.2.2"
     },
     "onlyBuiltDependencies": [
