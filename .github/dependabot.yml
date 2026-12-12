@@ -15,5 +15,12 @@ updates:
         dependency-type: 'production'
         update-types: ['minor', 'patch']
 
-  # No github-actions ecosystem: the only workflow file is ci-cd.yml.example,
-  # which Dependabot does not scan. Add the ecosystem if a real workflow lands.
+  # CI workflow actions
+  - package-ecosystem: 'github-actions'
+    directory: '/'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 5
+    groups:
+      actions:
+        patterns: ['*']
