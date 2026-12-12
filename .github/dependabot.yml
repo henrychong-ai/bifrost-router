@@ -24,3 +24,10 @@ updates:
     groups:
       actions:
         patterns: ['*']
+
+  # Dashboard base images
+  - package-ecosystem: 'docker'
+    directory: '/admin'
+    schedule:
+      interval: 'weekly'
+    open-pull-requests-limit: 5
