@@ -1,6 +1,6 @@
 {
   "name": "bifrost",
-  "version": "1.49.0",
+  "version": "1.49.1",
   "description": "Bifrost - Edge router with Cloudflare Workers and Hono",
   "type": "module",
   "private": true,
@@ -61,32 +61,32 @@
   ],
   "author": "Henry Chong",
   "license": "MIT",
-  "packageManager": "pnpm@10.33.0+sha512.10568bb4a6afb58c9eb3630da90cc9516417abebd3fabbe6739f0ae795728da1491e9db5a544c76ad8eb7570f5c4bb3d6c637b2cb41bfdcdb47fa823c8649319",
+  "packageManager": "pnpm@10.34.10+sha512.d3f54fd81d194586d220d5aeb3989e627aa3cd0ad8a26162bae2a4a6e0a4178d5e99056d8d33f63034b0633da942c7f59f843baba3716a9837a826c9aaa01e4a",
   "engines": {
     "node": "^24.0.0 || >=26.0.0"
   },
   "dependencies": {
     "@bifrost/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.18",
+    "hono": "^4.13.24",
     "pako": "3.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.15",
-    "@cloudflare/vitest-plugin": "1.7.0",
+    "@biomejs/biome": "2.6.10",
+    "@cloudflare/vitest-plugin": "1.11.3",
     "@vitest/coverage-istanbul": "^5.1.2",
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "^0.31.11",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "oxlint": "^1.93.0",
-    "oxlint-tsgolint": "^7.0.2006",
+    "lint-staged": "^17.6.3",
+    "oxlint": "1.97.0",
+    "oxlint-tsgolint": "7.0.2009",
     "parse5": "^8.1.1",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2",
-    "wrangler": "4.160.0",
+    "wrangler": "4.173.1",
     "yaml": "^2.9.1"
   },
   "pnpm": {
@@ -102,7 +102,7 @@
       "minimatch": ">=10.2.3",
       "rollup": ">=4.59.0",
       "ajv@^6": "^6.14.0",
-      "hono": ">=4.13.18 <5",
+      "hono": ">=4.13.24 <5",
       "@hono/node-server@>=2.0.0 <2.1.7": "2.1.7",
       "path-to-regexp@>=8.0.0 <8.4.0": ">=8.4.0 <9",
       "body-parser@>=2.0.0 <2.4.0": "2.4.0",
@@ -113,12 +113,13 @@
       "fast-uri": ">=4.1.5 <5",
       "nanoid@>=3.0.0 <3.3.18": "3.3.18",
       "postcss": ">=8.5.23",
-      "ws@>=8.0.0 <8.21.0": "8.21.0",
+      "ws@>=8.0.0 <8.23.2": "8.23.2",
       "esbuild@<=0.24.2": "0.25.12",
       "esbuild@>=0.27.3 <0.28.1": "0.28.1",
       "@babel/core@<=7.29.0": "7.29.6",
-      "sharp": ">=0.35.5",
-      "source-map-js@<1.2.2": "1.2.2"
+      "sharp": ">=0.35.6 <0.36.0",
+      "source-map-js@<1.2.2": "1.2.2",
+      "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
     },
     "onlyBuiltDependencies": [
       "esbuild",

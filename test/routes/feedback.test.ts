@@ -415,7 +415,7 @@ describe('feedback API - auth + lifecycle', () => {
 
     // Each single-line value is one code span holding the text as typed, with
     // its line breaks turned into spaces.
-    expect(body).toContain(`## \`F-1\` — \`${title.replace('\n', ' ')}\``);
+    expect(body).toContain(`## \`F-1\` — \`${title.replaceAll('\n', ' ')}\``);
     expect(body).toContain('- submitter: ``a`b <i>x</i>@example.com``');
     expect(body).toContain('- area: `ui # area heading [a](https://evil.example)`');
     expect(body).toContain('- linked PR: `https://example.com/pr/1 <b>bold</b>`');

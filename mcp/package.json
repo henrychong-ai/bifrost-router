@@ -1,6 +1,6 @@
 {
   "name": "@bifrost/mcp",
-  "version": "1.49.0",
+  "version": "1.49.1",
   "description": "MCP server for Bifrost - AI-powered route management",
   "type": "module",
   "main": "./dist/index.js",
@@ -28,7 +28,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^24.19.2",
+    "@types/node": "^24.19.5",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2"
   }
