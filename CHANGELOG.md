@@ -6,6 +6,18 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.49.1 (2026-12-12) — Dependency security and feedback export test
+
+### Security
+
+- Resolve the MCP server's transitive `cross-spawn` to 7.1.1 and the development tooling's transitive `ws` to 8.23.1.
+
+### Changed
+
+- Update Hono and the dashboard's React Query, React Router, Recharts, and Tailwind Merge dependencies within their existing major versions.
+- Update the dashboard build, test, and staged-file tooling within their current major versions.
+- Make the feedback export test's expected title replace every line break. The production export already normalises line breaks.
+
 ## v1.49.0 (2026-11-29) — Preview image maker and film previews
 
 **Why:** a file route's link preview needed its image made by hand. The

@@ -1,6 +1,6 @@
 {
   "name": "bifrost",
-  "version": "1.49.0",
+  "version": "1.49.1",
   "description": "Bifrost - Edge router with Cloudflare Workers and Hono",
   "type": "module",
   "private": true,
@@ -68,25 +68,25 @@
   "dependencies": {
     "@bifrost/shared": "workspace:*",
     "drizzle-orm": "^0.45.4",
-    "hono": "^4.13.18",
+    "hono": "^4.13.22",
     "pako": "3.0.3",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.15",
-    "@cloudflare/vitest-plugin": "1.7.0",
+    "@biomejs/biome": "2.5.15",
+    "@cloudflare/vitest-plugin": "1.10.2",
     "@vitest/coverage-istanbul": "^5.1.2",
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "^0.31.11",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.0",
-    "oxlint": "^1.93.0",
-    "oxlint-tsgolint": "^7.0.2006",
+    "lint-staged": "^17.6.3",
+    "oxlint": "1.93.0",
+    "oxlint-tsgolint": "7.0.2006",
     "parse5": "^8.1.1",
     "tsx": "^4.23.15",
     "typescript": "~6.0.3",
     "vitest": "^5.1.2",
-    "wrangler": "4.160.0",
+    "wrangler": "4.170.0",
     "yaml": "^2.9.1"
   },
   "pnpm": {
@@ -113,12 +113,13 @@
       "fast-uri": ">=4.1.5 <5",
       "nanoid@>=3.0.0 <3.3.18": "3.3.18",
       "postcss": ">=8.5.23",
-      "ws@>=8.0.0 <8.21.0": "8.21.0",
+      "ws@>=8.0.0 <8.23.1": "8.23.1",
       "esbuild@<=0.24.2": "0.25.12",
       "esbuild@>=0.27.3 <0.28.1": "0.28.1",
       "@babel/core@<=7.29.0": "7.29.6",
       "sharp": ">=0.35.5",
-      "source-map-js@<1.2.2": "1.2.2"
+      "source-map-js@<1.2.2": "1.2.2",
+      "cross-spawn@>=7.0.0 <7.1.1": "7.1.1"
     },
     "onlyBuiltDependencies": [
       "esbuild",
