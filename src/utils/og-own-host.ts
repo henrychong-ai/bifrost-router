@@ -125,7 +125,8 @@ async function resolveOwnHost(
   // The path exactly as the router sees it (Hono's `c.req.path`). getPath
   // reads only `url`, so no Request is built: workerd's Request refuses some
   // escapes the URL parser accepts.
-  const path = getPath({ url: requestUrl.href } as Request);
+  const getPathFromUrl = getPath as (request: Pick<Request, 'url'>) => string;
+  const path = getPathFromUrl({ url: requestUrl.href });
   if (isWorkerAnsweredPath(path, requestUrl.search, host, env)) return MINIMAL;
 
   // The lookup skips a disabled route, as the router does, and an invalid

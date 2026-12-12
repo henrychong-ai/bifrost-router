@@ -10,12 +10,13 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ### Security
 
-- Resolve the MCP server's transitive `cross-spawn` to 7.1.1 and the development tooling's transitive `ws` to 8.23.1.
+- Resolve the MCP server's transitive `cross-spawn` to 7.1.2 and the development tooling's transitive `ws` to 8.23.2.
+- Update the repository's pnpm pin to 10.34.10 for its package-manager security fixes.
 
 ### Changed
 
-- Update Hono and the dashboard's React Query, React Router, Recharts, and Tailwind Merge dependencies within their existing major versions.
-- Update the dashboard build, test, and staged-file tooling within their current major versions.
+- Update Hono and the dashboard dependencies within their existing major versions.
+- Update the dashboard build, test, formatting, lint, and staged-file tooling within their current major versions.
 - Make the feedback export test's expected title replace every line break. The production export already normalises line breaks.
 
 ## v1.49.0 (2026-11-29) — Preview image maker and film previews
