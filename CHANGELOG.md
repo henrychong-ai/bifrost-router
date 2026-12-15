@@ -6,6 +6,17 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.51.4 (2026-12-15) — The removed Slack bot's code is no longer referenced by tag
+
+**Why:** the public history now starts at v1.51.3, so the `slackbot-archive` tag that earlier documents pointed to is not in this repository. PATCH under the Versioning rule: documents only; no code, behaviour, endpoint, schema or migration change.
+
+### Documents
+
+- AGENTS.md ("Removed: Slack bot") and mcp/PLAN.md: the bot's code is no longer described as kept at a tag here; a revival still needs a new design with a service binding or narrowly scoped credentials.
+- Older entries that mention the tag are left as written, as the record of their time.
+
+---
+
 ## v1.51.3 (2026-12-15) — Every change described as this repository's own
 
 **Why:** documents and comments only: every change is described as this repository's own work. PATCH under the Versioning rule: no code, behaviour, endpoint, schema or migration change.

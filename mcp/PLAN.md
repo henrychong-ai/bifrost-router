@@ -259,7 +259,7 @@ claude mcp add-json --scope user edge-router '{
 
 ## Phase II: Slackbot Worker
 
-> Removed: the Slack bot was built but never deployed, and was removed on 2026-10-07; its code is at the tag `slackbot-archive`. See AGENTS.md "Removed: Slack bot".
+> Removed: the Slack bot was built but never deployed, and was removed on 2026-10-07; its code is not in this repository's public history. See AGENTS.md "Removed: Slack bot".
 
 ### Purpose
 

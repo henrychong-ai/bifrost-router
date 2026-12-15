@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (Claude Code, Codex and others) working with this repository. This is the canonical instruction file; `CLAUDE.md` only imports it (`@AGENTS.md`), so edit this file.
 
-**Version:** 1.51.3 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
+**Version:** 1.51.4 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
 
 ## Public repository — sanitisation (MANDATORY)
 
@@ -1650,11 +1650,11 @@ Full user-facing instructions + tool reference: `mcp/README.md`.
 
 The Slack bot Worker (`slackbot/`) was removed on 2026-10-07: it was built but
 never deployed. Manage Bifrost through the [Bifrost MCP server](#mcp-server)
-or the dashboard instead. The code is kept at the annotated tag
-`slackbot-archive`; `git checkout slackbot-archive -- slackbot` plus re-adding
-`slackbot` to `pnpm-workspace.yaml` restores it. A revival needs a new design,
-not a Worker that calls the public admin API with the full admin key: give it a
-service binding or narrowly scoped credentials.
+or the dashboard instead. Its code is not in this repository: the public
+history starts at v1.51.3, after the removal, so no tag or commit here holds
+it. A revival needs a new design, not a Worker that calls the public admin API
+with the full admin key: give it a service binding or narrowly scoped
+credentials.
 
 ## Feedback Work-Queue (v1.26.0, P0-P3 priority since v1.34.0)
 
