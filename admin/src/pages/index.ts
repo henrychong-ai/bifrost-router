@@ -1,0 +1,12 @@
+export { AuditPage } from './audit';
+export { ChangelogPage } from './changelog';
+export { DashboardPage } from './dashboard';
+export { DownloadsPage } from './downloads';
+export { FeedbackPage } from './feedback';
+export { McpPage } from './mcp';
+export { ProxyPage } from './proxy';
+export { QrCodesPage } from './qr-codes';
+export { RedirectsPage } from './redirects';
+export { RoutesPage } from './routes';
+export { StoragePage } from './storage';
+export { ViewsPage } from './views';

@@ -1,0 +1,192 @@
+# CI Pipeline for Bifrost
+# Runs build, lint, typecheck, and tests on branch pushes, pull requests to
+# main, and every tag push except version tags (v1.2.3)
+# For a full CI/CD pipeline with deployment, see ci-cd.yml.example
+
+name: CI
+
+on:
+  push:
+    # No deployment runs from tags, and the run for the tag's branch tests the
+    # same commit. Trust a version tag only once that branch run has finished
+    # green; re-run it if it failed or was cancelled. Other tags still run CI.
+    # `branches` must stay: with only a tag filter, GitHub skips branch pushes.
+    branches: ['**']
+    tags-ignore: ['v[0-9]*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Never cancel or replace a main run: with version tags skipped, it is the only
+# CI a release commit gets. A group keeps only one pending run, so each main run
+# gets its own group; other refs share one group per ref and cancel older runs.
+concurrency:
+  group: ci-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  lint-format-typecheck-and-test:
+    name: Gitleaks & Lint-Format-Typecheck & Test
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Secret scan (gitleaks)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Global [[allowlists]] requires a newer scanner than the action default.
+          GITLEAKS_VERSION: '8.30.1'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared package
+        run: pnpm -C shared build
+
+      - name: Lint
+        run: pnpm run redaction:check && pnpm run lint
+
+      # Reads across a trust or storage boundary are parsed as unknown and
+      # validated (scripts/check-boundary-reads.mjs)
+      - name: Boundary-read gate
+        run: pnpm run boundary:check
+
+      # Lookup tables keyed by a name that arrives at run time are read by own
+      # entries only (scripts/check-name-keyed-reads.mjs)
+      - name: Name-keyed read gate
+        run: pnpm run names:check
+
+      - name: Lint admin
+        run: pnpm -C admin run lint
+
+      - name: Format check
+        run: pnpm run format:check
+
+      - name: Type check
+        run: |
+          pnpm run typecheck
+          pnpm run -r typecheck
+
+      # Root, shared, admin, and mcp run once, here, under coverage
+      # (`test:coverage:all`); a plain run as well would repeat the same tests.
+      # scripts/check-ci-test-coverage.test.mjs fails when a package with tests
+      # is run by neither this step nor a plain `pnpm -C <dir> test` step.
+      - name: Tests + coverage gates
+        run: pnpm run test:coverage:all
+
+      - name: Public sanitization gate
+        run: pnpm run public:check
+
+      # The commits this push or pull request adds (never the whole history,
+      # which predates the rule): subjects and bodies against the generic
+      # rules. CI has no extra terms file. Author and committer emails are
+      # checked only when the repository variable PUBLIC_CHECK_COMMIT_EMAILS
+      # is set to noreply (a fork without it is unaffected). Needs the full
+      # history above (fetch-depth: 0).
+      - name: Commit-message sanitization gate
+        env:
+          PUBLIC_CHECK_COMMIT_EMAILS: ${{ vars.PUBLIC_CHECK_COMMIT_EMAILS }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/check-public-sanitization.mjs --ci-commits
+
+      - name: Script regression gates
+        run: pnpm run test:gates
+
+      # Runtime-types freshness gate: `wrangler types --check` asserts the committed
+      # worker-configuration.d.ts still matches the Worker's wrangler.toml
+      # (compatibility_date + flags). A compat-date bump or binding change that is not
+      # regenerated fails HERE rather than silently typechecking against a stale runtime
+      # surface. Listed explicitly because this job enumerates commands inline and does
+      # NOT invoke `pnpm run check`.
+      - name: Generated changelog freshness gate
+        # The Worker serves src/generated/changelog-text.ts, so a CHANGELOG.md
+        # edit without `pnpm run changelog:generate` ships a stale document.
+        # Must be listed here as well as in `check` — this job enumerates its
+        # commands inline and does NOT invoke `check`.
+        run: pnpm run changelog:check
+
+      - name: Runtime types check (root)
+        run: pnpm run types:check
+
+      - name: Build admin dashboard
+        run: pnpm -C admin build
+
+      - name: Changelog-not-bundled gate
+        # The built dashboard assets are served with no credential check, so a
+        # `?raw` re-import of CHANGELOG.md republishes every release note.
+        # Runs against the freshly built admin/dist, immediately after the build.
+        run: pnpm run check:changelog-bundle
+
+      - name: Changelog chunk ceiling
+        run: pnpm run check:changelog-chunk
+
+      - name: Dashboard size gate
+        # Start-up code and on-demand files under their ceilings, and the
+        # pdf.js data directory the PDF preview image needs (v1.49.0)
+        run: pnpm run check:dashboard-size
+
+      - name: Analytics performance gate
+        run: pnpm run benchmark:analytics
+
+      - name: Routing performance gate
+        run: pnpm run benchmark:routing:gate
+
+      - name: Unified analytics dormant-path gate
+        run: pnpm run benchmark:unified-disabled
+
+      - name: Production and development Wrangler dry-runs
+        run: pnpm run wrangler:check
+
+  # The dashboard image on the wire (v1.40.0): builds admin/Dockerfile and
+  # admin/Dockerfile.tailscale and checks the nginx proxy, headers, refusals
+  # and logs against a stand-in Worker (scripts/check-dashboard-container.mjs).
+  # Its own job: it needs Docker and openssl (both on the hosted Ubuntu
+  # runner) and no workspace install, and a failure here names the image
+  # rather than the code gates. Everything it creates is removed at the end.
+  dashboard-container:
+    name: Dashboard container check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+
+      - name: Docker and openssl are available
+        run: docker version && openssl version
+
+      - name: Dashboard container check
+        run: pnpm run check:dashboard-container

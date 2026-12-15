@@ -1,0 +1,102 @@
+{
+  "$schema": "https://biomejs.dev/schemas/2.6.10/schema.json",
+  "formatter": {
+    "enabled": true,
+    "indentStyle": "space",
+    "indentWidth": 2,
+    "lineWidth": 100,
+    "lineEnding": "lf"
+  },
+  "javascript": {
+    "formatter": {
+      "quoteStyle": "single",
+      "trailingCommas": "all",
+      "semicolons": "always",
+      "arrowParentheses": "asNeeded"
+    }
+  },
+  "json": {
+    "formatter": {
+      "trailingCommas": "none"
+    }
+  },
+  "markdown": {
+    "formatter": {
+      "enabled": false
+    }
+  },
+  "yaml": {
+    "formatter": {
+      "enabled": false
+    }
+  },
+  "css": {
+    "parser": {
+      "cssModules": false,
+      "tailwindDirectives": true
+    }
+  },
+  "vcs": {
+    "enabled": true,
+    "clientKind": "git",
+    "useIgnoreFile": true
+  },
+  "linter": {
+    "enabled": false
+  },
+  "assist": {
+    "actions": {
+      "source": {
+        "organizeImports": "on"
+      }
+    }
+  },
+  "files": {
+    "includes": [
+      "**",
+      "!**/dist/**",
+      "!**/node_modules/**",
+      "!**/.wrangler/**",
+      "!**/drizzle/**",
+      "!**/coverage/**",
+      "!**/pnpm-lock.yaml",
+      "!**/*.min.js",
+      "!**/*.bundle.js",
+      "!**/.pnpm-store/**",
+      "!**/worker-configuration.d.ts",
+      "!src/generated/**",
+      "!.claude/worktrees/**"
+    ]
+  },
+  "overrides": [
+    {
+      "includes": [
+        "src/utils/credential-redaction.ts",
+        "test/utils/credential-redaction.test.ts",
+        "test/utils/unified-traffic.fuzz.test.ts"
+      ],
+      "javascript": {
+        "formatter": {
+          "arrowParentheses": "always"
+        }
+      },
+      "assist": {
+        "actions": {
+          "source": {
+            "organizeImports": "off"
+          }
+        }
+      }
+    },
+    {
+      "includes": ["admin/src/components/ui/**"],
+      "assist": {
+        "actions": {
+          "source": {
+            "organizeImports": "off"
+          }
+        }
+      }
+    }
+  ]
+}

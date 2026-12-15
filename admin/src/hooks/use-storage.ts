@@ -1,0 +1,236 @@
+import { isPreviewImageBucket, r2ObjectId, routeR2ObjectId } from '@bifrost/shared';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback } from 'react';
+import type { R2MetadataUpdate, StorageListParams } from '@/lib/api-client';
+import { api } from '@/lib/api-client';
+import { MalformedAnswerError } from '@/lib/api-error';
+import { PREVIEW_SOURCE_DETAILS_TIMEOUT_MS, requestDeadline } from '@/lib/preview-image';
+import type { RouteWithDomain } from '@/lib/schemas';
+import { routeKeys, usePendingRouteView } from './use-routes';
+
+// =============================================================================
+// Query Keys
+// =============================================================================
+
+export const storageKeys = {
+  all: ['storage'] as const,
+  buckets: ['storage', 'buckets'] as const,
+  list: (bucket: string, params?: StorageListParams) => ['storage', bucket, params ?? {}] as const,
+  meta: (bucket: string, key: string) => ['storage', bucket, 'meta', key] as const,
+};
+
+// =============================================================================
+// Queries
+// =============================================================================
+
+export function useStorageBuckets() {
+  return useQuery({
+    queryKey: storageKeys.buckets,
+    queryFn: () => api.storage.listBuckets(),
+  });
+}
+
+export function useStorageObjects(bucket: string, params?: StorageListParams) {
+  return useQuery({
+    queryKey: storageKeys.list(bucket, params),
+    queryFn: () => api.storage.listObjects(bucket, params),
+    placeholderData: keepPreviousData,
+    enabled: !!bucket,
+  });
+}
+
+/**
+ * Read options a caller may narrow (v1.48.0): a read whose miss is expected,
+ * such as the route form's stored-type read, turns off retries and the
+ * refetch on window focus. Unset fields keep the client defaults.
+ */
+export interface ObjectMetaReadOptions {
+  retry?: boolean;
+  refetchOnWindowFocus?: boolean;
+}
+
+/**
+ * A file's details within the image maker's own details deadline (v1.51.2,
+ * `PREVIEW_SOURCE_DETAILS_TIMEOUT_MS`): the route form holds the maker until
+ * this read answers, so one that never settles must end too. Past it the
+ * request is aborted and the read fails with the fixed `sourceTimedOut` text,
+ * also when the request ignores its signal. `signal` (the query's) cancels it
+ * early. A read that failed keeps its own error: the live card tells a 404
+ * from any other failure.
+ */
+async function readObjectMeta(bucket: string, key: string, signal: AbortSignal) {
+  const deadline = requestDeadline(signal, PREVIEW_SOURCE_DETAILS_TIMEOUT_MS);
+  try {
+    return await Promise.race([
+      api.storage.getObjectMeta(bucket, key, deadline.signal),
+      deadline.expired,
+    ]);
+  } finally {
+    deadline.clear();
+  }
+}
+
+export function useObjectMeta(bucket: string, key: string, options: ObjectMetaReadOptions = {}) {
+  return useQuery({
+    queryKey: storageKeys.meta(bucket, key),
+    queryFn: ({ signal }) => readObjectMeta(bucket, key, signal),
+    enabled: !!bucket && !!key,
+    ...options,
+  });
+}
+
+// =============================================================================
+// Mutations
+// =============================================================================
+
+export function useUploadObject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      bucket,
+      file,
+      key,
+      options,
+    }: {
+      bucket: string;
+      file: File;
+      key: string;
+      options?: { overwrite?: boolean };
+    }) => api.storage.uploadObject(bucket, file, key, options),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+    },
+    // An answer that could not be read may follow a stored upload (v1.49.0):
+    // the lists are reloaded to show what is really there
+    onError: error => {
+      if (error instanceof MalformedAnswerError) {
+        void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+      }
+    },
+  });
+}
+
+/**
+ * The Storage page's text for an upload or Replace whose 2xx answer could not
+ * be read (v1.49.0): the file may have been stored, so the operator checks
+ * the list before uploading again.
+ */
+export const UPLOAD_ANSWER_UNREADABLE =
+  "The upload's answer could not be read; check the list before uploading again.";
+
+export function useDeleteObject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ bucket, key }: { bucket: string; key: string }) =>
+      api.storage.deleteObject(bucket, key),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+    },
+  });
+}
+
+export function useRenameObject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({ bucket, oldKey, newKey }: { bucket: string; oldKey: string; newKey: string }) =>
+      api.storage.renameObject(bucket, oldKey, newKey),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+    },
+  });
+}
+
+export function useMoveObject() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      bucket,
+      key,
+      destinationBucket,
+      destinationKey,
+    }: {
+      bucket: string;
+      key: string;
+      destinationBucket: string;
+      destinationKey?: string;
+    }) => api.storage.moveObject(bucket, key, destinationBucket, destinationKey),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+    },
+  });
+}
+
+export function useUpdateObjectMetadata() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      bucket,
+      key,
+      metadata,
+    }: {
+      bucket: string;
+      key: string;
+      metadata: R2MetadataUpdate;
+    }) => api.storage.updateObjectMetadata(bucket, key, metadata),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+    },
+  });
+}
+
+/**
+ * The routes serving one R2 object (Storage's "Associated Routes"), shown
+ * through the pending-route store as the listings are (v1.41.1): a route this
+ * session saved shows its answer (so "View in Routes" opens the editor on the
+ * saved `updatedAt`), one it deleted or moved away is hidden, and one whose
+ * saved answer no longer serves the object (its target, bucket or type
+ * changed) is dropped by the Worker's own match (`routeR2ObjectId`). A route
+ * that newly serves it shows on the refetch.
+ */
+export function useRoutesByTarget(bucket: string, target: string) {
+  const view = usePendingRouteView();
+  const select = useCallback(
+    (rows: RouteWithDomain[]) => {
+      const object = r2ObjectId(bucket, target);
+      // The Worker's two rules (matchRoutesByR2Target, v1.48.0): a route
+      // serves the object, or shows it as its link-preview image
+      const serves = (route: RouteWithDomain) =>
+        route.type === 'r2' && routeR2ObjectId(route) === object;
+      const namesImage = (route: RouteWithDomain) =>
+        route.type === 'r2' &&
+        route.previewImageBucket === bucket &&
+        isPreviewImageBucket(bucket) &&
+        route.previewImageKey === target;
+      // A saved route still belongs here when either holds, and its labels
+      // are derived again: the store's saved answer is a plain route, with
+      // no `usage` or `previewImage`
+      return view
+        .projectRows(rows, route => serves(route) || namesImage(route))
+        .map(route => {
+          // A server row neither rule explains here (the bundle's map may
+          // lag the Worker's) keeps the labels the Worker gave it
+          if (!serves(route) && !namesImage(route)) return route;
+          const { usage: _usage, previewImage: _flag, ...plain } = route;
+          return {
+            ...plain,
+            usage: serves(route) ? ('file' as const) : ('preview-image' as const),
+            ...(namesImage(route) ? { previewImage: true as const } : {}),
+          };
+        });
+    },
+    [view, bucket, target],
+  );
+  return useQuery({
+    queryKey: routeKeys.byTarget(bucket, target),
+    queryFn: () => api.routes.byTarget(bucket, target),
+    select,
+    enabled: !!bucket && !!target,
+  });
+}
+
+export function usePurgeCache() {
+  return useMutation({
+    mutationFn: ({ bucket, key }: { bucket: string; key: string }) =>
+      api.storage.purgeCache(bucket, key),
+  });
+}

@@ -1,0 +1,244 @@
+name = "bifrost-worker"
+main = "src/index.ts"
+compatibility_date = "2026-07-22"
+# Every flag the 2026-07-22 date crosses is on (v1.38.0). The one held back,
+# retain_authorization_on_cross_origin_redirect, is gone: the proxy handler now
+# follows upstream redirects itself, checks each hop against the outbound host
+# policy, and sends only allow-listed request headers to another origin
+# (src/handlers/proxy.ts).
+workers_dev = false     # Disabled - using Custom Domain only
+preview_urls = false    # Disabled - not using CI/CD preview deployments
+
+# Unified KV namespace for all route configuration
+# Key format: {domain}:{path} (e.g., "example.com:/linkedin")
+# Supports all domains in SUPPORTED_DOMAINS (src/types.ts)
+[[kv_namespaces]]
+binding = "ROUTES"
+id = "your-kv-namespace-id"            # bifrost-routes (production)
+preview_id = "your-kv-preview-id"      # bifrost-routes-dev (development)
+
+# D1 database for analytics
+[[d1_databases]]
+binding = "DB"
+database_name = "bifrost-analytics"
+database_id = "your-d1-database-id"
+
+# R2 buckets for file serving
+# Default bucket for general files
+[[r2_buckets]]
+binding = "FILES_BUCKET"
+bucket_name = "files"
+
+# Brand assets bucket
+[[r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "assets"
+
+# User file buckets (customize as needed)
+[[r2_buckets]]
+binding = "FILES_USER1_BUCKET"
+bucket_name = "files-user1"
+
+[[r2_buckets]]
+binding = "FILES_USER2_BUCKET"
+bucket_name = "files-user2"
+
+[[r2_buckets]]
+binding = "FILES_USER3_BUCKET"
+bucket_name = "files-user3"
+
+[[r2_buckets]]
+binding = "FILES_USER4_BUCKET"
+bucket_name = "files-user4"
+
+[[r2_buckets]]
+binding = "FILES_USER5_BUCKET"
+bucket_name = "files-user5"
+
+[[r2_buckets]]
+binding = "FILES_USER6_BUCKET"
+bucket_name = "files-user6"
+
+# R2 bucket for automated backups (KV routes)
+[[r2_buckets]]
+binding = "BACKUP_BUCKET"
+bucket_name = "bifrost-backups"
+
+# Feedback artifacts — screenshots + capture bundles (v1.26.0). Isolated bucket,
+# NOT in any bucket group (reachable only via the scoped feedback-attachment
+# endpoint, which gates on ADMIN_API_KEY).
+[[r2_buckets]]
+binding = "FEEDBACK_BUCKET"
+bucket_name = "bifrost-feedback"
+
+# Service Bindings for Worker-to-Worker calls
+[[services]]
+binding = "EXAMPLE_SITE"
+service = "your-site-worker"
+
+# Custom domains (configured via Cloudflare Dashboard Custom Domains):
+# - example.com (LIVE)
+# - link.example.com (LIVE - Short link service)
+# - bifrost.example.com (LIVE - Admin API domain, serves /api/*)
+# - example.net (LIVE)
+# - user1.example.com (PENDING - needs Custom Domain setup)
+# - user2.example.com (PENDING - needs Custom Domain setup)
+# - user3.example.com (PENDING - needs Custom Domain setup)
+# - user4.example.com (PENDING - needs Custom Domain setup)
+# - user5.example.com (PENDING - needs Custom Domain setup)
+# [[routes]] section removed - Custom Domains handles routing automatically
+
+[observability]
+enabled = true
+# v1.49.0: query strings are removed from request URLs in this Worker's
+# invocation logs and traces (Wrangler schema
+# `observability.redact_query_string`), so a signed media address's `?media=`
+# token never reaches them. It hides every query string in those logs, not
+# only this one. [observability] is inherited by [env.dev] (AGENTS.md ->
+# wrangler.toml Environment Inheritance), so development gets it too;
+# test/observability-config.test.ts reads both environments.
+redact_query_string = true
+[observability.logs]
+enabled = true
+head_sampling_rate = 1
+persist = true
+invocation_logs = true
+
+[observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
+
+[vars]
+ENVIRONMENT = "production"
+VERSION = "1.51.3"  # IMPORTANT: Keep in sync with package.json version
+ADMIN_API_DOMAIN = "bifrost.example.com"   # Domain that serves admin API at /api/*
+R2_COPY_SIZE_LIMIT_MB = "100"              # Max object size (MB) for rename/metadata copy ops
+
+# R2 object-key normalization (v1.27.0). 'sanitize' → new keys (upload/rename/
+# move targets) are normalized to lowercase-kebab server-side; 'off' → no-op.
+# The dashboard normalizes its own keys client-side regardless; this flag governs
+# programmatic callers (API/MCP). 90s rollback: flip to 'off'.
+R2_KEY_NORMALIZE = "sanitize"
+
+# Privacy-bounded unified public-request analytics (v1.32.0). Apply migration
+# 0011 before setting shadow mode and provide an explicit RFC3339 cutover.
+# Unified rows never enter legacy headline totals automatically.
+UNIFIED_TRAFFIC_MODE = "off"
+UNIFIED_TRAFFIC_CUTOVER_AT = ""
+UNIFIED_TRAFFIC_RETENTION_DAYS = "30"
+
+# ── External R2 operations audit capture (v1.28.0) — OPTIONAL, ships DORMANT ──
+# Captures R2 operations made OUTSIDE this Worker (Cloudflare dashboard,
+# Wrangler, direct S3/REST keys) into the audit log. Full setup: README.md →
+# "External R2 operations audit capture".
+#
+# Layer 1 (R2 event notifications → Queue → consumer) REQUIRES WORKERS PAID
+# (Cloudflare Queues). Layer 2 (CF account audit-log poller) works on ANY plan.
+# Both default "off" — a deploy with these defaults never references a queue
+# and never changes behaviour.
+R2_EVENT_AUDIT = "off"   # "on" after creating the queues + uncommenting the consumer below
+CF_AUDIT_POLL = "off"    # "on" after setting CF_ACCOUNT_ID + the CF_AUDIT_API_TOKEN secret
+
+# Your Cloudflare account id (dash → Workers & Pages → right sidebar). Used by
+# the Layer-2 audit-log poller. An identifier, not a secret.
+CF_ACCOUNT_ID = "your-cloudflare-account-id"
+
+# Layer-1 queue consumer — UNCOMMENT after creating the queues (README steps):
+#   wrangler queues create bifrost-r2-events --delivery-delay-secs 60
+#   wrangler queues create bifrost-r2-events-dlq
+# (Leaving this commented keeps `wrangler deploy` working on the Workers Free
+# plan, where Queues are unavailable.)
+# [[queues.consumers]]
+# queue = "bifrost-r2-events"
+# max_batch_size = 25
+# max_batch_timeout = 10
+# max_retries = 3
+# dead_letter_queue = "bifrost-r2-events-dlq"
+
+# Cron triggers:
+# - "0 20 * * *"   daily KV backup at 8 PM UTC
+# - "*/30 * * * *" CF account audit-log poller (v1.28.0; no-ops unless CF_AUDIT_POLL="on" —
+#                  cron triggers are available on every plan, so this is free-plan safe)
+[triggers]
+crons = ["0 20 * * *", "*/30 * * * *"]
+
+# Admin API key for route management
+# Set via: wrangler secret put ADMIN_API_KEY
+# ADMIN_API_KEY = "" (set as secret, not here)
+
+# Development environment
+[env.dev]
+name = "bifrost-worker-dev"
+[env.dev.vars]
+ENVIRONMENT = "development"
+VERSION = "1.51.3"
+ADMIN_API_DOMAIN = "bifrost-dev.example.com"
+R2_COPY_SIZE_LIMIT_MB = "100"
+R2_KEY_NORMALIZE = "sanitize"
+UNIFIED_TRAFFIC_MODE = "off"
+UNIFIED_TRAFFIC_CUTOVER_AT = ""
+UNIFIED_TRAFFIC_RETENTION_DAYS = "30"
+R2_EVENT_AUDIT = "off"
+CF_AUDIT_POLL = "off"
+CF_ACCOUNT_ID = "your-cloudflare-account-id"
+
+# Wrangler environments do not inherit bindings. Development therefore repeats
+# every binding name with isolated, placeholder resources so a fork cannot
+# accidentally deploy an environment missing a runtime dependency.
+[[env.dev.kv_namespaces]]
+binding = "ROUTES"
+id = "your-dev-kv-namespace-id"
+preview_id = "your-dev-kv-preview-id"
+
+[[env.dev.d1_databases]]
+binding = "DB"
+database_name = "bifrost-analytics-dev"
+database_id = "your-dev-d1-database-id"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_BUCKET"
+bucket_name = "files-dev"
+
+[[env.dev.r2_buckets]]
+binding = "ASSETS_BUCKET"
+bucket_name = "assets-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER1_BUCKET"
+bucket_name = "files-user1-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER2_BUCKET"
+bucket_name = "files-user2-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER3_BUCKET"
+bucket_name = "files-user3-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER4_BUCKET"
+bucket_name = "files-user4-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER5_BUCKET"
+bucket_name = "files-user5-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FILES_USER6_BUCKET"
+bucket_name = "files-user6-dev"
+
+[[env.dev.r2_buckets]]
+binding = "BACKUP_BUCKET"
+bucket_name = "bifrost-backups-dev"
+
+[[env.dev.r2_buckets]]
+binding = "FEEDBACK_BUCKET"
+bucket_name = "bifrost-feedback-dev"
+
+[[env.dev.services]]
+binding = "EXAMPLE_SITE"
+service = "your-site-worker-dev"
+
+[env.dev.triggers]
+crons = []

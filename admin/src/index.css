@@ -1,0 +1,421 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/*
+ * Font stack (v1.25.0+; served by the dashboard itself since v1.46.1):
+ *
+ *   1. Inter Variable (roman + italic)  — Latin sans body
+ *   2. Maple Mono NL Variable (roman + italic)  — <code>/<pre>/<kbd>/<samp> and .font-mono utility
+ *   3. Simplified Chinese ([lang^="zh-Hans"] scopes) — the system's CJK sans
+ *   4. Traditional Chinese ([lang^="zh-Hant"] scopes) — the system's CJK sans
+ *
+ * The dashboard serves its own fonts and requests none from another host: the
+ * two bundled families are variable woff2 files in `admin/public/fonts/`, one
+ * directory per family and version, each with its SIL OFL 1.1 licence
+ * (`OFL.txt`), so the page CSP allows `font-src 'self'` only. A file under
+ * `/fonts/` is cached for a year as immutable, so a changed file needs a new
+ * name or directory. Chinese text uses the fonts the viewer's system has
+ * (PingFang, Microsoft YaHei/JhengHei, Noto Sans CJK and similar), which keeps
+ * a large CJK download out of the image. If a font cannot be loaded, each
+ * family's fallback stack applies via `font-display: swap`.
+ *
+ *   - Inter 4.1 by Rasmus Andersson — https://github.com/rsms/inter
+ *   - Maple Mono NL 7.9 by subframe7536 — https://github.com/subframe7536/maple-font
+ *
+ * To use another font, add its file (and its licence) under
+ * `admin/public/fonts/` and replace the @font-face declarations below, then
+ * update `--font-inter` (and/or `--font-mono` / `--font-sans-sc` /
+ * `--font-sans-tc`) in the @theme block below, and the preload in
+ * `admin/index.html`. Example:
+ *
+ *   @font-face {
+ *     font-family: "YourBrandFont";
+ *     src: url("/fonts/your-font-1.0/your-font.woff2") format("woff2");
+ *     font-weight: 400;
+ *     font-display: swap;
+ *   }
+ *
+ *   --font-inter: "YourBrandFont", ui-sans-serif, system-ui, sans-serif;
+ *
+ * Loading a font from another host also needs that host in the CSP
+ * `font-src` (`admin/nginx.conf.template`), and sends each viewer's address
+ * and the dashboard's origin to it.
+ *
+ * Maple Mono NL is the "No Ligatures" variant — coding ligatures are physically
+ * absent from the file, so operators (!=, ==, =>) always render literally. The
+ * mandatory `font-feature-settings` (cv01 + cv32-cv37) enable the "engineering"
+ * variants (tame @, continuous-slash $, non-cursive italic letterforms).
+ */
+
+/* Inter 4.1 Variable — roman. Single woff2 covering weights 100-900. */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-4.1/inter-variable.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Inter 4.1 Variable — italic. Renders <em> + true italic at any weight. */
+@font-face {
+  font-family: "Inter";
+  src: url("/fonts/inter-4.1/inter-variable-italic.woff2") format("woff2-variations");
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+/* Maple Mono NL 7.9 — roman. */
+@font-face {
+  font-family: "Maple Mono NL";
+  src: url("/fonts/maple-mono-7.9/maple-mono-nl.woff2") format("woff2-variations");
+  font-weight: 100 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+/* Maple Mono NL 7.9 — italic (true italic, separate file). */
+@font-face {
+  font-family: "Maple Mono NL";
+  src: url("/fonts/maple-mono-7.9/maple-mono-nl-italic.woff2") format("woff2-variations");
+  font-weight: 100 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+@custom-variant dark (&:is(.dark *));
+
+/* Color Palette */
+@theme inline {
+  /* Border radius */
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+
+  /* Theme color mappings */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* Chart colors */
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  /* Sidebar colors */
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* Brand Colors */
+  --color-blue-50: #f0f4f9;
+  --color-blue-100: #cedceb;
+  --color-blue-200: #abc4db;
+  --color-blue-300: #89acc8;
+  --color-blue-400: #6793b4;
+  --color-blue-500: #457b9e;
+  --color-blue-600: #226285;
+  --color-blue-700: #04486b;
+  --color-blue-800: #003f65;
+  --color-blue-900: #003458;
+  --color-blue-950: #002644;
+
+  --color-gold-50: #f7f5ef;
+  --color-gold-100: #ebe5d6;
+  --color-gold-200: #d9ccaf;
+  --color-gold-300: #c3ad81;
+  --color-gold-400: #b99c6e;
+  --color-gold-500: #a27f50;
+  --color-gold-600: #8b6743;
+  --color-gold-700: #704f38;
+  --color-gold-800: #5f4334;
+  --color-gold-900: #533a30;
+  --color-gold-950: #2f1f19;
+  --color-gold-gradient: #d6bd8a;
+
+  --color-charcoal-50: #d6d8df;
+  --color-charcoal-100: #c1c5ce;
+  --color-charcoal-200: #acb1bc;
+  --color-charcoal-300: #979dab;
+  --color-charcoal-400: #828a99;
+  --color-charcoal-500: #6e7786;
+  --color-charcoal-600: #5a6474;
+  --color-charcoal-700: #465161;
+  --color-charcoal-800: #333e4e;
+  --color-charcoal-900: #1f2c3b;
+  --color-charcoal-950: #0c1928;
+
+  /* Font families (v1.25.0+). Single-layer fallback to system stack. */
+  --font-inter:
+    "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+    sans-serif;
+  --font-mono: "Maple Mono NL", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Chinese: Inter for Latin, then the system's CJK sans (none is bundled). */
+  --font-sans-sc:
+    "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC",
+    "Noto Sans SC", "Source Han Sans SC", ui-sans-serif, system-ui, sans-serif;
+  --font-sans-tc:
+    "Inter", "PingFang TC", "Hiragino Sans CNS", "Microsoft JhengHei", "Noto Sans CJK TC",
+    "Noto Sans TC", "Source Han Sans TC", ui-sans-serif, system-ui, sans-serif;
+
+  /* Maple Mono NL feature settings — defined ONCE here and referenced via
+     var(--mono-features) by BOTH the base code/pre/kbd/samp rule and the
+     .font-mono utility, so the two copies can't drift. cv01 tames `@` +
+     continuous-slash `$`; cv32-cv37 = official "plain style" non-cursive italic. */
+  --mono-features: "cv01" 1, "cv32" 1, "cv33" 1, "cv34" 1, "cv35" 1, "cv36" 1, "cv37" 1;
+
+  /* Font sizes — Inter v4 tracking table.
+     Letter-spacing tuned per size class per rsms.me/inter spec.
+     Pairs with `font-optical-sizing: auto` for full Inter v4 compliance.
+     Positive tracking below 16px (small-text legibility), increasingly negative
+     above (large-text display polish). Line-height paired where previously set. */
+  --text-mini: 0.5625rem; /* 9px */
+  --text-mini--letter-spacing: 0.0089em;
+
+  --text-tiny: 0.75rem; /* 12px */
+  --text-tiny--letter-spacing: 0.005em;
+
+  --text-small: 0.875rem; /* 14px */
+  --text-small--letter-spacing: 0.003em;
+
+  --text-base: 1rem; /* 16px */
+  --text-base--letter-spacing: -0.0011em;
+
+  --text-large: 1.125rem; /* 18px */
+  --text-large--line-height: 1.4;
+  --text-large--letter-spacing: -0.0033em;
+
+  --text-xlarge: 1.5rem; /* 24px */
+  --text-xlarge--line-height: 1.3;
+  --text-xlarge--letter-spacing: -0.0125em;
+
+  --text-huge: 2rem; /* 32px */
+  --text-huge--line-height: 1.2;
+  --text-huge--letter-spacing: -0.0192em;
+
+  --text-display: 3rem; /* 48px */
+  --text-display--line-height: 1.1;
+  --text-display--letter-spacing: -0.0289em;
+
+  /* Tailwind built-in size overrides — keep tracking consistent with Inter spec
+     when developers reach for Tailwind's standard text-xs / text-sm / etc. */
+  --text-xs--letter-spacing: 0.005em; /* 12px */
+  --text-sm--letter-spacing: 0.003em; /* 14px */
+  --text-lg--letter-spacing: -0.0033em; /* 18px */
+  --text-xl--letter-spacing: -0.0067em; /* 20px */
+  --text-2xl--letter-spacing: -0.0125em; /* 24px */
+  --text-3xl--letter-spacing: -0.0175em; /* 30px */
+  --text-4xl--letter-spacing: -0.0217em; /* 36px */
+  --text-5xl--letter-spacing: -0.0289em; /* 48px */
+  --text-6xl--letter-spacing: -0.0322em; /* 60px */
+  --text-7xl--letter-spacing: -0.0344em; /* 72px */
+}
+
+:root {
+  --radius: 0.625rem;
+
+  /* Light Mode */
+  --background: #ffffff;
+  --foreground: #1f2c3b;
+  --card: #ffffff;
+  --card-foreground: #1f2c3b;
+  --popover: #ffffff;
+  --popover-foreground: #1f2c3b;
+
+  /* Primary: Blue-950 */
+  --primary: #002644;
+  --primary-foreground: #ffffff;
+
+  /* Secondary: Gold-500 */
+  --secondary: #a27f50;
+  --secondary-foreground: #002644;
+
+  --muted: #f7f5ef;
+  --muted-foreground: #6e7786;
+  --accent: #cedceb;
+  --accent-foreground: #002644;
+
+  /* Semantic colors */
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --success: #22c563;
+  --success-foreground: #ffffff;
+  --warning: #f97316;
+  --warning-foreground: #ffffff;
+
+  --border: #cedceb;
+  --input: #cedceb;
+  --ring: #457b9e;
+
+  /* Chart colors */
+  --chart-1: #457b9e;
+  --chart-2: #a27f50;
+  --chart-3: #1f2c3b;
+  --chart-4: #22c563;
+  --chart-5: #f97316;
+
+  /* Sidebar: Blue-950 background */
+  --sidebar: #002644;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #457b9e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #ffffff;
+  --sidebar-accent-foreground: #002644;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
+  --sidebar-ring: #457b9e;
+}
+
+.dark {
+  --background: #1f2c3b;
+  --foreground: #ffffff;
+  --card: #333e4e;
+  --card-foreground: #ffffff;
+  --popover: #333e4e;
+  --popover-foreground: #ffffff;
+  --primary: #457b9e;
+  --primary-foreground: #ffffff;
+  --secondary: #a27f50;
+  --secondary-foreground: #ffffff;
+  --muted: #333e4e;
+  --muted-foreground: #acb1bc;
+  --accent: #465161;
+  --accent-foreground: #ffffff;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+  --success: #22c563;
+  --success-foreground: #ffffff;
+  --warning: #f97316;
+  --warning-foreground: #ffffff;
+  --border: rgba(255, 255, 255, 0.1);
+  --input: rgba(255, 255, 255, 0.15);
+  --ring: #457b9e;
+  --chart-1: #457b9e;
+  --chart-2: #d6bd8a;
+  --chart-3: #ffffff;
+  --chart-4: #22c563;
+  --chart-5: #f97316;
+  --sidebar: #0c1928;
+  --sidebar-foreground: #ffffff;
+  --sidebar-primary: #457b9e;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #333e4e;
+  --sidebar-accent-foreground: #ffffff;
+  --sidebar-border: rgba(255, 255, 255, 0.1);
+  --sidebar-ring: #457b9e;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+  body {
+    @apply bg-background text-foreground;
+    font-family: var(--font-inter);
+    /* Engages Inter v4's `opsz` axis (14-32) — font auto-tunes shapes for the rendered size. */
+    font-optical-sizing: auto;
+  }
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-inter);
+  }
+
+  /* Mono surfaces — code, pre, kbd, samp. Maple Mono NL with feature settings:
+       cv01     — tame `@` + continuous-slash `$`
+       cv32-cv37 — official "plain style" italic preset (non-cursive italic)
+     `letter-spacing: 0` overrides any Inter tracking inherited from body. */
+  code,
+  pre,
+  kbd,
+  samp {
+    font-family: var(--font-mono);
+    font-feature-settings: var(--mono-features);
+    letter-spacing: 0;
+  }
+
+  /* CJK locale scoping — Latin chars stay in Inter, CJK chars take Noto. */
+  [lang^="zh-Hans"],
+  [lang="zh-CN"],
+  [lang="zh-SG"],
+  [lang="zh-MY"] {
+    font-family: var(--font-sans-sc);
+  }
+  [lang^="zh-Hant"],
+  [lang="zh-TW"],
+  [lang="zh-HK"] {
+    font-family: var(--font-sans-tc);
+  }
+}
+
+/* Respect user's motion preferences for accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Brand utility classes */
+@layer utilities {
+  .font-inter {
+    font-family: var(--font-inter);
+  }
+
+  /* Explicit mono utility — for inline spans that aren't <code>/<pre>/<kbd>/<samp>
+     but still want the canonical mono treatment. */
+  .font-mono {
+    font-family: var(--font-mono);
+    font-feature-settings: var(--mono-features);
+    letter-spacing: 0;
+  }
+
+  .gradient-gold {
+    background: linear-gradient(117deg, #d6bd8a 0%, #704f38 100%);
+  }
+
+  .gradient-blue {
+    background: linear-gradient(117deg, #457b9e 0%, #002644 100%);
+  }
+
+  .gradient-accent-bar {
+    background: linear-gradient(90deg, #d6bd8a 0%, #704f38 100%);
+  }
+}

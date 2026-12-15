@@ -1,0 +1,2406 @@
+openapi: 3.0.3
+info:
+  title: Bifrost Admin API
+  description: Edge router management API for route configuration and analytics
+  version: 1.51.3
+  contact:
+    name: Bifrost Maintainers
+    url: https://example.com
+
+servers:
+  - url: https://bifrost.example.com
+    description: Production
+
+security:
+  - ApiKeyAuth: []
+
+paths:
+  # System endpoints
+  /health:
+    get:
+      summary: Health check
+      security: []  # No auth required
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+
+  # Engineering changelog (authenticated; never bundled into the dashboard)
+  /api/changelog:
+    get:
+      summary: The engineering changelog as Markdown
+      tags:
+        - Admin
+      responses:
+        '200':
+          description: CHANGELOG.md, verbatim.
+          content:
+            text/markdown:
+              schema:
+                type: string
+
+  # Route management
+  /api/routes:
+    get:
+      summary: List routes or get single route
+      parameters:
+        - $ref: '#/components/parameters/PathQuery'
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/SearchQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/RouteTypeQuery'
+        - $ref: '#/components/parameters/RouteEnabledQuery'
+      responses:
+        '400':
+          description: >-
+            An invalid list query (a limit or offset that is not a whole number
+            in range, an unknown type or enabled value, a search over 2,048
+            characters): refused, never answered with an unfiltered list
+        '200':
+          description: >-
+            The route (with `path`), or the list. A stored record that cannot be
+            read is listed as a minimal row `{ domain, path, invalid: true }`,
+            after the readable routes; it matches a search by its path only and
+            no type or enabled filter. A search in a one-domain list does not
+            match the domain.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RoutesResponse'
+        '409':
+          description: >-
+            The route asked for by `path` is stored in a shape that cannot be read
+            (`error: ROUTE_RECORD_INVALID`); delete it and create it again
+    post:
+      summary: Create route
+      parameters:
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateRouteInput'
+      responses:
+        '413':
+          description: >-
+            The request body is over 64 KiB (`ROUTE_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '201':
+          description: Created
+        '409':
+          description: >-
+            A route already exists at the path, or the stored record there cannot be
+            read (`error: ROUTE_RECORD_INVALID`; delete it and create it again)
+    put:
+      summary: Update route
+      parameters:
+        - $ref: '#/components/parameters/PathQueryRequired'
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/UpdateRouteInput'
+                - type: object
+                  properties:
+                    expectedUpdatedAt:
+                      type: integer
+                      minimum: 0
+                      description: >-
+                        Optional precondition (v1.40.0): the route's `updatedAt`
+                        as the client loaded it. A route that has changed since
+                        (or has no `updatedAt`) is refused with 409
+                        `ROUTE_SOURCE_CHANGED` and nothing is saved. A request
+                        flag, never stored.
+      responses:
+        '413':
+          description: >-
+            The request body is over 64 KiB (`ROUTE_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '200':
+          description: Updated
+        '409':
+          description: >-
+            The stored record cannot be read (`error: ROUTE_RECORD_INVALID`); it is
+            never merged with the patch. Delete it and create it again. Or
+            (`error: ROUTE_SOURCE_CHANGED`, v1.39.0) the route changed after the
+            request read and checked it, or (v1.40.0) its `updatedAt` is not the
+            `expectedUpdatedAt` the request sent; nothing was saved
+    delete:
+      summary: Delete route
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: >-
+            Route path (required). With `recover=invalid`, the stored key's own
+            path exactly as a listing shows it, never normalised.
+          schema:
+            type: string
+            pattern: ^/.*
+        - $ref: '#/components/parameters/DomainQueryWrite'
+        - name: recover
+          in: query
+          required: false
+          description: >-
+            `invalid`: the exact-key recovery of an unreadable record. Deletes
+            the record stored at exactly `{domain}:{path}`, only when it cannot
+            be read; a readable route there is refused (409
+            `ROUTE_RECORD_READABLE`). Without it the path is normalised, as
+            every route write normalises it, and a path that does not
+            round-trip (`?`, `#`, a `%` surviving one decode, a control
+            character) is refused (400, v1.41.2), as every other route write
+            refuses it, instead of deleting the route it normalises to; and a
+            path not in normalised form is refused (409
+            `ROUTE_KEY_NOT_NORMALIZED`, v1.41.2) when a record is stored at
+            that exact key, readable or not.
+          schema:
+            type: string
+            enum: [invalid]
+      responses:
+        '200':
+          description: >-
+            Deleted, also a route whose stored record cannot be read (its public
+            URL is purged, as stored and percent-encoded for a recovery, and its
+            audit row names its key with `state: invalid`)
+        '400':
+          description: >-
+            No path, an unsupported domain, an invalid `recover` value, or (an
+            ordinary delete, v1.41.2) a path that does not round-trip; nothing
+            is deleted
+        '404':
+          description: Nothing is stored at the key
+        '409':
+          description: >-
+            A recovery aimed at a readable route (`error: ROUTE_RECORD_READABLE`);
+            delete it with the ordinary delete. Or (an ordinary delete, v1.41.2,
+            `error: ROUTE_KEY_NOT_NORMALIZED`) a path not in normalised form
+            with a record stored at that exact key, readable or not: the delete
+            would normalise and remove another route, so nothing is deleted;
+            an unreadable record there is removed with `recover=invalid`
+
+  /api/routes/seed:
+    post:
+      summary: Bulk seed routes
+      parameters:
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SeedRoutesInput'
+      responses:
+        '413':
+          description: >-
+            The request body is over 64 KiB (`ROUTE_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '200':
+          description: Seeded
+
+  /api/routes/migrate:
+    post:
+      summary: Migrate route to new path
+      description: >-
+        Moves a route from oldPath to newPath, preserving its createdAt. An
+        optional body holds the rest of an edit (an update body, with
+        `acknowledgeCredentialTarget` when confirmed): it is merged into the
+        moved record and written ONCE at the new key, validated, size-checked
+        and credential-guarded before anything moves. Without a body, or with
+        one that sets no field besides `path` (`{}` included), the record moves
+        unedited. The route is read once and confirmed unchanged just before
+        the write; the same path after normalisation is refused before any
+        read.
+      tags: [Routes]
+      parameters:
+        - name: oldPath
+          in: query
+          required: true
+          description: Current route path to migrate from
+          schema:
+            type: string
+            pattern: ^/.*
+        - name: newPath
+          in: query
+          required: true
+          description: New route path to migrate to
+          schema:
+            type: string
+            pattern: ^/.*
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/UpdateRouteInput'
+                - type: object
+                  properties:
+                    acknowledgeCredentialTarget:
+                      type: boolean
+                      description: Request-only; confirms a credential-named target parameter
+                    expectedUpdatedAt:
+                      type: integer
+                      minimum: 0
+                      description: >-
+                        Optional precondition (v1.40.0): the source route's
+                        `updatedAt` as the client loaded it. A source that has
+                        changed since is refused with 409
+                        `ROUTE_SOURCE_CHANGED` and nothing moves.
+      responses:
+        '413':
+          description: >-
+            The request body is over 64 KiB (`ROUTE_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '200':
+          description: Route migrated successfully
+        '400':
+          description: >-
+            Invalid parameters or body, the same path, a field over its cap, or a
+            credential-named target parameter not yet confirmed (`error:
+            ROUTE_TARGET_CREDENTIAL`); nothing moved
+        '404':
+          description: Route not found at oldPath (also when deleted while the request ran)
+        '409':
+          description: >-
+            Route already exists at newPath, the record at either path cannot be
+            read (`error: ROUTE_RECORD_INVALID`), or the route at oldPath was
+            replaced while the request ran, or (v1.40.0) is not at the
+            `expectedUpdatedAt` the request sent (`error: ROUTE_SOURCE_CHANGED`;
+            nothing moved)
+
+  /api/routes/transfer:
+    post:
+      summary: Transfer route between domains
+      description: >-
+        Moves a route from one domain to another, preserving all configuration
+        and original createdAt timestamp. The route is read once and confirmed
+        unchanged just before the write; the same source and destination is
+        refused before any read.
+      tags: [Routes]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [path, fromDomain, toDomain]
+              properties:
+                path:
+                  type: string
+                  pattern: ^/.*
+                  description: >-
+                    Route path to transfer. It travels in this JSON body, so a
+                    path holding an unpaired UTF-16 surrogate is refused (400);
+                    its form with U+FFFD in place of the surrogate reaches the
+                    same stored key.
+                fromDomain:
+                  type: string
+                  description: Source domain
+                toDomain:
+                  type: string
+                  description: Destination domain
+      responses:
+        '413':
+          description: >-
+            The request body is over 64 KiB (`ROUTE_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '200':
+          description: Route transferred successfully
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/RouteConfig'
+        '400':
+          description: Invalid parameters (missing fields, invalid domain, same source/destination)
+        '404':
+          description: Route not found on source domain (also when deleted while the request ran)
+        '409':
+          description: >-
+            Route already exists on destination domain, the record on either domain
+            cannot be read (`error: ROUTE_RECORD_INVALID`), or the source route was
+            replaced while the request ran (`error: ROUTE_SOURCE_CHANGED`; nothing
+            moved)
+
+  /api/routes/normalize-case:
+    post:
+      summary: Normalize all route paths to lowercase
+      description: One-time admin-only migration endpoint. Converts existing routes with uppercase paths to lowercase. Idempotent.
+      tags: [Routes]
+      responses:
+        '200':
+          description: Migration complete
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      migrated:
+                        type: integer
+                      skipped:
+                        type: integer
+                      errors:
+                        type: array
+                        items:
+                          type: string
+        '401':
+          description: Missing or invalid admin API key
+
+  /api/routes/by-target:
+    get:
+      summary: Find routes by R2 target
+      description: >-
+        Returns every R2-type route that uses the object: serving it (`usage:
+        file`) or showing it as its link-preview image (`usage:
+        preview-image`, v1.48.0), with `previewImage: true` on each route that
+        shows it as its link-preview image, also one that serves it. Each
+        route is named by the domain and path of its KV key, where it is
+        served.
+      tags: [Routes]
+      parameters:
+        - name: bucket
+          in: query
+          required: true
+          description: A storage bucket name
+          schema:
+            type: string
+        - name: target
+          in: query
+          required: true
+          description: R2 object key
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Matching routes
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      routes:
+                        type: array
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/RouteConfigWithDomain'
+                            - type: object
+                              properties:
+                                usage:
+                                  type: string
+                                  enum: [file, preview-image]
+                                previewImage:
+                                  type: boolean
+                                  enum: [true]
+        '400':
+          description: >-
+            A missing bucket or target query parameter, or a bucket that is not
+            a storage bucket
+
+  /api/backups/health:
+    get:
+      summary: Check backup system health
+      description: >-
+        Answers 200 whatever R2 or the stored archive does; an R2 failure or a
+        bad archive is a critical issue in the body. 503 when the BACKUP_BUCKET
+        binding is missing.
+      responses:
+        '200':
+          description: Health status (check `status` field for healthy/warning/critical)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BackupHealthResponse'
+        '503':
+          description: Backup bucket not configured (no BACKUP_BUCKET binding)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, error]
+                properties:
+                  success:
+                    type: boolean
+                    enum: [false]
+                  error:
+                    type: string
+                    enum: [Backup bucket not configured]
+
+  # Analytics endpoints
+  /api/analytics/summary:
+    get:
+      summary: Analytics dashboard overview
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/CountryQuery'
+        - $ref: '#/components/parameters/AnalyticsSearchQuery'
+        - $ref: '#/components/parameters/IncludeMonitoringQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/clicks:
+    get:
+      summary: List link clicks
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/SlugQuery'
+        - $ref: '#/components/parameters/CountryQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/clicks/{slug}:
+    get:
+      summary: Get stats for specific slug
+      parameters:
+        - name: slug
+          in: path
+          required: true
+          description: >-
+            The slug without its leading `/`, as path segments, each
+            percent-encoded (v1.39.0): `/promo/summer` is
+            `/api/analytics/clicks/promo/summer`, the root slug `/` is
+            `/api/analytics/clicks/`. A slug sent as one segment with `%2F`
+            reads the same.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+      responses:
+        '200':
+          description: Success
+        '404':
+          description: No clicks found
+
+  /api/analytics/views:
+    get:
+      summary: List page views
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/PathFilterQuery'
+        - $ref: '#/components/parameters/CountryQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/downloads:
+    get:
+      summary: List file downloads
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/PathFilterQuery'
+        - $ref: '#/components/parameters/R2KeyQuery'
+        - $ref: '#/components/parameters/CountryQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/downloads/{path}:
+    get:
+      summary: Get stats for specific download path
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: >-
+            The path without its leading `/`, as path segments, each
+            percent-encoded (v1.39.0): `/docs/a.pdf` is
+            `/api/analytics/downloads/docs/a.pdf`, the root path `/` is
+            `/api/analytics/downloads/`.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/proxy:
+    get:
+      summary: List proxy requests
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/PathFilterQuery'
+        - $ref: '#/components/parameters/TargetUrlQuery'
+        - $ref: '#/components/parameters/CountryQuery'
+      responses:
+        '200':
+          description: Success
+
+  /api/analytics/proxy/{path}:
+    get:
+      summary: Get stats for specific proxy path
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: >-
+            The path without its leading `/`, as path segments, each
+            percent-encoded (v1.39.0): `/docs/a.pdf` is
+            `/api/analytics/proxy/docs/a.pdf`, the root path `/` is
+            `/api/analytics/proxy/`.
+          schema:
+            type: string
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+      responses:
+        '200':
+          description: Success
+
+  # R2 Storage endpoints
+  /api/storage/buckets:
+    get:
+      summary: List R2 buckets
+      tags: [Storage]
+      responses:
+        '200':
+          description: List of buckets with access levels
+
+  /api/storage/{bucket}/objects:
+    get:
+      summary: List objects in bucket
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - name: prefix
+          in: query
+          schema:
+            type: string
+        - name: cursor
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+        - name: delimiter
+          in: query
+          schema:
+            type: string
+            default: /
+        - $ref: '#/components/parameters/OffsetQuery'
+      responses:
+        '200':
+          description: >-
+            Object listing. Without an `offset` (cursor mode) the answer is
+            `objects`, `truncated`, `cursor` and `delimitedPrefixes`, with no
+            `meta`. With one (offset mode) the folder is listed in ONE R2 call
+            of at most 1,000 direct entries, and the answer adds `meta` and
+            `capped`. When the folder holds more than that, `capped` is true,
+            `meta.totalIsExact` is false, `meta.total` is a floor and
+            `meta.hasMore` turns false at the cap: entries past it cannot be
+            reached by paging, only by a narrower `prefix`.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StorageListResponse'
+
+  /api/storage/{bucket}/meta/{key}:
+    get:
+      summary: Get object metadata
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+      responses:
+        '200':
+          description: Object metadata
+        '404':
+          description: Object not found
+
+  /api/storage/{bucket}/objects/{key}:
+    get:
+      summary: Download object (streamed, one byte range)
+      description: >-
+        Streams the object, whole or one byte range (v1.49.0): a single
+        `Range: bytes=` gives 206, an unsatisfiable one 416, and an `If-Range`
+        that is not one strong ETag or the exact Last-Modified date gives the
+        whole object. Any other Range is ignored. With `media`, the request is
+        judged by the signed media address alone (see that parameter). HEAD is
+        answered from the metadata, whole, and ignores Range.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+        - $ref: '#/components/parameters/MediaAddressQuery'
+        - name: Range
+          in: header
+          required: false
+          description: >-
+            One `bytes=` range (first-last, first-, or -suffix). Any other value
+            is ignored and the whole object sent (so is one longer than 200
+            characters).
+          schema:
+            type: string
+        - name: If-Range
+          in: header
+          required: false
+          description: >-
+            One strong quoted ETag, or the object's Last-Modified date exactly,
+            as the IMF-fixdate it is sent in. Any other value sends the whole
+            object; a deliberate limit is that the two obsolete HTTP-date forms
+            (RFC 850, asctime) of the same time do too.
+          schema:
+            type: string
+      responses:
+        '200':
+          description: >-
+            The whole object, with Accept-Ranges: bytes, a quoted ETag,
+            Last-Modified, Cache-Control: private, no-store,
+            Content-Disposition: attachment and X-Content-Type-Options:
+            nosniff. Through a media address: films only, also with
+            Content-Security-Policy: sandbox.
+        '206':
+          description: 'The requested byte range, with Content-Range: bytes first-last/size.'
+        '400':
+          description: Invalid R2 key
+        '403':
+          description: >-
+            A `media` address that is expired, altered, for another object,
+            bucket or version, not a film or over 250 MB, gone, not loaded by a
+            same-origin video request (Sec-Fetch-Dest: video, Sec-Fetch-Site:
+            same-origin), sent with another method or another query parameter,
+            or on another path (code `AUTH_MEDIA_ADDRESS_INVALID`; one fixed
+            message, a missing object included).
+        '404':
+          description: Object not found
+        '416':
+          description: 'An unsatisfiable range: no body, Content-Range: bytes */size.'
+        '503':
+          description: >-
+            Storage could not be read (code `STORE_OP_FAILED`; any read failure
+            other than R2 refusing a range); retry.
+    head:
+      summary: Object headers (no body; Range and If-Range ignored)
+      description: >-
+        The download's headers, answered from the object's metadata (v1.49.0):
+        Content-Length is the whole size, with Accept-Ranges: bytes, a quoted
+        ETag, Last-Modified and Cache-Control: private, no-store. With `media`,
+        judged by the signed media address alone, as GET; a media element may
+        send HEAD.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+        - $ref: '#/components/parameters/MediaAddressQuery'
+      responses:
+        '200':
+          description: >-
+            The headers of the whole object, no body. Through a media address
+            also Content-Security-Policy: sandbox.
+        '400':
+          description: Invalid R2 key (no body)
+        '403':
+          description: A refused `media` address (no body)
+        '404':
+          description: Object not found (no body)
+        '503':
+          description: Storage could not be read (no body); retry.
+    delete:
+      summary: Delete object
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+      responses:
+        '200':
+          description: Deleted
+        '403':
+          description: Read-only bucket
+        '409':
+          description: >-
+            Nothing is deleted: a route, or a domain's default card image,
+            shows the object as its link-preview image (`error:
+            STORE_PREVIEW_IMAGE_IN_USE`, v1.48.0; `message` names each route
+            and domain default). Point the route at another image, or remove
+            its preview image, first. Checked in a bucket that can hold a preview image (one with an R2 custom domain).
+
+  /api/storage/{bucket}/media-address:
+    post:
+      summary: Signed short-lived address of one film, for a media element
+      description: >-
+        v1.49.0. A `<video>` element cannot send the dashboard's `X-Bifrost-Dashboard`
+        header, so the dashboard asks for an address of ONE film and plays it
+        from that. The address is the download of the object plus
+        `media=<token>`, bound to the bucket, the key, the object's current R2
+        version and an expiry 120 seconds ahead. A catalogue bucket only.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key]
+              properties:
+                key:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: >-
+            `{ success: true, data: { url, expiresAt } }`, Cache-Control:
+            no-store. `url` is a path on the dashboard origin (the download,
+            the key encoded segment by segment, plus `?media=`); `expiresAt` an
+            ISO time.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [url, expiresAt]
+                    properties:
+                      url:
+                        type: string
+                      expiresAt:
+                        type: string
+                        format: date-time
+        '400':
+          description: >-
+            No or an invalid key, a bucket outside the catalogue
+            (`bifrost-backups`), or an object that is not a film (its stored
+            type, else its extension, is not video/*).
+        '404':
+          description: Bucket or object not found
+        '413':
+          description: The film is over 250 MB
+        '503':
+          description: >-
+            Storage could not be read (code `STORE_OP_FAILED`); retry.
+
+  /api/storage/{bucket}/upload:
+    post:
+      summary: Upload object
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, key]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                key:
+                  type: string
+                overwrite:
+                  type: string
+                  description: >-
+                    `true` replaces an object already stored at the key; any
+                    other value, or none, answers 409 for an existing key
+                comments:
+                  type: string
+                  maxLength: 1000
+                  description: >-
+                    Optional file comment, at most 1,000 characters (a longer
+                    one is a 400). Omitted, an existing comment is kept
+      responses:
+        '201':
+          description: Uploaded; `data` is the stored object's metadata
+        '403':
+          description: Read-only bucket
+        '400':
+          description: Missing file or key, invalid R2 key, or invalid comment
+        '404':
+          description: Bucket not found
+        '409':
+          description: >-
+            Nothing written. An object already exists at the key and
+            `overwrite` was not `true`, or another writer created it while
+            this upload ran (`code: STORE_OBJECT_EXISTS`, v1.48.0); or
+            `overwrite` is `true` and a route, or a domain's default card
+            image, shows the object as its link-preview image (`error:
+            STORE_PREVIEW_IMAGE_IN_USE`; `message` names each route and domain
+            default; publish the new image under a new key and repoint the
+            route).
+        '415':
+          description: >-
+            The body is not `multipart/form-data` (`error:
+            UNSUPPORTED_MEDIA_TYPE`, v1.39.0)
+
+  /api/storage/{bucket}/rename:
+    post:
+      summary: Rename/move object
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [oldKey, newKey]
+              properties:
+                oldKey:
+                  type: string
+                newKey:
+                  type: string
+      responses:
+        '200':
+          description: Renamed
+        '409':
+          description: >-
+            Nothing changes. The destination key already exists, also when
+            another writer creates it during the rename (the write is
+            create-only, v1.48.0); or a route, or a domain's default card
+            image, shows the source object as its link-preview image (`error:
+            STORE_PREVIEW_IMAGE_IN_USE`).
+        '413':
+          description: Object too large for copy operation
+
+  /api/storage/{bucket}/move:
+    post:
+      summary: Move object to different bucket
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [key, destinationBucket]
+              properties:
+                key:
+                  type: string
+                destinationBucket:
+                  type: string
+                destinationKey:
+                  type: string
+      responses:
+        '200':
+          description: Moved
+        '409':
+          description: >-
+            Nothing changes. The destination key already exists in the
+            destination bucket, also when another writer creates it during the
+            move (the write is create-only, v1.48.0); or a route, or a domain's
+            default card image, shows the source object as its link-preview
+            image (`error: STORE_PREVIEW_IMAGE_IN_USE`).
+        '413':
+          description: Object too large for copy operation
+
+  /api/storage/{bucket}/metadata/{key}:
+    put:
+      summary: Update object metadata
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                contentType:
+                  type: string
+                cacheControl:
+                  type: string
+                contentDisposition:
+                  type: string
+      responses:
+        '200':
+          description: Metadata updated
+        '413':
+          description: Object too large for copy operation
+
+  /api/storage/{bucket}/comment/{key}:
+    put:
+      summary: Set or clear a file's free-text comment
+      description: >-
+        Sets or clears the single editable plain-text note attached to an R2
+        object. The note is stored in the D1 file_comments sidecar (not R2
+        metadata), so the edit is a single upsert with no object copy and works
+        regardless of file size. The `comment` field is required: send a string
+        to set, or null / empty string to clear.
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [comment]
+              properties:
+                comment:
+                  type: string
+                  nullable: true
+                  maxLength: 1000
+                  description: Note text, or null / empty string to clear
+      responses:
+        '200':
+          description: Comment set or cleared
+        '400':
+          description: Invalid R2 key or comment (e.g. over the 1000-character limit)
+        '403':
+          description: Read-only bucket
+        '404':
+          description: Object not found
+
+  /api/storage/{bucket}/purge-cache/{key}:
+    post:
+      summary: Purge CDN cache for R2 object
+      description: >-
+        Purges Cloudflare edge cache for all routes serving a specific R2 object.
+        Uses the Cloudflare Zone Cache Purge API. Gracefully degrades without
+        CLOUDFLARE_API_TOKEN (returns URLs but purged=0).
+      tags: [Storage]
+      parameters:
+        - $ref: '#/components/parameters/BucketPath'
+        - $ref: '#/components/parameters/R2KeyPath'
+      responses:
+        '200':
+          description: Cache purge result
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      purged:
+                        type: integer
+                        description: Number of cache entries successfully purged
+                      failed:
+                        type: integer
+                        description: Number of cache entries that failed to purge
+                      urls:
+                        type: array
+                        items:
+                          type: string
+                        description: URLs that were targeted for purging
+                      routeDiscoveryComplete:
+                        type: boolean
+                        description: >-
+                          False when the routes serving the object could not be
+                          listed: the URLs known without them (custom-domain
+                          URLs) were still purged
+        '400':
+          description: Unknown bucket
+
+  /api/analytics/audit:
+    get:
+      summary: List audit logs
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - $ref: '#/components/parameters/DaysQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+        - $ref: '#/components/parameters/ActionQuery'
+        - $ref: '#/components/parameters/ActorQuery'
+        - $ref: '#/components/parameters/PathFilterQuery'
+        - $ref: '#/components/parameters/SourceQuery'
+      responses:
+        '200':
+          description: Success
+
+  # Feedback work-queue
+  /api/feedback:
+    post:
+      summary: Submit feedback
+      description: >-
+        Submit a feedback item as multipart/form-data (any other body
+        answers 415 UNSUPPORTED_MEDIA_TYPE, v1.39.0). Optional screenshots
+        (PNG/JPEG/WebP, up to 3, max 5 MB each) and an optional console/network
+        capture bundle are stored in the isolated bifrost-feedback R2 bucket.
+      tags: [Feedback]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [type, title, description]
+              properties:
+                type:
+                  type: string
+                  enum: [bug, feature, question, other]
+                priority:
+                  type: integer
+                  minimum: 0
+                  maximum: 3
+                  default: 3
+                  description: >-
+                    Reporter-set starting level. 0..3: P0 - Mission-critical,
+                    P1 - Urgent, P2 - Important, P3 - Routine. Omit (or send an
+                    empty value) for the default, P3 - Routine.
+                title:
+                  type: string
+                  maxLength: 200
+                description:
+                  type: string
+                  maxLength: 5000
+                steps:
+                  type: string
+                  maxLength: 2000
+                expected:
+                  type: string
+                  maxLength: 2000
+                actual:
+                  type: string
+                  maxLength: 2000
+                context:
+                  type: string
+                  description: JSON string of Tier-1 environment metadata
+                capture:
+                  type: string
+                  description: JSON string of the console/network/breadcrumb capture bundle
+                screenshot:
+                  type: array
+                  items:
+                    type: string
+                    format: binary
+                  description: Up to 3 screenshot files
+                submitterEmail:
+                  type: string
+                  maxLength: 320
+                submitterName:
+                  type: string
+                  maxLength: 320
+      responses:
+        '201':
+          description: Feedback created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/FeedbackItem'
+        '400':
+          description: Invalid submission (missing/invalid fields, bad screenshot type)
+        '413':
+          description: Submission, context, capture bundle, or a screenshot too large
+    get:
+      summary: List feedback
+      tags: [Feedback]
+      parameters:
+        - $ref: '#/components/parameters/FeedbackStatusQuery'
+        - $ref: '#/components/parameters/FeedbackTypeQuery'
+        - $ref: '#/components/parameters/FeedbackPriorityQuery'
+        - $ref: '#/components/parameters/FeedbackSinceQuery'
+        - $ref: '#/components/parameters/FeedbackSortQuery'
+        - $ref: '#/components/parameters/LimitQuery'
+        - $ref: '#/components/parameters/OffsetQuery'
+      responses:
+        '200':
+          description: Feedback listing
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      feedback:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/FeedbackItem'
+                      total:
+                        type: integer
+
+  /api/feedback/export:
+    get:
+      summary: Export feedback
+      description: Admin export of feedback items as JSON or Markdown (capped at the first 200 items).
+      tags: [Feedback]
+      parameters:
+        - name: format
+          in: query
+          description: Export format
+          schema:
+            type: string
+            enum: [json, md]
+            default: json
+      responses:
+        '200':
+          description: Export (application/json or text/markdown depending on format)
+
+  /api/feedback/{id}:
+    get:
+      summary: Get single feedback item
+      tags: [Feedback]
+      parameters:
+        - $ref: '#/components/parameters/FeedbackIdPath'
+      responses:
+        '200':
+          description: Feedback item
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/FeedbackItem'
+        '404':
+          description: Feedback not found
+    patch:
+      summary: Triage feedback item
+      description: Apply a triage patch. All fields optional, but at least one must be provided.
+      tags: [Feedback]
+      parameters:
+        - $ref: '#/components/parameters/FeedbackIdPath'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TriageFeedbackInput'
+      responses:
+        '200':
+          description: Feedback triaged
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/FeedbackItem'
+        '400':
+          description: Invalid or empty triage payload
+        '404':
+          description: Feedback not found
+    delete:
+      summary: Delete feedback item
+      description: Deletes the feedback row and cascades deletion of its R2 artifacts.
+      tags: [Feedback]
+      parameters:
+        - $ref: '#/components/parameters/FeedbackIdPath'
+      responses:
+        '200':
+          description: Deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      shortId:
+                        type: string
+        '404':
+          description: Feedback not found
+
+  /api/feedback/{id}/attachment/{key}:
+    get:
+      summary: Download a feedback attachment
+      description: >-
+        Serves a screenshot or capture-bundle byte stream owned by the feedback
+        item. The key must belong to the item (a screenshot key or its capture
+        key) — arbitrary bucket reads are rejected.
+      tags: [Feedback]
+      parameters:
+        - $ref: '#/components/parameters/FeedbackIdPath'
+        - name: key
+          in: path
+          required: true
+          description: Attachment R2 key (may contain slashes) owned by this item
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Attachment body
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+            image/*:
+              schema:
+                type: string
+                format: binary
+        '404':
+          description: Feedback or attachment not found
+
+  /api/qr:
+    get:
+      summary: List QR codes for a domain (filtered, recency-sorted, paginated)
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - name: type
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [url, text, vcard, wifi]
+        - name: tag
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: search
+          in: query
+          required: false
+          description: >-
+            Search over the description, the id and, on a contact card, the
+            person's name (first name and surname, display name), ignoring
+            case and separators, words in any order within one field.
+          schema:
+            type: string
+            maxLength: 2048
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: >-
+            QR codes for the domain. A stored record that cannot be read is
+            listed as a minimal row `{ domain, id, invalid: true }`, after the
+            readable codes; it matches a search by its id only and no type or
+            tag filter.
+    post:
+      summary: Create a QR code
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '413':
+          description: >-
+            The request body is over 192 KiB (`QR_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '201':
+          description: QR code created
+        '400':
+          description: >-
+            The body fails validation, or the id does not match
+            `^[a-z0-9][a-z0-9-]{2,31}$` or is reserved (`from-route`, the
+            path of the ephemeral image endpoint)
+        '409':
+          description: >-
+            The id is taken by a readable code (JSON `error: QR_ALREADY_EXISTS`),
+            or a record that cannot be read is stored under it (JSON `error:
+            QR_RECORD_INVALID`)
+
+  /api/qr/from-route:
+    get:
+      summary: Render an ephemeral QR SVG for an existing route (writes nothing)
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+        - name: path
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: fg
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: bg
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: size
+          in: query
+          required: false
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: QR code SVG for the short URL
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+        '404':
+          description: No route at that path
+        '409':
+          description: >-
+            The route is stored in a shape that cannot be read
+            (`error: ROUTE_RECORD_INVALID`)
+
+  /api/qr/{id}:
+    get:
+      summary: Get a QR code record
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/QrIdPath'
+        - $ref: '#/components/parameters/DomainQuery'
+      responses:
+        '200':
+          description: The QR code record
+        '404':
+          $ref: '#/components/responses/QrNotFound'
+        '409':
+          $ref: '#/components/responses/QrRecordInvalid'
+    put:
+      summary: Update a QR code (type is immutable)
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/QrIdPath'
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '413':
+          description: >-
+            The request body is over 192 KiB (`QR_WRITE_MAX_BYTES`):
+            `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
+        '200':
+          description: QR code updated
+        '404':
+          $ref: '#/components/responses/QrNotFound'
+        '409':
+          $ref: '#/components/responses/QrRecordInvalid'
+    delete:
+      summary: Delete a QR code (hard delete; the audit log preserves the record)
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/QrIdPath'
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      responses:
+        '200':
+          description: >-
+            QR code deleted: `{ success: true, data: { deleted: true, id,
+            createdAt } }`. `createdAt` is the deleted record's, naming the
+            incarnation removed (absent when the record could not be read);
+            a code re-created later with the same id has another
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [deleted, id]
+                    properties:
+                      deleted:
+                        type: boolean
+                        enum: [true]
+                      id:
+                        type: string
+                      createdAt:
+                        type: number
+        '404':
+          $ref: '#/components/responses/QrNotFound'
+
+  /api/qr/{id}/image:
+    get:
+      summary: Render the QR code SVG (resolves linked route at render time)
+      tags: [QR Codes]
+      parameters:
+        - $ref: '#/components/parameters/QrIdPath'
+        - $ref: '#/components/parameters/DomainQuery'
+      responses:
+        '200':
+          description: >-
+            QR code SVG. A linked code encodes its short URL while the route
+            exists, also when the route's stored record cannot be read; only a
+            missing route falls back to the stored payload
+          content:
+            image/svg+xml:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/QrNotFound'
+        '409':
+          $ref: '#/components/responses/QrRecordInvalid'
+
+
+components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-Admin-Key
+
+  responses:
+    QrNotFound:
+      description: >-
+        The QR code does not exist: `{ success: false, error: QR_NOT_FOUND,
+        message }`.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, error, message]
+            properties:
+              success:
+                type: boolean
+                enum: [false]
+              error:
+                type: string
+                enum: [QR_NOT_FOUND]
+              message:
+                type: string
+    QrRecordInvalid:
+      description: >-
+        The QR code is stored in a shape that cannot be read: `{ success: false,
+        error: QR_RECORD_INVALID, message }`. It exists, so this is never a
+        deletion; delete it and create it again.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, error, message]
+            properties:
+              success:
+                type: boolean
+                enum: [false]
+              error:
+                type: string
+                enum: [QR_RECORD_INVALID]
+              message:
+                type: string
+
+  parameters:
+    QrIdPath:
+      name: id
+      in: path
+      required: true
+      description: QR code id (lowercase slug or generated hex)
+      schema:
+        type: string
+    PathQuery:
+      name: path
+      in: query
+      description: Route path for single route lookup
+      schema:
+        type: string
+        pattern: ^/.*
+
+    PathQueryRequired:
+      name: path
+      in: query
+      required: true
+      description: Route path (required)
+      schema:
+        type: string
+        pattern: ^/.*
+
+    DomainQuery:
+      name: domain
+      in: query
+      description: Target domain
+      schema:
+        type: string
+        enum:
+          - example.com
+          - links.example.com
+          - bifrost.example.com
+          - secondary.example.net
+          - user1.example.com
+          - user2.example.com
+          - user3.example.com
+          - user4.example.com
+          - user5.example.com
+
+    DomainQueryWrite:
+      name: domain
+      in: query
+      description: >-
+        Target domain of the write. Required here or in the `X-Domain` header,
+        and the two must match when both are sent; a write that names neither,
+        or names conflicting domains, is refused with 400 and nothing is
+        written. There is no default domain for writes.
+      schema:
+        type: string
+        enum:
+          - example.com
+          - links.example.com
+          - bifrost.example.com
+          - secondary.example.net
+          - user1.example.com
+          - user2.example.com
+          - user3.example.com
+          - user4.example.com
+          - user5.example.com
+
+    DaysQuery:
+      name: days
+      in: query
+      description: Time range in days
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 365
+        default: 30
+
+    LimitQuery:
+      name: limit
+      in: query
+      description: Results per page
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 1000
+        default: 100
+
+    OffsetQuery:
+      name: offset
+      in: query
+      description: Pagination offset
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+
+    RouteTypeQuery:
+      name: type
+      in: query
+      description: Only routes of this type (an unreadable record matches none)
+      schema:
+        type: string
+        enum: [redirect, proxy, r2]
+
+    RouteEnabledQuery:
+      name: enabled
+      in: query
+      description: Only enabled (`true`) or disabled (`false`) routes (an unreadable record matches neither)
+      schema:
+        type: string
+        enum: ['true', 'false']
+
+    SlugQuery:
+      name: slug
+      in: query
+      description: Filter by slug
+      schema:
+        type: string
+
+    PathFilterQuery:
+      name: path
+      in: query
+      description: Filter by path
+      schema:
+        type: string
+
+    CountryQuery:
+      name: country
+      in: query
+      description: Filter by 2-letter country code
+      schema:
+        type: string
+        minLength: 2
+        maxLength: 2
+    AnalyticsSearchQuery:
+      name: search
+      in: query
+      description: >-
+        Case-insensitive search across domains, paths, targets, and referrers.
+        Leading and trailing spaces are trimmed first; the trimmed value may be
+        at most 500 characters (ANALYTICS_SUMMARY_SEARCH_MAX_LENGTH), else 400
+      required: false
+      schema:
+        type: string
+    IncludeMonitoringQuery:
+      name: includeMonitoring
+      in: query
+      description: Include Cloudflare Health Checks rows (excluded by default)
+      required: false
+      schema:
+        type: boolean
+        default: false
+
+    R2KeyQuery:
+      name: r2Key
+      in: query
+      description: Filter by R2 key
+      schema:
+        type: string
+
+    TargetUrlQuery:
+      name: targetUrl
+      in: query
+      description: Filter by target URL
+      schema:
+        type: string
+
+    ActionQuery:
+      name: action
+      in: query
+      description: Filter by audit action type
+      schema:
+        type: string
+        enum:
+          - create
+          - update
+          - delete
+          - toggle
+          - seed
+          - migrate
+          - transfer
+          - r2_upload
+          - r2_delete
+          - r2_rename
+          - r2_move
+          - r2_replace
+          - r2_metadata_update
+          - r2_cache_purge
+          - r2_comment_update
+          - feedback_create
+          - feedback_triage
+          - feedback_delete
+          - r2_object_create
+          - r2_object_delete
+          - cf_config_change
+          - qr_create
+          - qr_update
+          - qr_delete
+
+    SourceQuery:
+      name: source
+      in: query
+      description: Filter by audit source pipeline (v1.28.0)
+      schema:
+        type: string
+        enum:
+          - bifrost
+          - r2_event
+          - cf_audit
+
+    SearchQuery:
+      name: search
+      in: query
+      description: >-
+        Search over path, target, type, status code, bucket and host header,
+        ignoring case and separators (spaces, hyphens, underscores, dots,
+        slashes), words in any order within one field; the domain matches as
+        typed. Matches are ordered by relevance (path matches first), newest
+        first on ties. Matching reads the first 200 characters; a longer value
+        than 2,048 characters answers 400.
+      schema:
+        type: string
+        maxLength: 2048
+
+    BucketPath:
+      name: bucket
+      in: path
+      required: true
+      description: R2 bucket name
+      schema:
+        type: string
+        enum: [files, assets, files-user1, files-user2, files-user3, files-user4, files-user5, files-user6, bifrost-backups]
+
+    R2KeyPath:
+      name: key
+      in: path
+      required: true
+      description: R2 object key
+      schema:
+        type: string
+
+    MediaAddressQuery:
+      name: media
+      in: query
+      required: false
+      description: >-
+        A signed media address token from POST
+        /api/storage/{bucket}/media-address (v1.49.0), valid 120 seconds for
+        one film at one R2 version. Accepted on GET and HEAD of the download
+        only, as the one query parameter, on a same-origin video request
+        (Sec-Fetch-Dest: video, Sec-Fetch-Site: same-origin); the admin key is
+        still required (the dashboard proxy adds it).
+      schema:
+        type: string
+        maxLength: 512
+        pattern: '^[A-Za-z0-9._-]+$'
+
+    ActorQuery:
+      name: actor
+      in: query
+      description: Filter by actor login
+      schema:
+        type: string
+
+    FeedbackIdPath:
+      name: id
+      in: path
+      required: true
+      description: Feedback item id (UUIDv7)
+      schema:
+        type: string
+
+    FeedbackStatusQuery:
+      name: status
+      in: query
+      description: Filter by triage status
+      schema:
+        type: string
+        enum: [new, triaged, in_progress, resolved, wontfix, duplicate]
+
+    FeedbackTypeQuery:
+      name: type
+      in: query
+      description: Filter by feedback type
+      schema:
+        type: string
+        enum: [bug, feature, question, other]
+
+    FeedbackPriorityQuery:
+      name: priority
+      in: query
+      description: >-
+        Filter by priority. 0..3: P0 - Mission-critical, P1 - Urgent,
+        P2 - Important, P3 - Routine (new items start at P3 - Routine).
+      schema:
+        type: integer
+        minimum: 0
+        maximum: 3
+
+    FeedbackSinceQuery:
+      name: since
+      in: query
+      description: Filter to items created at or after this timestamp
+      schema:
+        type: string
+
+    FeedbackSortQuery:
+      name: sort
+      in: query
+      description: >-
+        Queue order: `newest` first (the default) or `oldest` first, applied
+        before `limit` and `offset`, with the item id breaking a tie on the
+        timestamp. Any other value falls back to newest first (the same
+        lenient coercion as the other feedback filters), so the schema is a
+        plain string.
+      schema:
+        type: string
+
+  schemas:
+    HealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+        timestamp:
+          type: integer
+          description: Unix epoch milliseconds
+        env:
+          type: string
+          enum: [production, development]
+        hostname:
+          type: string
+          description: Request hostname
+
+    CreateRouteInput:
+      type: object
+      required:
+        - path
+        - type
+        - target
+      properties:
+        path:
+          type: string
+          minLength: 1
+          pattern: ^/.*
+          description: >-
+            Route path. Besides the round-trip rules (`?`, `#`, a `%`
+            surviving one decode, a control character), a new path holding an
+            unpaired UTF-16 surrogate is refused (400): it has no UTF-8 form.
+        type:
+          type: string
+          enum: [redirect, proxy, r2]
+        target:
+          type: string
+          minLength: 1
+          maxLength: 8192
+        statusCode:
+          type: integer
+          enum: [301, 302, 307, 308]
+        preserveQuery:
+          type: boolean
+          default: true
+        preservePath:
+          type: boolean
+          default: false
+        cacheControl:
+          type: string
+          maxLength: 256
+        hostHeader:
+          type: string
+          maxLength: 253
+          description: Override Host header for proxy requests
+        forceDownload:
+          type: boolean
+          default: false
+        bucket:
+          type: string
+          enum: [files, assets, files-user1, files-user2, files-user3, files-user4, files-user5, files-user6]
+          default: files
+          description: R2 bucket for file serving (R2 only)
+        enabled:
+          type: boolean
+          default: true
+        previewTitle:
+          type: string
+          maxLength: 120
+          description: >-
+            Link preview title (v1.48.0; r2 routes that serve one file, never a
+            wildcard route). Recognised link-preview fetchers get an Open
+            Graph card with it; everyone else gets the file. An empty value
+            clears every preview field.
+        previewDescription:
+          type: string
+          maxLength: 240
+          description: Link preview description (needs previewTitle)
+        previewImageBucket:
+          type: string
+          description: >-
+            Bucket of the preview image: one with an R2 custom domain in this
+            deployment's configuration (`R2_BUCKET_CUSTOM_DOMAINS`), or an
+            empty value to clear the image. Needs previewImageKey. The image
+            must be a JPEG or PNG of at most 600,000 bytes; its pixel size is
+            read from the file and returned as previewImageWidth and
+            previewImageHeight, never accepted.
+        previewImageKey:
+          type: string
+          maxLength: 1024
+          description: R2 key of the preview image (needs previewImageBucket)
+        previewVideoWidth:
+          type: integer
+          minimum: 1
+          maximum: 7680
+          description: Video playback width (video files; with previewVideoHeight)
+        previewVideoHeight:
+          type: integer
+          minimum: 1
+          maximum: 7680
+          description: Video playback height (video files; with previewVideoWidth)
+
+    UpdateRouteInput:
+      type: object
+      properties:
+        type:
+          type: string
+          enum: [redirect, proxy, r2]
+        target:
+          type: string
+          maxLength: 8192
+        statusCode:
+          type: integer
+          enum: [301, 302, 307, 308]
+        preserveQuery:
+          type: boolean
+        preservePath:
+          type: boolean
+        cacheControl:
+          type: string
+          maxLength: 256
+        hostHeader:
+          type: string
+          maxLength: 253
+          description: Override Host header for proxy requests
+        forceDownload:
+          type: boolean
+        bucket:
+          type: string
+          enum: [files, assets, files-user1, files-user2, files-user3, files-user4, files-user5, files-user6]
+          description: R2 bucket for file serving (R2 only)
+        enabled:
+          type: boolean
+        previewTitle:
+          type: string
+          maxLength: 120
+          description: >-
+            Link preview title (v1.48.0). An empty value clears every preview
+            field.
+        previewDescription:
+          type: string
+          maxLength: 240
+          description: Link preview description; an empty value clears it
+        previewImageBucket:
+          type: string
+          description: >-
+            Bucket of the preview image (a bucket with an R2 custom domain);
+            an empty value clears the whole image. A new image is measured
+            again.
+        previewImageKey:
+          type: string
+          maxLength: 1024
+          description: R2 key of the preview image; an empty value clears the whole image
+        previewVideoWidth:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 7680
+          description: Video playback width; null clears
+        previewVideoHeight:
+          type: integer
+          nullable: true
+          minimum: 1
+          maximum: 7680
+          description: Video playback height; null clears
+
+    SeedRoutesInput:
+      type: object
+      required:
+        - routes
+      properties:
+        routes:
+          type: array
+          items:
+            $ref: '#/components/schemas/CreateRouteInput'
+
+    BackupHealthResponse:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [healthy, warning, critical]
+          description: Overall health status
+        timestamp:
+          type: string
+          format: date-time
+          description: Timestamp of this health check
+        lastBackup:
+          type: object
+          nullable: true
+          description: Information about the latest backup (null if none found)
+          properties:
+            date:
+              type: string
+              description: Backup date in YYYYMMDD format
+            timestamp:
+              type: string
+              format: date-time
+            ageHours:
+              type: number
+            manifest:
+              type: object
+              nullable: true
+              properties:
+                version:
+                  type: string
+                kv:
+                  type: object
+                  properties:
+                    totalRoutes:
+                      type: integer
+                    domains:
+                      type: array
+                      items:
+                        type: string
+                d1:
+                  type: object
+                  properties:
+                    totalRows:
+                      type: integer
+                    tables:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          name:
+                            type: string
+                          rows:
+                            type: integer
+            files:
+              type: array
+              items:
+                type: object
+                properties:
+                  key:
+                    type: string
+                  size:
+                    type: integer
+                  exists:
+                    type: boolean
+                  state:
+                    type: string
+                    enum: [present, missing, unknown]
+                    description: >-
+                      v1.40.0: `unknown` when R2 failed to answer for the file
+                      (a warning); it is not missing, but filesComplete is false.
+            archive:
+              type: object
+              nullable: true
+              description: >-
+                The latest archive as read back and verified; null when it was
+                not verified or verification failed.
+              properties:
+                records:
+                  type: integer
+                inflatedBytes:
+                  type: integer
+            skipped:
+              type: object
+              nullable: true
+              description: >-
+                What the latest run left out (v1.40.0), from the archive's own
+                metadata (source archive), or the manifest for an older
+                archive (source manifest).
+              properties:
+                source:
+                  type: string
+                  enum: [archive, manifest]
+                notJson:
+                  type: integer
+                overLineLimit:
+                  type: integer
+                overLineLimitKeys:
+                  type: array
+                  maxItems: 50
+                  description: Key names only, from the same run's manifest.
+                  items:
+                    type: string
+        issues:
+          type: array
+          items:
+            type: object
+            properties:
+              severity:
+                type: string
+                enum: [warning, critical]
+              message:
+                type: string
+        checks:
+          type: object
+          properties:
+            backupExists:
+              type: boolean
+            backupAge:
+              type: string
+              enum: [ok, warning, critical]
+            manifestValid:
+              type: boolean
+            filesComplete:
+              type: boolean
+            routeCountOk:
+              type: boolean
+            contentVerified:
+              type: boolean
+              description: >-
+                Whether the archive's content was read back and verified
+                (v1.40.0). False when R2 could not deliver it (a warning) or
+                verification failed (critical).
+
+    RouteConfig:
+      type: object
+      properties:
+        path:
+          type: string
+        type:
+          type: string
+          enum: [redirect, proxy, r2]
+        target:
+          type: string
+        statusCode:
+          type: integer
+          enum: [301, 302, 307, 308]
+        preserveQuery:
+          type: boolean
+        preservePath:
+          type: boolean
+        cacheControl:
+          type: string
+        hostHeader:
+          type: string
+        forceDownload:
+          type: boolean
+        bucket:
+          type: string
+        enabled:
+          type: boolean
+        previewTitle:
+          type: string
+          description: Link preview title (v1.48.0)
+        previewDescription:
+          type: string
+        previewImageBucket:
+          type: string
+        previewImageKey:
+          type: string
+        previewImageWidth:
+          type: integer
+          description: Read from the image when the route was saved
+        previewImageHeight:
+          type: integer
+          description: Read from the image when the route was saved
+        previewVideoWidth:
+          type: integer
+        previewVideoHeight:
+          type: integer
+        createdAt:
+          type: integer
+          description: Unix epoch milliseconds
+        updatedAt:
+          type: integer
+          description: Unix epoch milliseconds
+
+    RouteConfigWithDomain:
+      allOf:
+        - $ref: '#/components/schemas/RouteConfig'
+        - type: object
+          properties:
+            domain:
+              type: string
+              description: Domain the route belongs to
+
+    RoutesResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+        error:
+          type: string
+
+    StorageListResponse:
+      type: object
+      properties:
+        success:
+          type: boolean
+        data:
+          type: object
+          properties:
+            objects:
+              type: array
+              items:
+                type: object
+            truncated:
+              type: boolean
+            cursor:
+              type: string
+              description: Cursor mode only, when `truncated` is true.
+            delimitedPrefixes:
+              type: array
+              items:
+                type: string
+            capped:
+              type: boolean
+              description: >-
+                Offset mode only: the folder holds more direct entries than one
+                listing materialises (1,000).
+            meta:
+              type: object
+              description: Offset mode only.
+              required: [total, count, offset, limit, hasMore, totalIsExact]
+              properties:
+                total:
+                  type: integer
+                  description: Entries in the folder; a floor when `totalIsExact` is false.
+                count:
+                  type: integer
+                offset:
+                  type: integer
+                limit:
+                  type: integer
+                hasMore:
+                  type: boolean
+                totalIsExact:
+                  type: boolean
+                  description: >-
+                    False when the folder holds more than 1,000 direct entries:
+                    `total` is then a floor and `hasMore` covers only the first
+                    1,000.
+
+    TriageFeedbackInput:
+      type: object
+      description: Triage patch. All fields optional; at least one must be provided.
+      minProperties: 1
+      properties:
+        status:
+          type: string
+          enum: [new, triaged, in_progress, resolved, wontfix, duplicate]
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: >-
+            0..3: P0 - Mission-critical, P1 - Urgent, P2 - Important,
+            P3 - Routine (new items start at P3 - Routine).
+        type:
+          type: string
+          enum: [bug, feature, question, other]
+        labels:
+          type: string
+          nullable: true
+          maxLength: 2000
+        area:
+          type: string
+          nullable: true
+          maxLength: 2000
+        assignee:
+          type: string
+          nullable: true
+          maxLength: 2000
+        triageNotes:
+          type: string
+          nullable: true
+          maxLength: 2000
+        linkedPr:
+          type: string
+          nullable: true
+          maxLength: 2000
+        externalRef:
+          type: string
+          nullable: true
+          maxLength: 2000
+
+    FeedbackItem:
+      type: object
+      properties:
+        id:
+          type: string
+        shortId:
+          type: string
+          description: Human-quotable short id (F-<n>)
+        type:
+          type: string
+          enum: [bug, feature, question, other]
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 3
+          description: >-
+            0..3: P0 - Mission-critical, P1 - Urgent, P2 - Important,
+            P3 - Routine (new items start at P3 - Routine).
+        status:
+          type: string
+          enum: [new, triaged, in_progress, resolved, wontfix, duplicate]
+        title:
+          type: string
+        description:
+          type: string
+        steps:
+          type: string
+          nullable: true
+        expected:
+          type: string
+          nullable: true
+        actual:
+          type: string
+          nullable: true
+        context:
+          type: object
+          nullable: true
+          description: Tier-1 environment metadata
+        screenshotKeys:
+          type: array
+          items:
+            type: string
+        captureKey:
+          type: string
+          nullable: true
+        labels:
+          type: string
+          nullable: true
+        area:
+          type: string
+          nullable: true
+        assignee:
+          type: string
+          nullable: true
+        triageNotes:
+          type: string
+          nullable: true
+        linkedPr:
+          type: string
+          nullable: true
+        externalRef:
+          type: string
+          nullable: true
+        submitterEmail:
+          type: string
+          nullable: true
+        submitterName:
+          type: string
+          nullable: true
+        createdAt:
+          type: string
+        updatedAt:
+          type: string
+        resolvedAt:
+          type: string
+          nullable: true
