@@ -6,6 +6,21 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.51.5 (2026-12-22) — The README shows its logo
+
+**Why:** the README's logo pointed at a placeholder host, so it never loaded. PATCH under the Versioning rule: a document, an image and its pin; no code, behaviour, endpoint, schema or migration change.
+
+### Documents
+
+- README.md: the logo is now a file in this repository, `docs/images/bifrost-logo.webp` (no metadata), so it shows here and in every fork.
+- AGENTS.md: the pinned binary files are the dashboard's four bundled fonts and the README logo.
+
+### Checks
+
+- `scripts/check-public-sanitization.mjs`: `PINNED_BINARY_FILES` lists the logo with its SHA-256.
+
+---
+
 ## v1.51.4 (2026-12-15) — The removed Slack bot's code is no longer referenced by tag
 
 **Why:** the public history now starts at v1.51.3, so the `slackbot-archive` tag that earlier documents pointed to is not in this repository. PATCH under the Versioning rule: documents only; no code, behaviour, endpoint, schema or migration change.

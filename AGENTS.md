@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (Claude Code, Codex and others) working with this repository. This is the canonical instruction file; `CLAUDE.md` only imports it (`@AGENTS.md`), so edit this file.
 
-**Version:** 1.51.4 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
+**Version:** 1.51.5 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
 
 ## Public repository — sanitisation (MANDATORY)
 
@@ -58,9 +58,9 @@ is named by its position in the candidate list (`candidate file #N`, in
 `git ls-files --cached --others --exclude-standard` order), and its other
 findings use that label too. **Binary files:** a file
 holding a NUL byte cannot be scanned as text, so it fails unless
-`PINNED_BINARY_FILES` lists it with its exact SHA-256 (today only the
-dashboard's four bundled fonts); add a binary file only after checking it by
-hand (metadata included), with its pin.
+`PINNED_BINARY_FILES` lists it with its exact SHA-256 (today the
+dashboard's four bundled fonts and the README logo); add a binary file only
+after checking it by hand (metadata included), with its pin.
 
 **Extra terms for your own private names (any fork).** The public check
 carries no private names. A clone may keep its own list in

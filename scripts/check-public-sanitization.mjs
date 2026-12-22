@@ -101,7 +101,7 @@ const FORBIDDEN_PATHS = [
  * The binary files the tree may hold, each pinned to its SHA-256: the
  * dashboard's bundled fonts in admin/public/fonts (Inter: the 4.1 release's
  * web woff2 files; Maple Mono NL: the 7.9 release's variable TTFs compressed
- * to WOFF2, font tables unchanged).
+ * to WOFF2, font tables unchanged), and the README logo (no metadata).
  * A new or changed binary file needs its own entry, checked by hand first.
  */
 export const PINNED_BINARY_FILES = new Map([
@@ -120,6 +120,10 @@ export const PINNED_BINARY_FILES = new Map([
   [
     'admin/public/fonts/maple-mono-7.9/maple-mono-nl.woff2',
     'a7fb30bf825a1f5aae9a81a91f8cf894c07a50b5a711d9b02a333ad7e0c87e9e',
+  ],
+  [
+    'docs/images/bifrost-logo.webp',
+    'eea6c841516852c582af107a8ea8cffabf14374826a1feb01aa07c6db4341399',
   ],
 ]);
 
