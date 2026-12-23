@@ -238,7 +238,9 @@ describe('the routes that use a file', () => {
   it('Delete names the routes, and those that could not be read', async () => {
     await open('delete', byTarget([route], 1));
     await shows('1 route uses this file: links.example.com/report');
-    expect(text()).toContain('1 stored route could not be read, so it may use this file too.');
+    expect(text()).toContain(
+      '1 stored route could not be read, so it may use this file too. The Routes page flags it.',
+    );
   });
 
   it('Delete says when the list could not be read at all', async () => {

@@ -352,9 +352,8 @@ function UnreadableRoutesNote({ count }: { count: number }) {
   return (
     <p className="font-inter text-tiny text-amber-800">
       {count === 1
-        ? '1 stored route could not be read, so it may use this file too.'
-        : `${count} stored routes could not be read, so they may use this file too.`}{' '}
-      The Routes page flags them.
+        ? '1 stored route could not be read, so it may use this file too. The Routes page flags it.'
+        : `${count} stored routes could not be read, so they may use this file too. The Routes page flags them.`}
     </p>
   );
 }
