@@ -6,6 +6,47 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.51.7 (2026-12-23) — Storage acts on the right bucket; nothing is sent late; remote dev never binds production
+
+**Why:** three ways to change a file nobody meant to change. After another bucket was selected on the Storage page, the old bucket's rows stayed on screen while the new listing loaded, and Delete, Rename and Replace sent their keys with the new bucket's name. A change asked for offline was held and sent once the connection was back, without another click. And `wrangler dev --remote` bound the production database and buckets, because the configuration gave them no preview value. PATCH under the Versioning rule: fixes and a check. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.
+
+**After upgrading:**
+
+1. In your own `wrangler.toml`, give every KV, D1 and R2 binding a preview value (`preview_id`, `preview_database_id`, `preview_bucket_name`) that is not a production resource, such as the one `[env.dev]` binds. `pnpm run check` fails until each has one.
+2. Local `wrangler dev` names its storage after the preview values, so your local database and files look empty once: apply the migrations again with `--local` (README, Run Database Migrations). `pnpm run db:studio` opens the first local database file it finds, which may be the old one: name the new file in `BIFROST_LOCAL_D1_PATH`, or delete the old one under `.wrangler/state/v3/d1/`.
+3. Rebuild the dashboard image. This release changes only the version in the Worker. If you come from v1.51.5 or earlier, also follow v1.51.6: run `pnpm install` and deploy the Worker.
+
+**Wrangler's output with a D1 preview value:** `wrangler deploy` lists the preview database's id beside the production binding `DB`, and still deploys the Worker with `database_id`. `wrangler d1 execute … --remote` prints "Executing on preview database", and still runs on `database_id`, the production database; only `--preview` selects the other.
+
+### Fixed
+
+- **Storage rows of another bucket are never shown or acted on.** Previous rows stay on screen while another page or folder loads only when they are of the same bucket (`useStorageObjects`, `admin/src/hooks/use-storage.ts`).
+- **An open Storage dialog keeps what it was opened for** when a link or the browser's Back selects another bucket: edit and delete the bucket their row was read from, upload its bucket and folder. The upload form starts empty each time it is opened.
+- **A late answer closes only its own dialog.** An answer to a delete, rename, move or upload no longer closes a dialog opened meanwhile for another file.
+- **A change asked for offline fails at once and says so:** `You are offline, so this change was not sent. Connect, then try again.` This holds for every write of the dashboard (files, routes, QR codes and feedback): the query client holds no mutation for a later connection, and the API client refuses every request but a GET while the browser reports no connection, before anything is sent. The Routes and QR pages take it as a definite failure, so they never say that the change may have gone through. A dashboard opened on your own computer (`localhost`, `127.0.0.1` or `[::1]`) is exempt: its API answers without a network.
+- **A bucket never read does not look empty offline.** The Storage page showed "0 items"; it now says that the list loads when the connection is back.
+- **`wrangler dev --remote` binds no production storage.** `wrangler.toml` has a preview value for the D1 binding and every R2 binding, naming the resources `[env.dev]` binds; the KV binding already had one. Service bindings and `[vars]` have no preview value, so plain `--remote` keeps production's; `wrangler dev --env dev --remote` uses development's.
+- QR page: the message about a kept route no longer has two full stops when the reason ends with one.
+
+### Added
+
+- **Preview value check** (`scripts/check-preview-bindings.test.mjs`, in `test:gates`, so in `pnpm run check` and CI): fails when a KV, D1 or R2 binding has no preview value, or when `--remote` would bind a production resource in either environment, and names the README step that says what to set.
+- `scripts/check-public-sanitization.mjs`: `preview_database_id` in `wrangler.toml` must be a placeholder, as the other ids.
+
+### Documents
+
+- README.md and AGENTS.md: the preview values and Wrangler's output with them.
+- AGENTS.md, Versioning: the version stays on 1.x. A breaking change is a MINOR and is named as breaking in its entry here; this release has none.
+- AGENTS.md: dashboard writes (the right bucket, now or not at all). User guide: changes asked for offline. TODO.md: two notes on requests that never left the browser.
+
+### Tests
+
+- New: `admin/src/pages/storage.right-bucket.test.tsx` (rows and dialogs when the bucket changes, the access of the row's bucket, late answers, a bucket never read offline); `admin/src/lib/offline-writes.test.tsx` (every write hook on the app's own query client: refused offline, nothing sent once the connection is back; sent to an API on this computer; a new write hook must be added to its list). Updated: `admin/src/pages/qr-codes-linked.acceptance.test.tsx`, `admin/src/components/preview-image-maker.test.tsx`, `scripts/check-public-sanitization.test.mjs`. Each test of a changed behaviour was run against the previous code and failed there.
+
+Dashboard start-up code: 610.3 KiB gzip (ceiling 672.0 KiB); on-demand files 2325.5 KiB gzip (ceiling 2528.0 KiB).
+
+---
+
 ## v1.51.6 (2026-12-23) — Hono and Vite past their advisories
 
 **Why:** Hono 4.13.24 dropped the body of a HEAD answer without closing it, so a HEAD request for a file left the stored file's stream open. Separately, Vite 7.3.7 has a critical advisory. PATCH under the Versioning rule: dependency updates and a test. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.
