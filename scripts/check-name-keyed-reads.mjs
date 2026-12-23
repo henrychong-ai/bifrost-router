@@ -58,7 +58,7 @@ export const NAME_KEYED_TABLES = [
   'PREVIEW_DEFAULT_IMAGES',
   // The words of a link's address, the name of a preview app (automatic-*.ts)
   'KNOWN_WORDS',
-  'LANGUAGE_ENDINGS',
+  'LANGUAGES',
   'SHOWN_BY_THE_APP',
   // Audit entries read at the client boundary (shared/src/schemas.ts)
   'MOVED_FROM_KEY',

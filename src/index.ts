@@ -334,9 +334,7 @@ app.all('*', async c => {
     c.set('unifiedEventType', 'not_found');
     return c.json({ error: 'Not Found', path }, 404);
   }
-  const route = lookup.status === 'ok' ? lookup.route : null;
-
-  if (!route) {
+  if (lookup.status === 'missing') {
     // Check for service binding fallback (e.g., example-site for example.com)
     const serviceFallback = getServiceFallback(c.env, url.hostname);
     if (serviceFallback) {
@@ -407,6 +405,8 @@ app.all('*', async c => {
     );
   }
 
+  const { route } = lookup;
+
   // A path the route's own handler would refuse (a preservePath or proxy
   // remainder that cannot be aligned or is refused) is a plain 404 here,
   // before any click or proxy analytics is recorded (v1.37.2)
@@ -432,7 +432,7 @@ app.all('*', async c => {
   );
 
   // Delegate to appropriate handler and get response
-  const response = await handleRoute(c, route);
+  const response = await handleRoute(c, route, lookup.path);
 
   // Record analytics asynchronously AFTER response is prepared
   const analyticsData = getAnalyticsData(c);
@@ -538,6 +538,8 @@ function refusesRequestPath(route: KVRouteConfig, url: URL): boolean {
 async function handleRoute(
   c: Parameters<typeof handleRedirect>[0],
   route: KVRouteConfig,
+  /** The path of the route's KV key, where it is served */
+  keyPath: string,
 ): Promise<Response> {
   switch (route.type) {
     case 'redirect':
@@ -547,7 +549,7 @@ async function handleRoute(
       return handleProxy(c, route);
 
     case 'r2':
-      return handleR2(c, route);
+      return handleR2(c, route, keyPath);
 
     default:
       return c.json(

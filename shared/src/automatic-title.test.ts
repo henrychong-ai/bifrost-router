@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { automaticTitle, LANGUAGE_ENDINGS } from './automatic-title.js';
+import { automaticTitle, LANGUAGE_SUFFIXES, LANGUAGES } from './automatic-title.js';
 import { PREVIEW_SITE_NAMES, PREVIEW_TITLE_MAX_LENGTH, sanitizePreviewTitle } from './index.js';
 
 const HOST = 'links.example.com';
@@ -23,23 +23,42 @@ describe('a title read from an address', () => {
   it.each([
     ['/price-list-20260727', 'Price list, 27 Jul 2026'],
     ['/price-list-20260231', 'Price list 20260231'],
-    ['/price-list-jul26', 'Price list, Jul 2026'],
     ['/price-list-jul2026', 'Price list, Jul 2026'],
     ['/price-list-jul-2026', 'Price list, Jul 2026'],
     // The number may be a day or a year
     ['/price-list-apr-16', 'Price list, Apr 16'],
     ['/price-list-aug-2026-en', 'Price list, Aug 2026 (English)'],
-    ['/price-list-fr-aug26', 'Price list, Aug 2026 (Français)'],
+    ['/price-list-en-aug2026', 'Price list, Aug 2026 (English)'],
   ])('sets a date and a language apart: %s', (path, expected) => {
     expect(title(path)).toBe(expected);
   });
 
-  it('takes no common word for a language', () => {
-    expect(title('/make-it')).toBe('Make it');
-    expect(title('/about-us')).toBe('About us');
-    for (const code of ['in', 'is', 'it', 'no', 'or', 'so', 'us']) {
-      expect(LANGUAGE_ENDINGS).not.toHaveProperty(code);
-    }
+  it('joined to a month, only a year of four digits makes a date', () => {
+    expect(title('/plan-mar10')).toBe('Plan mar10');
+    expect(title('/plan-jul26')).toBe('Plan jul26');
+    expect(title('/plan-jul2026')).toBe('Plan, Jul 2026');
+    // A code of letters and digits is none
+    expect(title('/plan-abc2026')).toBe('Plan abc2026');
+  });
+
+  it.each([
+    ['/brochure/de', 'Brochure (Deutsch)'],
+    ['/brochure/fr', 'Brochure (Français)'],
+    ['/brochure/it', 'Brochure (Italiano)'],
+    ['/brochure/EN', 'Brochure (English)'],
+    ['/brochure-en', 'Brochure (English)'],
+    // At the end of other words only English counts: these are no languages
+    ['/salon-de', 'Salon de'],
+    ['/make-it', 'Make it'],
+    ['/brochure-de', 'Brochure de'],
+    ['/brochure-eng', 'Brochure eng'],
+    ['/about-us', 'About us'],
+  ])('%s: %s', (path, expected) => {
+    expect(title(path)).toBe(expected);
+  });
+
+  it('every suffix is a language', () => {
+    for (const code of LANGUAGE_SUFFIXES) expect(LANGUAGES).toHaveProperty(code);
   });
 
   it.each([
@@ -77,9 +96,35 @@ describe('an address that says nothing sure', () => {
 });
 
 describe('every title', () => {
-  it('drops characters nobody sees, those that turn text around included', () => {
-    expect(title('/annual\u202egpj-report\u200b')).toBe('Annualgpj report');
-    expect(title('/annual%E2%80%AEgpj')).toBe('Annualgpj');
+  it.each([
+    ['one that turns the text around', '/annual\u202egpj-report\u200b', 'Annualgpj report'],
+    ['the same, encoded', '/annual%E2%80%AEgpj', 'Annualgpj'],
+    ['a soft hyphen, a byte-order mark', '/an\u00adnual\ufeff-report', 'Annual report'],
+    ['tag characters, which can hide text', '/annual-report\u{e0068}\u{e0069}', 'Annual report'],
+    ['a joiner beside a space or an end', '/annual\u200d-\u200creport\u200d', 'Annual report'],
+    ['a selector with nothing to change', '/\ufe0fannual-report', 'Annual report'],
+  ])('drops what shows and means nothing: %s', (_what, path, expected) => {
+    expect(title(path)).toBe(expected);
+  });
+
+  it.each(['\u3164', '\u115f', '\u1160', '\uffa0'])(
+    'a filler that counts as a letter gives no empty-looking title: %j',
+    filler => {
+      expect(title(`/${filler.repeat(5)}`)).toBe('Document');
+      expect(title(`/annual${filler}-report`)).toBe('Annual report');
+    },
+  );
+
+  it.each([
+    ['Persian, with its non-joiner', '/کتاب-می\u200cخواهم', 'کتاب می\u200cخواهم'],
+    ['a family of joined emoji', '/our-day-👨\u200d👩\u200d👧', 'Our day 👨\u200d👩\u200d👧'],
+    ['a joined emoji with a skin tone', '/our-day-👩🏽\u200d🌾', 'Our day 👩🏽\u200d🌾'],
+    ['an emoji with its selector', '/our-day-❤\ufe0f', 'Our day ❤\ufe0f'],
+    ['a heart on fire', '/our-day-❤\ufe0f\u200d🔥', 'Our day ❤\ufe0f\u200d🔥'],
+    // Many joiners mean no more than one
+    ['a run of them', '/کتاب-می\u200c\u200c\u200cخواهم', 'کتاب می\u200cخواهم'],
+  ])('keeps a joiner where it means something: %s', (_what, path, expected) => {
+    expect(title(path)).toBe(expected);
   });
 
   it.each([

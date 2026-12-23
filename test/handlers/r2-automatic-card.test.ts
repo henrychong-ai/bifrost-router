@@ -64,8 +64,26 @@ async function send(path: string, agent: string, init: RequestInit = {}, host = 
 }
 const link = (path: string, target: string, change: Partial<KVRouteConfig> = {}) =>
   seedRoute({ path, type: 'r2', target, createdAt: 1, updatedAt: 1, ...change }, HOST);
+/** A stored record as text, for one written outside the API. */
+const record = (path: string, change: object = {}) =>
+  JSON.stringify({
+    path,
+    type: 'r2',
+    target: 'store/north.pdf',
+    createdAt: 1,
+    updatedAt: 1,
+    ...change,
+  });
 const downloads = async () =>
   (await env.DB.prepare('SELECT COUNT(*) AS n FROM file_downloads').first<{ n: number }>())?.n;
+
+const panel = async (path: string) => {
+  const answer = await ownHostResolver(env as unknown as Bindings).resolve(
+    new URL(`https://${HOST}${path}`),
+    AbortSignal.timeout(5_000),
+  );
+  return answer.kind === 'response' ? answer.response.text() : answer.kind;
+};
 
 beforeAll(createLegacyRecorderTables);
 beforeEach(async () => {
@@ -124,6 +142,43 @@ describe('the automatic card', () => {
     const { body } = await send('/Annual-REPORT?title=Bankrupt', AGENTS.whatsapp);
     expect(body).toContain('content="Annual report"');
     expect(body).not.toContain('Bankrupt');
+  });
+
+  it('takes it from the key the link is served at, never from the record’s own path', async () => {
+    turnOn(HOST);
+    // Written outside the API: the record says another path than its key
+    await env.ROUTES.put(`${HOST}:/annual-report`, record('/we-are-bankrupt'));
+    const { body } = await send('/annual-report', AGENTS.whatsapp);
+    expect(body).toContain('content="Annual report"');
+    expect(body).not.toContain('bankrupt');
+    // A wildcard is known by its key too, for a card somebody wrote as well
+    await env.ROUTES.put(`${HOST}:/reports/*`, record('/reports'));
+    await env.ROUTES.put(`${HOST}:/written/*`, record('/written', { previewTitle: 'Written' }));
+    for (const path of ['/reports/2026', '/written/2026']) {
+      expect(await send(path, AGENTS.whatsapp)).toMatchObject({
+        isCard: false,
+        body: 'store/north.pdf',
+      });
+      expect(await panel(path)).toBe('minimal');
+    }
+    expect(await panel('/annual-report')).toContain('content="Annual report"');
+    // And the other way round: a record that calls itself a wildcard is one link
+    await env.ROUTES.put(`${HOST}:/single-report`, record('/all/*'));
+    expect((await send('/single-report', AGENTS.whatsapp)).body).toContain(
+      'content="Single report"',
+    );
+  });
+
+  it('a forced download keeps the card: it shows only the title and the image', async () => {
+    turnOn(HOST);
+    await link('/annual-report', 'store/north.pdf', { forceDownload: true });
+    const { response, body, isCard } = await send('/annual-report', AGENTS.whatsapp);
+    expect(isCard).toBe(true);
+    expect(response.headers.get('Content-Disposition')).toBeNull();
+    expect(body).not.toContain('north');
+    const person = await send('/annual-report', CHROME);
+    expect(person.body).toBe('store/north.pdf');
+    expect(person.response.headers.get('Content-Disposition')).toContain('attachment');
   });
 
   it.each(['HEAD', 'GET with a range'])('%s gets the whole card too', async how => {
@@ -243,14 +298,6 @@ describe('downloads', () => {
     expect(await downloads()).toBe(3);
   });
 });
-
-const panel = async (path: string) => {
-  const answer = await ownHostResolver(env as unknown as Bindings).resolve(
-    new URL(`https://${HOST}${path}`),
-    AbortSignal.timeout(5_000),
-  );
-  return answer.kind === 'response' ? answer.response.text() : answer.kind;
-};
 
 describe('the dashboard’s own preview of a link', () => {
   it('shows the automatic card, and none where there is none', async () => {

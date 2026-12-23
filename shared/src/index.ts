@@ -17,7 +17,12 @@ export {
   automaticPreview,
   mayHaveAutomaticCard,
 } from './automatic-card.js';
-export { automaticTitle, KNOWN_WORDS, LANGUAGE_ENDINGS } from './automatic-title.js';
+export {
+  automaticTitle,
+  KNOWN_WORDS,
+  LANGUAGE_SUFFIXES,
+  LANGUAGES,
+} from './automatic-title.js';
 // Backup health answer (v1.38.0): one definition for the Worker and the dashboard
 export {
   type ArchiveInfo,

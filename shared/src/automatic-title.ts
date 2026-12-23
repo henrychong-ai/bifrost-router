@@ -5,7 +5,7 @@
  * is better on a card than a wrong guess.
  *
  * OPERATOR CONFIGURATION: {@link KNOWN_WORDS} (add how your own names are
- * written) and {@link LANGUAGE_ENDINGS}.
+ * written), {@link LANGUAGES} and {@link LANGUAGE_SUFFIXES}.
  */
 
 import {
@@ -40,16 +40,25 @@ export const KNOWN_WORDS: Readonly<Record<string, string>> = {
 };
 
 /**
- * How the end of an address names the file's language, and what the title
- * says. Only codes that are no common word: `/make-it` is not Italian.
+ * The languages a title can name, by their code. A code counts where it is the
+ * whole last part of an address (`/brochure/de`).
  */
-export const LANGUAGE_ENDINGS: Readonly<Record<string, string>> = {
+export const LANGUAGES: Readonly<Record<string, string>> = {
   de: 'Deutsch',
   en: 'English',
-  eng: 'English',
   es: 'Español',
   fr: 'Français',
+  it: 'Italiano',
+  nl: 'Nederlands',
+  pt: 'Português',
 };
+
+/**
+ * The codes that count at the end of other words too (`/brochure-en`). Add only
+ * one that ends no name in your addresses: `/make-it` is not Italian, and
+ * `/salon-de` is not German.
+ */
+export const LANGUAGE_SUFFIXES: readonly string[] = ['en'];
 
 /** Words that say nothing about a file without the folder they are in. */
 const NEEDS_ITS_FOLDER = new Set(['guidance', 'intro', 'introduction', 'overview', 'summary']);
@@ -66,8 +75,9 @@ interface Ending {
 }
 
 /**
- * A date at the end of `words`: `20260727`, `jul26`, `jul2026`, `jul 2026`. In
- * `apr 16` the number may be a day or a year, so it is kept as it stands.
+ * A date at the end of `words`: `20260727`, `jul2026`, `jul 2026`. In `apr 16`
+ * the number may be a day or a year, so it is kept as it stands, and `mar10`
+ * may be a name: joined, only a year of four digits makes a date.
  */
 function dateEnding(words: readonly string[]): Ending | null {
   const last = (words.at(-1) ?? '').toLowerCase();
@@ -79,17 +89,36 @@ function dateEnding(words: readonly string[]): Ending | null {
     const name = monthName(MONTHS[Number(month) - 1] ?? '');
     return real && name ? { text: `${Number(day)} ${name} ${year}`, length: 1 } : null;
   }
-  const [, joined = '', short = ''] = /^([a-z]{3})(?:20)?(\d\d)$/.exec(last) ?? [];
+  const [, joined = '', joinedYear = ''] = /^([a-z]{3})(20\d\d)$/.exec(last) ?? [];
   const joinedName = monthName(joined);
-  if (joinedName) return { text: `${joinedName} 20${short}`, length: 1 };
+  if (joinedName) return { text: `${joinedName} ${joinedYear}`, length: 1 };
   const before = monthName((words.at(-2) ?? '').toLowerCase());
   return before && /^(?:20)?\d\d$/.test(last) ? { text: `${before} ${last}`, length: 2 } : null;
 }
 
-/** A language at the end of `words`. */
-function languageEnding(words: readonly string[]): Ending | null {
-  const text = ownEntry(LANGUAGE_ENDINGS, (words.at(-1) ?? '').toLowerCase());
+/** A language at the end of `words`; `whole`: they are all there is in the part. */
+function languageEnding(words: readonly string[], whole: boolean): Ending | null {
+  const code = (words.at(-1) ?? '').toLowerCase();
+  if (!(whole && words.length === 1) && !LANGUAGE_SUFFIXES.includes(code)) return null;
+  const text = ownEntry(LANGUAGES, code);
   return text ? { text, length: 1 } : null;
+}
+
+/**
+ * `text` without the characters that show nothing and mean nothing: controls,
+ * those that turn the direction of text, and fillers that count as letters
+ * (`\u3164`) and would give an empty-looking title. The two joiners stay between
+ * letters or emoji, where they decide how those are drawn, and so does a
+ * variation selector after a character it can change.
+ */
+function withoutHiddenCharacters(text: string): string {
+  return text
+    .replace(/[\p{Cc}\ufff9-\ufffb]|(?![\u200c\u200d\p{Variation_Selector}])\p{DI}/gu, '')
+    .replace(/(?<![\p{L}\p{M}\p{N}\p{P}\p{S}])\p{Variation_Selector}+/gu, '')
+    .replace(
+      /(?<![\p{L}\p{M}\p{Extended_Pictographic}\p{Emoji_Modifier}])[\u200c\u200d]+|[\u200c\u200d]+(?![\u200c\u200d\p{L}\p{M}\p{Extended_Pictographic}])/gu,
+      '',
+    );
 }
 
 /** One part of an address in words, with its language and date set apart. */
@@ -107,17 +136,16 @@ function readPart(part: string): AddressPart {
     // Not an encoded address: taken as it is
   }
   const text = sanitizePreviewTitle(
-    replaceLoneSurrogates(decoded)
-      // Characters nobody sees, those that turn the direction of text included
-      .replace(/[\p{Cc}\p{Cf}]/gu, '')
+    withoutHiddenCharacters(replaceLoneSurrogates(decoded))
       .replace(/\.[a-z][a-z0-9]{1,4}$/i, '')
       .replace(/[-_\s]+/gu, ' ')
       .replace(/[\s.]+$/u, ''),
   );
   const found: AddressPart = { words: text === null ? [] : text.split(' ') };
-  // In either order: `aug-2026-en`, `en-aug26`
+  const whole = found.words.length === 1;
+  // In either order: `aug-2026-en`, `en-aug-2026`
   for (let turn = 0; turn < 2; turn += 1) {
-    const language = found.language ? null : languageEnding(found.words);
+    const language = found.language ? null : languageEnding(found.words, whole);
     if (language) {
       found.language = language.text;
       found.words = found.words.slice(0, -language.length);

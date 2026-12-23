@@ -40,9 +40,12 @@ export function getWildcardCandidates(path: string): string[] {
  * (`missing`: the caller may fall back to a service binding), or `invalid`:
  * a stored record on the way that cannot be read, which the caller answers
  * with a 404 and nothing else, never a broader wildcard and never a fallback.
+ * `path` is the path of the KV key that matched, where the route is served (a
+ * wildcard as it is stored); a record written outside the API can hold another
+ * one in its own `path`.
  */
 export type RouteLookup =
-  | { status: 'ok'; route: KVRouteConfig }
+  | { status: 'ok'; route: KVRouteConfig; path: string }
   | { status: 'missing' }
   | { status: 'invalid' };
 
@@ -82,28 +85,31 @@ export async function lookupRoute(
     return { status: 'invalid' };
   }
   if (exact.status === 'ok' && exact.value.enabled !== false) {
-    return { status: 'ok', route: exact.value };
+    return { status: 'ok', route: exact.value, path };
   }
 
   // 2. Try wildcard matches (longest prefix wins)
-  const wildcardKeys = getWildcardCandidates(path).map(wildcardPath =>
-    routeKey(domain, wildcardPath),
-  );
+  const wildcardPaths = getWildcardCandidates(path);
 
   // Candidate precedence is positional, not temporal. Load all fallbacks in
   // parallel, then inspect the results from most-specific to least-specific.
   // A deep root-wildcard hit or miss therefore pays one wildcard KV round trip
   // instead of one round trip per path segment.
-  const wildcardRoutes = await Promise.all(wildcardKeys.map(key => readStoredRoute(kv, key)));
+  const wildcardRoutes = await Promise.all(
+    wildcardPaths.map(async wildcardPath => ({
+      wildcardPath,
+      wildcard: await readStoredRoute(kv, routeKey(domain, wildcardPath)),
+    })),
+  );
 
-  for (const wildcard of wildcardRoutes) {
+  for (const { wildcardPath, wildcard } of wildcardRoutes) {
     // An invalid wildcard stops too, never yielding to a broader one
     if (wildcard.status === 'invalid') {
       logInvalidServedRoute(domain, 'wildcard');
       return { status: 'invalid' };
     }
     if (wildcard.status === 'ok' && wildcard.value.enabled !== false) {
-      return { status: 'ok', route: wildcard.value };
+      return { status: 'ok', route: wildcard.value, path: wildcardPath };
     }
   }
 

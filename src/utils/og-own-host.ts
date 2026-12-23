@@ -139,8 +139,7 @@ async function resolveOwnHost(
   // stored record is a 404, never the service binding (v1.38.0)
   const lookup = await lookupRoute(env.ROUTES, host, path);
   if (lookup.status === 'invalid') return statusOnly(404);
-  const route = lookup.status === 'ok' ? lookup.route : null;
-  if (!route) {
+  if (lookup.status === 'missing') {
     const binding = getServiceFallback(env, host);
     if (!binding) return statusOnly(404);
     let request: Request;
@@ -165,6 +164,7 @@ async function resolveOwnHost(
     return forwarded ? { kind: 'response', response: forwarded } : statusOnly(503);
   }
 
+  const { route } = lookup;
   switch (route.type) {
     case 'redirect': {
       let destination: URL | null;
@@ -193,7 +193,8 @@ async function resolveOwnHost(
       return isOwnHost(upstream, env) ? MINIMAL : { kind: 'upstream', url: upstream };
     }
     case 'r2':
-      return (await linkPreviewCard(route, requestUrl, env)) ?? MINIMAL;
+      // Judged and titled by the path of its key, where it is served
+      return (await linkPreviewCard({ ...route, path: lookup.path }, requestUrl, env)) ?? MINIMAL;
     default:
       return MINIMAL;
   }

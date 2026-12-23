@@ -276,7 +276,11 @@ describe('an invalid stored route', () => {
   it('valid records are served without any log', async () => {
     const route = createMockRoute({ path: '/ok' });
     await env.ROUTES.put(routeKey(DOMAIN, '/ok'), JSON.stringify(route));
-    expect(await lookupRoute(env.ROUTES, DOMAIN, '/ok')).toEqual({ status: 'ok', route });
+    expect(await lookupRoute(env.ROUTES, DOMAIN, '/ok')).toEqual({
+      status: 'ok',
+      route,
+      path: '/ok',
+    });
     expect(warn).not.toHaveBeenCalled();
   });
 

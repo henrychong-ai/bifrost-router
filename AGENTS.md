@@ -686,18 +686,23 @@ domain's default image. Nothing is stored.
   `previewTitle` (one that cannot be served is no reason for an automatic card
   either) and no `previewMode`, whose file is `application/pdf` or `video/*`.
 - **Its title** (`automaticTitle`, `shared/src/automatic-title.ts`): the last
-  part of the link's STORED path, never of the visitor's address nor of the
-  file's name; words for `-` and `_`, no file ending, a capital first, a date
-  and a language set apart (`/price-list-aug-2026-en` is "Price list, Aug 2026
-  (English)"). A part that says nothing alone takes the folder before it. An
+  part of the path of the link's KV key (`lookupRoute` returns it), never of the
+  visitor's address, the record's own `path` field or the file's name; words for
+  `-` and `_`, no file ending, a capital first, a date and a language set apart
+  (`/price-list-aug-2026-en` is "Price list, Aug 2026 (English)"). Joined to a
+  month, only a year of four digits is a date (`jul2026`). A part that says nothing alone takes the folder before it. An
   address that says nothing sure (a code such as `a7f3k9`, fewer than three
   letters) gives "Document" or "Film", with the site name when there is one:
-  neutral before wrong. `KNOWN_WORDS` holds how names are written,
-  `LANGUAGE_ENDINGS` the language codes; both are operator maps.
+  neutral before wrong. Characters that show and mean nothing are dropped (text
+  direction, fillers that count as letters); a joiner stays between letters or
+  emoji. Operator maps: `KNOWN_WORDS` (how names are written), `LANGUAGES` (a
+  code that is the whole last part, `/brochure/de`) and `LANGUAGE_SUFFIXES` (the
+  codes that count after other words too: `en`).
 - **What it does not say:** where the file is stored. A written card has an
   "Open file" link to the bucket's own address; the automatic one leaves it out
   (`buildLinkPreviewDocument` with no file bucket), since that address works on
-  after the link is switched off.
+  after the link is switched off. A route with `forceDownload` has a card like
+  any other: it shows only the title and the image.
 - **Apps that can show the file itself keep it** (`appShowsFile`): Telegram and
   Iframely both kinds, Discord and Slack films, Apple Messages a film whose
   address ends like one. A written card goes to every app.
