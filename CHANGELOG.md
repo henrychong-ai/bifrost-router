@@ -6,6 +6,30 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.51.6 (2026-12-23) — Hono and Vite past their advisories
+
+**Why:** Hono 4.13.24 dropped the body of a HEAD answer without closing it, so a HEAD request for a file left the stored file's stream open. Separately, Vite 7.3.7 has a critical advisory. PATCH under the Versioning rule: dependency updates and a test. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.
+
+**After upgrading:** run `pnpm install`, then deploy the Worker (`pnpm run deploy`, or your own pipeline): the Hono update is in its bundle. Only the version changes in the dashboard and the MCP server.
+
+### Security
+
+- **`hono` 4.13.24 → 4.13.28**, also as the floor for every package. A HEAD request runs the GET handler and sends its headers only; the body that handler opened (a file from R2 or the edge cache, a proxied answer) is now cancelled. Nothing in `src/` needed a change for it. The update is also past GHSA-fchq-xxfc-3c5m (every version before 4.13.26), which concerns Hono's AWS Lambda adapters; this Worker does not use them.
+- **`vite` 7.3.7 → 7.3.8** under Vitest (the root, `shared` and `mcp` suites): GHSA-p4f5-76q4-ffq7, remote code execution through a development server that is exposed to the network. That Vite runs in tests only and is in no deployed code. The advisory also names 8.x before 8.1.7, 8.2.0 to before 8.2.5 and 8.3.0 to before 8.3.7. The dashboard already builds with 8.4.2, which is past them, but the floor for 8.x lifted a dependency to 8.0.16 only; it lifts to 8.3.7 now.
+- **A floor for `es-toolkit`** (GHSA-mc5p-3gj7-h877, 1.26.0 to before 1.53.1), which the dashboard's charts bring in. The lockfile already had 1.53.2; the floor keeps a later install from going back. `pnpm audit`: no known vulnerabilities.
+
+### Tests
+
+- New: `test/handlers/r2-head-body.test.ts`: through the whole Worker, a HEAD request for a file cancels the stored body, from an edge-cache HIT and from R2. Both tests fail on Hono 4.13.24.
+
+### Documents
+
+- README.md: the Hono version in the tech stack table.
+
+Dashboard start-up code: 610.1 KiB gzip (ceiling 672.0 KiB); on-demand files 2325.2 KiB gzip (ceiling 2528.0 KiB).
+
+---
+
 ## v1.51.5 (2026-12-22) — The README shows its logo
 
 **Why:** the README's logo pointed at a placeholder host, so it never loaded. PATCH under the Versioning rule: a document, an image and its pin; no code, behaviour, endpoint, schema or migration change.
