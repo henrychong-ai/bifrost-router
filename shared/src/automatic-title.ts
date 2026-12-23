@@ -48,9 +48,6 @@ export const LANGUAGES: Readonly<Record<string, string>> = {
   en: 'English',
   es: 'Español',
   fr: 'Français',
-  it: 'Italiano',
-  nl: 'Nederlands',
-  pt: 'Português',
 };
 
 /**

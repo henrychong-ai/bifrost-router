@@ -44,7 +44,9 @@ describe('a title read from an address', () => {
   it.each([
     ['/brochure/de', 'Brochure (Deutsch)'],
     ['/brochure/fr', 'Brochure (Français)'],
-    ['/brochure/it', 'Brochure (Italiano)'],
+    ['/brochure/es', 'Brochure (Español)'],
+    // Not shipped as a language: no guess
+    ['/play/it', 'Document'],
     ['/brochure/EN', 'Brochure (English)'],
     ['/brochure-en', 'Brochure (English)'],
     // At the end of other words only English counts: these are no languages
