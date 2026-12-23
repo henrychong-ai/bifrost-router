@@ -226,24 +226,21 @@ describe('the automatic card', () => {
   });
 });
 
-describe('a request of a preview app is no download', () => {
-  it('whether it got a card or the file; a person’s is one', async () => {
+describe('downloads', () => {
+  it('an app that gets a card downloads nothing; one that gets the file does, as before', async () => {
     await link('/annual-report', 'store/north.pdf');
     await link('/garden-film', 'store/film.mp4');
-    for (const agent of Object.values(AGENTS)) {
-      expect((await send('/annual-report', agent)).isCard).toBe(false);
-      await send('/garden-film', agent);
-    }
-    turnOn(HOST);
-    for (const agent of Object.values(AGENTS)) await send('/annual-report', agent);
-    expect(await downloads()).toBe(0);
-    await send('/annual-report', CHROME);
+    // Off: nothing changes in anybody's figures
+    await send('/annual-report', AGENTS.whatsapp);
     expect(await downloads()).toBe(1);
-    // Named like an app, but opened in a browser
-    await send('/annual-report', AGENTS.whatsapp, {
-      headers: { 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' },
-    });
+    turnOn(HOST);
+    expect((await send('/annual-report', AGENTS.whatsapp)).isCard).toBe(true);
+    expect((await send('/annual-report', AGENTS.slack)).isCard).toBe(true);
+    expect(await downloads()).toBe(1);
+    expect((await send('/garden-film', AGENTS.slack)).isCard).toBe(false);
     expect(await downloads()).toBe(2);
+    await send('/annual-report', CHROME);
+    expect(await downloads()).toBe(3);
   });
 });
 

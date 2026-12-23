@@ -552,7 +552,7 @@ The message reads `New feedback F-12: bug, P3 - Routine. Triage it on the dashbo
 
 ### Optional: Link previews for file routes
 
-A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Since v1.48.0 a route can carry preview details, and recognised link-preview fetchers (Facebook and WhatsApp, Signal, iMessage, LinkedIn, X, Slack, Discord, Telegram, Teams, Bluesky, Mastodon, Google Messages, Iframely, Embedly, Pinterest, Snapchat) get a small `no-store`, `noindex` HTML document of Open Graph and Twitter Card tags instead of the file. People, browser navigations, search engines, AI crawlers and `curl` get the file exactly as before, and no request of such a fetcher is counted as a download, also when it gets the file.
+A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Since v1.48.0 a route can carry preview details, and recognised link-preview fetchers (Facebook and WhatsApp, Signal, iMessage, LinkedIn, X, Slack, Discord, Telegram, Teams, Bluesky, Mastodon, Google Messages, Iframely, Embedly, Pinterest, Snapchat) get a small `no-store`, `noindex` HTML document of Open Graph and Twitter Card tags instead of the file. People, browser navigations, search engines, AI crawlers and `curl` get the file exactly as before, and a preview fetch is never counted as a download.
 
 It changes nothing until you act: a route gets a card only once it has a `previewTitle`, and with the template's empty configuration no route can name an image, so a card is text only.
 

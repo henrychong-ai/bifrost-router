@@ -29,7 +29,6 @@ import { getServiceFallback, isValidDomain } from './types';
 import { servesAdminApi } from './utils/admin-host';
 import { redactRouteTarget } from './utils/credential-redaction';
 import { errorName } from './utils/error-name';
-import { detectPreviewFetcher } from './utils/preview-fetcher';
 import { safeServiceFetch } from './utils/safe-service-fetch';
 import {
   boundedUnifiedCacheStatus,
@@ -455,11 +454,12 @@ app.all('*', async c => {
   // Track R2 routes (file downloads). Gate: GET + status 200 only —
   // `response.ok` also matched 206 (one row per byte-range slice) and a HEAD
   // probe (headers only, no bytes), and a 304 transfers nothing. See
-  // shouldRecordFileDownload(). A request of a link-preview fetcher is not a
-  // download either, whether it got a card or the file: nobody opened the link.
+  // shouldRecordFileDownload(). A link-preview document (v1.48.0, set by
+  // handleR2) is not a download either: the fetcher received a card, not the
+  // file.
   if (
-    shouldRecordFileDownload(route, response.status, c.req.method) &&
-    detectPreviewFetcher(c.req.raw.headers) === null
+    !c.get('linkPreviewPlatform') &&
+    shouldRecordFileDownload(route, response.status, c.req.method)
   ) {
     // Extract file metadata from response headers
     const contentType = response.headers.get('Content-Type') || undefined;
