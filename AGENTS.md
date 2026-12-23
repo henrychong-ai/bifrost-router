@@ -1577,6 +1577,7 @@ If the domain is missing from this list, the binding was never created.
 | `scripts/check-single-guards.test.mjs` | Gate: one copy of each plain guard and of the envelope reader |
 | `src/kv/stored-route.ts` | Stored route reads; invalid records fail closed |
 | `scripts/check-boundary-reads.mjs` | Boundary-read gate |
+| `scripts/check-preview-bindings.test.mjs` | Gate: every KV, D1 and R2 binding has a preview value, never a production resource (v1.51.7) |
 | `scripts/check-name-keyed-reads.mjs` | Name-keyed read gate: listed lookup tables are read through `ownEntry` only (v1.51.1) |
 | `shared/src/search.ts` | The one search matcher and ranking (routes, QR codes, Cmd+K) |
 | `shared/src/byte-size.ts` | The one byte-size formatter, `formatByteSize` (MCP storage tools; the Dashboard, Storage, Downloads and Proxy pages). Binary steps, whole bytes below 1 KB, one decimal from KB, TB the largest unit; the Downloads and Proxy tables pass `gigabyteDigits: 2` |
@@ -1924,6 +1925,24 @@ The fallback branch in `src/index.ts` is wrapped via `safeServiceFetch` from `sr
 
 **IS inherited** (do NOT define per-environment):
 - `[observability]`
+
+**Every KV, D1 and R2 binding has a preview value (v1.51.7).** `wrangler dev
+--remote` binds the preview value (`preview_id`, `preview_database_id`,
+`preview_bucket_name`), and the binding's own, production resource where there is
+none, so a developer's session would write to production. The top-level preview
+values name the resources `[env.dev]` binds (KV has its own). **Gate:**
+`scripts/check-preview-bindings.test.mjs` (in `test:gates`) reads both
+environments as Wrangler does and fails when a top-level binding has no preview
+value, or when what either environment gives `--remote` is a production
+resource. Not covered: service bindings and `[vars]`, which have no preview
+value, so plain `--remote` keeps production's; `wrangler dev --env dev --remote`
+uses development's. Three effects: local `wrangler dev` names its storage after
+the preview values, so changing one starts an empty local store (Drizzle Studio
+opens the first local database file it finds, which may be the old one: set
+`BIFROST_LOCAL_D1_PATH`); `wrangler d1 execute … --remote` prints "Executing on
+preview database" while it runs on `database_id` (the id in brackets is the one
+used; only `--preview` selects the other); and `wrangler deploy` lists the
+preview id beside the production binding while it deploys `database_id`.
 
 ### Linting Architecture
 

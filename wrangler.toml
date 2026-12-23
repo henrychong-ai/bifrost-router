@@ -9,6 +9,14 @@ compatibility_date = "2026-07-22"
 workers_dev = false     # Disabled - using Custom Domain only
 preview_urls = false    # Disabled - not using CI/CD preview deployments
 
+# Preview values (v1.51.7): `wrangler dev --remote` binds each binding's preview
+# value, and the PRODUCTION resource where there is none, so every KV, D1 and R2
+# binding here has one: the resource [env.dev] binds, or one kept for previews.
+# Local `wrangler dev` keeps its storage on your computer, named after these
+# values. scripts/check-preview-bindings.test.mjs fails when one is
+# missing or names a production resource. Service bindings and [vars] have no
+# preview value: `wrangler dev --env dev --remote` uses development's.
+
 # Unified KV namespace for all route configuration
 # Key format: {domain}:{path} (e.g., "example.com:/linkedin")
 # Supports all domains in SUPPORTED_DOMAINS (src/types.ts)
@@ -22,47 +30,61 @@ preview_id = "your-kv-preview-id"      # bifrost-routes-dev (development)
 binding = "DB"
 database_name = "bifrost-analytics"
 database_id = "your-d1-database-id"
+# ⚠️ With a preview value set, `wrangler d1 execute … --remote` prints "Executing
+# on preview database" and still runs on `database_id`, PRODUCTION: the id in
+# brackets is the one used (only `--preview` selects the other). `wrangler
+# deploy` lists this preview id beside the binding and deploys `database_id`
+preview_database_id = "your-dev-d1-database-id"
 
 # R2 buckets for file serving
 # Default bucket for general files
 [[r2_buckets]]
 binding = "FILES_BUCKET"
 bucket_name = "files"
+preview_bucket_name = "files-dev"
 
 # Brand assets bucket
 [[r2_buckets]]
 binding = "ASSETS_BUCKET"
 bucket_name = "assets"
+preview_bucket_name = "assets-dev"
 
 # User file buckets (customize as needed)
 [[r2_buckets]]
 binding = "FILES_USER1_BUCKET"
 bucket_name = "files-user1"
+preview_bucket_name = "files-user1-dev"
 
 [[r2_buckets]]
 binding = "FILES_USER2_BUCKET"
 bucket_name = "files-user2"
+preview_bucket_name = "files-user2-dev"
 
 [[r2_buckets]]
 binding = "FILES_USER3_BUCKET"
 bucket_name = "files-user3"
+preview_bucket_name = "files-user3-dev"
 
 [[r2_buckets]]
 binding = "FILES_USER4_BUCKET"
 bucket_name = "files-user4"
+preview_bucket_name = "files-user4-dev"
 
 [[r2_buckets]]
 binding = "FILES_USER5_BUCKET"
 bucket_name = "files-user5"
+preview_bucket_name = "files-user5-dev"
 
 [[r2_buckets]]
 binding = "FILES_USER6_BUCKET"
 bucket_name = "files-user6"
+preview_bucket_name = "files-user6-dev"
 
 # R2 bucket for automated backups (KV routes)
 [[r2_buckets]]
 binding = "BACKUP_BUCKET"
 bucket_name = "bifrost-backups"
+preview_bucket_name = "bifrost-backups-dev"
 
 # Feedback artifacts — screenshots + capture bundles (v1.26.0). Isolated bucket,
 # NOT in any bucket group (reachable only via the scoped feedback-attachment
@@ -70,6 +92,7 @@ bucket_name = "bifrost-backups"
 [[r2_buckets]]
 binding = "FEEDBACK_BUCKET"
 bucket_name = "bifrost-feedback"
+preview_bucket_name = "bifrost-feedback-dev"
 
 # Service Bindings for Worker-to-Worker calls
 [[services]]

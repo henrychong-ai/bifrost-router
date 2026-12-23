@@ -422,6 +422,9 @@ test('rejects real-looking Wrangler identifiers', () => {
   assert.deepEqual(wranglerIdentifierFindings('\nid = "0123456789abcdef0123456789abcdef"'), [
     'wrangler.toml: line 2: non-placeholder id',
   ]);
+  assert.deepEqual(wranglerIdentifierFindings('preview_database_id = "bifrost-dev"'), [
+    'wrangler.toml: line 1: non-placeholder preview_database_id',
+  ]);
 });
 
 test('scans tracked and untracked release candidates', () => {

@@ -569,7 +569,7 @@ export function singleLabelHostFindings(text) {
 export function wranglerIdentifierFindings(text) {
   const findings = [];
   text.split('\n').forEach((line, index) => {
-    const match = /^\s*(id|preview_id|database_id)\s*=\s*"([^"]+)"/.exec(line);
+    const match = /^\s*(id|preview_id|database_id|preview_database_id)\s*=\s*"([^"]+)"/.exec(line);
     if (match && !match[2].startsWith('your-')) {
       findings.push(`wrangler.toml: line ${index + 1}: non-placeholder ${match[1]}`);
     }

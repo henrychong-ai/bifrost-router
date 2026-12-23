@@ -136,19 +136,23 @@ preview_id = "paste-your-kv-preview-id"
 binding = "DB"
 database_name = "bifrost-analytics"
 database_id = "paste-your-d1-database-id"
+preview_database_id = "paste-your-dev-d1-database-id"
 
 # R2 buckets (remove any you don't need)
 [[r2_buckets]]
 binding = "FILES_BUCKET"
 bucket_name = "files"
+preview_bucket_name = "files-dev"
 
 [[r2_buckets]]
 binding = "ASSETS_BUCKET"
 bucket_name = "assets"
+preview_bucket_name = "assets-dev"
 
 [[r2_buckets]]
 binding = "BACKUP_BUCKET"
 bucket_name = "bifrost-backups"
+preview_bucket_name = "bifrost-backups-dev"
 
 # Set your admin API domain
 [vars]
@@ -157,6 +161,15 @@ ADMIN_API_DOMAIN = "bifrost.yourdomain.com"
 ```
 
 Also update the `[env.dev]` section with your dev domain.
+
+**Give every KV, D1 and R2 binding a preview value** (`preview_id`,
+`preview_database_id`, `preview_bucket_name`). `wrangler dev --remote` binds
+that one, and your **production** resource where there is none. Use the
+resources `[env.dev]` binds. `pnpm run check` fails when a preview value is
+missing or names a production resource. The resources need to exist only for
+`--remote` and the `dev` environment (`wrangler d1 create
+bifrost-analytics-dev`, `wrangler r2 bucket create files-dev`, and so on);
+local `pnpm run dev` only names its own storage after them.
 
 > **Tip:** Remove any R2 bucket bindings and service bindings you don't need. The worker only requires KV (ROUTES) and D1 (DB) as minimum bindings.
 
@@ -216,6 +229,13 @@ wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0013_qr_recent.s
 
 # For local dev, use --local instead of --remote
 ```
+
+> With `preview_database_id` set, Wrangler's output is misleading twice.
+> `wrangler d1 execute … --remote` prints "Executing on preview database", yet it
+> runs on `database_id`, your production database: the id it prints in brackets
+> is the one used, and only `--preview` selects the preview database. And
+> `wrangler deploy` lists the preview database's id beside the `DB` binding, yet
+> it deploys the Worker with `database_id`.
 
 > **Upgrading an existing deployment to v1.41.0?** Apply `0013` to each
 > environment **before** deploying the v1.41.0 Worker there
