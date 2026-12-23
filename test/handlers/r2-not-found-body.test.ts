@@ -180,19 +180,19 @@ describe('file route error answers', () => {
       },
     );
 
-    it('the last read of the degrade ladder that throws answers the fixed 500', async () => {
+    it('a plainer read that throws too answers the fixed 500', async () => {
       await seedRoute(fileRoute({ path: '/vault/*' }));
       const bucket = {
-        get: vi.fn<() => Promise<never>>(async () => {
-          throw readFailure(PLANTED_KEY);
-        }),
+        get: vi.fn<() => Promise<never>>().mockRejectedValue(readFailure(PLANTED_KEY)),
+        head: vi.fn<() => Promise<never>>().mockRejectedValue(readFailure(PLANTED_KEY)),
       };
       const { response, body } = await send(
         '/vault/anything',
         { headers: { Range: 'bytes=0-4', 'If-None-Match': 'unquoted' } },
         { FILES_BUCKET: bucket },
       );
-      expect(bucket.get).toHaveBeenCalledTimes(3);
+      expect(bucket.get).toHaveBeenCalledOnce();
+      expect(bucket.head).toHaveBeenCalledOnce();
       expect(response.status).toBe(500);
       expect(JSON.parse(body)).toEqual({ error: 'Internal Server Error' });
       expectNothingStored(body);

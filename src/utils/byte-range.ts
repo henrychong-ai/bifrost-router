@@ -1,9 +1,8 @@
 /**
  * A single `Range: bytes=` request read against an object's size (RFC 9110
- * §14.1.2), for the Admin API storage download (v1.49.0). The public serving
- * handler hands the header to R2 instead; the download decides itself, so that
- * an unsatisfiable range is a 416 and the rest of the header's grammar has one
- * reading.
+ * §14.1.2), for the Admin API storage download (v1.49.0) and for file routes,
+ * so that an unsatisfiable range is a 416 and the rest of the header's grammar
+ * has one reading.
  *
  *  - `none`: no usable range (absent, another unit, several ranges, a
  *    malformed or reversed range, or an over-long header). RFC 9110 lets a

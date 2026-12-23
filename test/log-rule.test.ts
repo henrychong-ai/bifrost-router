@@ -389,12 +389,13 @@ describe('the R2 serve lines', () => {
     get: (key: string, options?: R2GetOptions) => Promise<unknown>,
     headers: Record<string, string> = {},
     served: KVRouteConfig = route,
+    head: (key: string) => Promise<unknown> = async () => object(false),
   ): Promise<Response> {
     const app = new Hono<AppEnv>();
     app.get('/files/*', c => handleR2(c, served));
     return app.fetch(
       new Request(visitorUrl, { headers }),
-      { ENVIRONMENT: 'development', FILES_BUCKET: { get } as unknown as R2Bucket },
+      { ENVIRONMENT: 'development', FILES_BUCKET: { get, head } as unknown as R2Bucket },
       { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as ExecutionContext,
     );
   }
@@ -422,10 +423,8 @@ describe('the R2 serve lines', () => {
     expect(serveLines()).toEqual([
       {
         level: 'warn',
-        message:
-          'R2 read failed with request options present (malformed options or transient fault) — degrading to a plainer read',
+        message: 'R2 rejected request options — degrading to a plainer read',
         ...fields,
-        rangeSent: true,
         rangeRequested: true,
         errorName: 'Error',
       },
@@ -434,20 +433,14 @@ describe('the R2 serve lines', () => {
     expect(leaks(MARKER, 'bytes=')).toEqual([]);
   });
 
-  it('an If-Range re-read that misses names the same three fields', async () => {
+  it('a file gone before the second read logs nothing of its own', async () => {
     const get = vi
       .fn<(key: string, options?: R2GetOptions) => Promise<unknown>>()
-      .mockResolvedValueOnce(object(true, 4096))
+      .mockResolvedValueOnce({ ...object(true, 4096), range: { offset: 0, length: 2 } })
       .mockResolvedValueOnce(null);
     const response = await serve(get, { Range: 'bytes=0-1', 'If-Range': '"stale"' });
     expect(response.status).toBe(404);
-    expect(serveLines()).toEqual([
-      {
-        level: 'warn',
-        message: 'R2 If-Range full re-read missed — object vanished, returning 404',
-        ...fields,
-      },
-    ]);
+    expect(serveLines()).toEqual([]);
     expect(leaks(MARKER, 'bytes=')).toEqual([]);
   });
 

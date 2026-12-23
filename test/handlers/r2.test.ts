@@ -1,11 +1,13 @@
 import { Hono } from 'hono';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { handleR2, unmetPreconditionStatus } from '../../src/handlers/r2';
+import { handleR2 } from '../../src/handlers/r2';
 import r2HandlerSource from '../../src/handlers/r2.ts?raw';
 import type { AppEnv, KVRouteConfig } from '../../src/types';
 
 /** The `R2Bucket.get` shape the handler calls: a key, plus range and precondition options. */
 type BucketGet = (key: string, options?: R2GetOptions) => Promise<R2ObjectBody | R2Object | null>;
+/** The `R2Bucket.head` shape: the metadata alone. */
+type BucketHead = (key: string) => Promise<R2Object | null>;
 
 /**
  * Mock R2 object.
@@ -951,7 +953,7 @@ describe('handleR2', () => {
       expect(response.headers.get('Accept-Ranges')).toBe('bytes');
     });
 
-    it('serves the full object when R2 rejects an unsatisfiable range', async () => {
+    it('answers 416 when R2 refuses a range past the end, from the metadata alone', async () => {
       const app = new Hono<AppEnv>();
       const route: KVRouteConfig = {
         path: '/media',
@@ -960,14 +962,12 @@ describe('handleR2', () => {
         createdAt: Date.now(),
         updatedAt: Date.now(),
       };
-
       const mockBucket = {
         get: vi
           .fn<BucketGet>()
-          .mockRejectedValueOnce(new Error('The requested range is not satisfiable'))
-          .mockResolvedValueOnce(createMockR2Object('text content', 'text/plain')),
+          .mockRejectedValueOnce(new Error('get: The requested range is not satisfiable (10039)')),
+        head: vi.fn<BucketHead>().mockResolvedValue(createMockR2ObjectHead('abc123', 4096)),
       };
-
       app.get('/media', c => handleR2(c, route));
 
       const response = await app.fetch(
@@ -975,9 +975,10 @@ describe('handleR2', () => {
         { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
       );
 
-      expect(response.status).toBe(200);
-      expect(await response.text()).toBe('text content');
-      expect((mockBucket.get.mock.calls[1][1] as R2GetOptions).range).toBeUndefined();
+      expect(response.status).toBe(416);
+      expect(response.headers.get('Content-Range')).toBe('bytes */4096');
+      expect(await response.text()).toBe('');
+      expect(mockBucket.get).toHaveBeenCalledOnce();
     });
 
     it('does not write a 206 into the edge cache', async () => {
@@ -1376,12 +1377,10 @@ describe('handleR2', () => {
       expect(response.status).toBe(200);
       expect(response.headers.get('Content-Range')).toBeNull();
       expect(await response.text()).toBe('a'.repeat(4096));
-      // The re-read drops the range but KEEPS onlyIf, so a concurrent overwrite
-      // cannot slip a representation past a passing If-Match.
+      // The second read asks for the whole file; the version it gives must be
+      // the one the request was judged against (the replaced-file tests below)
       expect(mockBucket.get).toHaveBeenCalledTimes(2);
-      const reReadOptions = mockBucket.get.mock.calls[1][1] as R2GetOptions;
-      expect(reReadOptions.range).toBeUndefined();
-      expect(reReadOptions.onlyIf).toBeInstanceOf(Headers);
+      expect(mockBucket.get.mock.calls[1][1]).toBeUndefined();
     });
 
     it('treats a weak If-Range entity-tag as stale (strong comparison)', async () => {
@@ -1498,17 +1497,19 @@ describe('handleR2', () => {
       expect(mockBucket.get).toHaveBeenCalledTimes(2);
     });
 
-    it('404s when the If-Range re-read is refused by the surviving precondition', async () => {
-      // Deliberate fail-closed: the object was overwritten between the two
-      // reads into something the caller's If-Match no longer matches, so R2
-      // returns a bodiless head. Serving the discarded slice would splice the
-      // OLD bytes into a copy the client already knows is stale.
+    it('judges the request again when the file is replaced between two reads', async () => {
+      // The new version is not the one the caller's If-Match names. Serving the
+      // discarded slice would splice OLD bytes into a copy the client already
+      // knows is stale; serving the new bytes would pass over If-Match.
       const app = new Hono<AppEnv>();
+      const replaced = {
+        ...createMockR2Object('new bytes', 'text/plain'),
+        version: 'v2',
+        etag: 'def456',
+        httpEtag: '"def456"',
+      } as R2ObjectBody;
       const mockBucket = {
-        get: vi
-          .fn<BucketGet>()
-          .mockResolvedValueOnce(sliceObject())
-          .mockResolvedValueOnce(createMockR2ObjectHead()),
+        get: vi.fn<BucketGet>().mockResolvedValueOnce(sliceObject()).mockResolvedValue(replaced),
       };
 
       app.get('/media', c => handleR2(c, rangeRoute));
@@ -1524,8 +1525,10 @@ describe('handleR2', () => {
         { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
       );
 
-      expect(response.status).toBe(404);
-      expect(mockBucket.get).toHaveBeenCalledTimes(2);
+      expect(response.status).toBe(412);
+      expect(response.headers.get('ETag')).toBe('"def456"');
+      expect(await response.text()).toBe('');
+      expect(mockBucket.get).toHaveBeenCalledTimes(3);
     });
 
     it('ignores If-Range entirely when no Range accompanies it', async () => {
@@ -1660,14 +1663,16 @@ describe('handleR2', () => {
       expect(mockBucket.get.mock.calls[1][1]).toBeUndefined();
     });
 
-    it('degrades stepwise when BOTH range and conditional options are rejected', async () => {
+    it('serves the whole file when an unusable tag comes with a Range', async () => {
+      // The client's copy may be stale, so its byte offsets mean nothing
       const app = new Hono<AppEnv>();
+      const whole = createMockR2Object('hello world');
       const mockBucket = {
         get: vi
           .fn<BucketGet>()
           .mockRejectedValueOnce(new Error('Invalid ETag in if-none-match header'))
-          .mockRejectedValueOnce(new Error('Invalid ETag in if-none-match header'))
-          .mockResolvedValueOnce(createMockR2Object('hello world')),
+          .mockResolvedValueOnce(whole),
+        head: vi.fn<BucketHead>().mockResolvedValue({ ...whole, body: undefined } as R2Object),
       };
       app.get('/media', c => handleR2(c, baseRoute));
       const response = await app.fetch(
@@ -1677,8 +1682,10 @@ describe('handleR2', () => {
         { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
       );
       expect(response.status).toBe(200);
-      expect(mockBucket.get).toHaveBeenCalledTimes(3);
-      expect(mockBucket.get.mock.calls[2][1]).toBeUndefined();
+      expect(await response.text()).toBe('hello world');
+      expect(mockBucket.head).toHaveBeenCalledOnce();
+      expect(mockBucket.get).toHaveBeenCalledTimes(2);
+      expect(mockBucket.get.mock.calls[1][1]).toBeUndefined();
     });
 
     it('answers a fixed 500 for an R2 failure on a plain unconditional read', async () => {
@@ -1753,11 +1760,15 @@ describe('handleR2', () => {
     });
 
     it('ignores If-Unmodified-Since when a present If-Match passes (RFC 9110 §13.2.2)', async () => {
-      // Bodiless head = R2 declined the read. If-Match matches, so per
-      // §13.2.2 step 2 the (stale) date validator must be IGNORED → 304.
+      // Bodiless head = R2 declined the read, on the (stale) date. If-Match
+      // matches, so per §13.2.2 step 2 the date must be IGNORED: the file is
+      // read again and served.
       const app = new Hono<AppEnv>();
       const mockBucket = {
-        get: vi.fn<BucketGet>().mockResolvedValue(createMockR2ObjectHead()),
+        get: vi
+          .fn<BucketGet>()
+          .mockResolvedValueOnce(createMockR2ObjectHead())
+          .mockResolvedValueOnce(createMockR2Object('hello world')),
       };
       app.get('/media', c => handleR2(c, baseRoute));
       const response = await app.fetch(
@@ -1769,7 +1780,8 @@ describe('handleR2', () => {
         }),
         { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
       );
-      expect(response.status).toBe(304);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe('hello world');
     });
 
     it('clamps an over-long reported range length to the remaining object size', async () => {
@@ -1795,7 +1807,7 @@ describe('handleR2', () => {
 
   /**
    * Conditional-request behaviours where a naive implementation could fail
-   * open. This one is deliberately strict at each; the suite pins all seven.
+   * open. This one is deliberately strict at each; the suite pins them.
    */
   describe('deliberate strictness (RFC conformance)', () => {
     const baseRoute: KVRouteConfig = {
@@ -1831,17 +1843,15 @@ describe('handleR2', () => {
         expect(await response.text()).toBe('');
         expect(response.headers.get('ETag')).toBe('"abc123"');
         expect(response.headers.get('Last-Modified')).toBeTruthy();
-        expect(response.headers.get('Cache-Control')).toBe('public, max-age=3600');
+        // About this request's own headers only, so no cache may keep it
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
       });
 
       it('412s when a dropped If-Match would have failed (both-rejected ladder)', async () => {
         const app = new Hono<AppEnv>();
         const mockBucket = {
-          get: vi
-            .fn<BucketGet>()
-            .mockRejectedValueOnce(new Error('malformed range'))
-            .mockRejectedValueOnce(new Error('Invalid ETag in if-match header'))
-            .mockResolvedValueOnce(createMockR2Object('hello world')),
+          get: vi.fn<BucketGet>().mockRejectedValueOnce(new Error('malformed range')),
+          head: vi.fn<BucketHead>().mockResolvedValue(createMockR2ObjectHead()),
         };
         app.get('/media', c => handleR2(c, baseRoute));
 
@@ -1853,7 +1863,26 @@ describe('handleR2', () => {
         );
 
         expect(response.status).toBe(412);
-        expect(mockBucket.get).toHaveBeenCalledTimes(3);
+        expect(mockBucket.get).toHaveBeenCalledOnce();
+      });
+
+      it('412s for an unquoted If-Match that names another version, never the file', async () => {
+        const app = new Hono<AppEnv>();
+        const mockBucket = {
+          get: vi
+            .fn<BucketGet>()
+            .mockRejectedValueOnce(new Error('Invalid ETag in if-match header'))
+            .mockResolvedValueOnce(createMockR2Object('hello world')),
+        };
+        app.get('/media', c => handleR2(c, baseRoute));
+
+        const response = await app.fetch(
+          new Request('http://localhost/media', { headers: { 'If-Match': 'stale-etag' } }),
+          { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
+        );
+
+        expect(response.status).toBe(412);
+        expect(await response.text()).toBe('');
       });
 
       it('412s when a dropped If-Unmodified-Since would have failed', async () => {
@@ -1921,59 +1950,6 @@ describe('handleR2', () => {
       });
     });
 
-    describe('If-Unmodified-Since is stripped from onlyIf when If-Match is present', () => {
-      it('hands R2 only the governing validator (RFC 9110 §13.2.2)', async () => {
-        const app = new Hono<AppEnv>();
-        const mockBucket = {
-          get: vi
-            .fn<BucketGet>()
-            .mockResolvedValue(createMockR2Object('text content', 'text/plain')),
-        };
-        app.get('/media', c => handleR2(c, baseRoute));
-
-        await app.fetch(
-          new Request('http://localhost/media', {
-            headers: {
-              'If-Match': '"abc123"',
-              'If-Unmodified-Since': 'Mon, 01 Jan 2024 00:00:00 GMT',
-            },
-          }),
-          { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
-        );
-
-        const options = mockBucket.get.mock.calls[0][1] as R2GetOptions;
-        expect((options.onlyIf as Headers).get('if-match')).toBe('"abc123"');
-        expect((options.onlyIf as Headers).get('if-unmodified-since')).toBeNull();
-        // The RAW headers still drive everything else, so the subordinate
-        // validator is only hidden from R2 — not from the request.
-        expect((options.range as Headers).get('if-unmodified-since')).toBe(
-          'Mon, 01 Jan 2024 00:00:00 GMT',
-        );
-      });
-
-      it('keeps If-Unmodified-Since when If-Match is absent', async () => {
-        const app = new Hono<AppEnv>();
-        const mockBucket = {
-          get: vi
-            .fn<BucketGet>()
-            .mockResolvedValue(createMockR2Object('text content', 'text/plain')),
-        };
-        app.get('/media', c => handleR2(c, baseRoute));
-
-        await app.fetch(
-          new Request('http://localhost/media', {
-            headers: { 'If-Unmodified-Since': 'Mon, 01 Jan 2099 00:00:00 GMT' },
-          }),
-          { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
-        );
-
-        const options = mockBucket.get.mock.calls[0][1] as R2GetOptions;
-        expect((options.onlyIf as Headers).get('if-unmodified-since')).toBe(
-          'Mon, 01 Jan 2099 00:00:00 GMT',
-        );
-      });
-    });
-
     describe('method semantics', () => {
       it('never returns 304 to a conditional non-GET/HEAD method: 405 before any R2 read', async () => {
         // 304 is defined for GET and HEAD only (RFC 9110 §15.4.5). A file route
@@ -1996,25 +1972,12 @@ describe('handleR2', () => {
         expect(mockBucket.get).not.toHaveBeenCalled();
       });
 
-      it('keeps 412, never 304, for an unmet precondition on any non-GET/HEAD method', () => {
-        // The second line of defence behind the method check: should anything
-        // but GET or HEAD ever reach the R2 read again, an unmet weak
-        // precondition is still a 412, never a 304.
-        const head = createMockR2ObjectHead();
-        const weakOnly = new Headers({ 'If-None-Match': '"abc123"' });
-        const methods = ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'];
-        expect(methods.map(method => unmetPreconditionStatus(method, weakOnly, head))).toEqual(
-          methods.map(() => 412),
-        );
-        expect(unmetPreconditionStatus('GET', weakOnly, head)).toBe(304);
-        expect(unmetPreconditionStatus('HEAD', weakOnly, head)).toBe(304);
-        const failingIfMatch = new Headers({ 'If-Match': '"other"' });
-        expect(unmetPreconditionStatus('GET', failingIfMatch, head)).toBe(412);
-      });
-
       it('still returns 304 for a failed weak precondition on HEAD', async () => {
         const app = new Hono<AppEnv>();
-        const mockBucket = { get: vi.fn<BucketGet>().mockResolvedValue(createMockR2ObjectHead()) };
+        const mockBucket = {
+          get: vi.fn<BucketGet>(),
+          head: vi.fn<BucketHead>().mockResolvedValue(createMockR2ObjectHead()),
+        };
         app.all('/media', c => handleR2(c, baseRoute));
 
         const response = await app.fetch(
@@ -2026,39 +1989,15 @@ describe('handleR2', () => {
         );
 
         expect(response.status).toBe(304);
+        expect(mockBucket.get).not.toHaveBeenCalled();
       });
 
-      it('withholds the range option on a non-GET method but keeps conditionals', async () => {
-        // Range is GET-only (RFC 9110 §14.2).
+      it('serves a full 200 for a HEAD carrying a Range header, from the metadata', async () => {
+        // Range is GET-only (RFC 9110 §14.2)
         const app = new Hono<AppEnv>();
         const mockBucket = {
-          get: vi
-            .fn<BucketGet>()
-            .mockResolvedValue(createMockR2Object('text content', 'text/plain')),
-        };
-        app.all('/media', c => handleR2(c, baseRoute));
-
-        await app.fetch(
-          new Request('http://localhost/media', {
-            method: 'HEAD',
-            headers: { Range: 'bytes=0-3', 'If-Match': '"abc123"' },
-          }),
-          { ENVIRONMENT: 'development', FILES_BUCKET: mockBucket as unknown as R2Bucket },
-        );
-
-        const options = mockBucket.get.mock.calls[0][1] as R2GetOptions;
-        expect(options.range).toBeUndefined();
-        expect((options.onlyIf as Headers).get('if-match')).toBe('"abc123"');
-      });
-
-      it('serves a full 200 for a HEAD carrying a Range header', async () => {
-        const app = new Hono<AppEnv>();
-        const mockBucket = {
-          get: vi
-            .fn<BucketGet>()
-            .mockResolvedValue(
-              createMockR2RangeObject('a'.repeat(1024), { offset: 0, length: 1024 }, 4096),
-            ),
+          get: vi.fn<BucketGet>(),
+          head: vi.fn<BucketHead>().mockResolvedValue(createMockR2ObjectHead('abc123', 4096)),
         };
         app.all('/media', c => handleR2(c, baseRoute));
 
@@ -2072,6 +2011,8 @@ describe('handleR2', () => {
 
         expect(response.status).toBe(200);
         expect(response.headers.get('Content-Range')).toBeNull();
+        expect(response.headers.get('Content-Length')).toBe('4096');
+        expect(mockBucket.get).not.toHaveBeenCalled();
       });
     });
 

@@ -2,6 +2,7 @@ import { getContentTypeFromKey, isCardEligibleFile, type ServablePreview } from 
 import type { Context } from 'hono';
 import type { AppEnv, Bindings, KVRouteConfig } from '../types';
 import { BUCKET_BINDINGS, isValidR2Bucket } from '../types';
+import { isR2InvalidRange, parseByteRange } from '../utils/byte-range';
 import { errorName } from '../utils/error-name';
 import { buildLinkPreviewDocument, routeServablePreview } from '../utils/link-preview';
 import { renderLinkPreviewHtml } from '../utils/link-preview-html';
@@ -61,8 +62,8 @@ export function fileMethodRefusal(method: string): Response {
 }
 
 /**
- * Request headers that make a GET conditional. Their presence routes the
- * request past the edge cache so R2 can evaluate the precondition itself.
+ * Request headers that make a request conditional. Their presence routes the
+ * request past the edge cache, so it is judged against the stored object.
  *
  * `If-Range` is deliberately NOT in this list: this list drives the cache
  * bypass, and If-Range alone changes nothing (RFC 9110 §13.1.5 — an If-Range
@@ -105,19 +106,15 @@ function splitEntityTagList(headerValue: string): string[] {
   return parts;
 }
 
-/**
- * Compare one entity-tag against an If-Match / If-None-Match value. The values
- * come from the client, so this decides the 412-versus-304 verdict (If-Range
- * takes one tag and is never split, v1.49.0).
- */
+/** Compare one entity-tag against the tags of an If-Match / If-None-Match value. */
 function etagListMatches(
-  headerValue: string,
+  tags: readonly string[],
   etag: string,
   comparison: 'strong' | 'weak',
 ): boolean {
   const targetIsWeak = etag.trim().startsWith('W/');
   const target = normalizeEntityTag(etag);
-  return splitEntityTagList(headerValue).some(raw => {
+  return tags.some(raw => {
     const candidate = raw.trim();
     if (candidate === '*') return true;
     // RFC 9110 §13.1.1: If-Match uses STRONG comparison — a weak tag on either
@@ -127,9 +124,52 @@ function etagListMatches(
   });
 }
 
+/**
+ * The entity-tags of an If-None-Match value, or `null` for a value that cannot
+ * be used. It reads as the Workers runtime's own parser does: reading stops at
+ * `*` and at anything that cannot start a tag; a comma inside a tag's quotes
+ * belongs to it (RFC 9110 §8.8.3); an unquoted value, an unclosed quote or two
+ * tags with no comma between them cannot be used.
+ */
+function readEntityTags(headerValue: string): string[] | null {
+  const element = /[ \t]*(?:(,)|(\*)|((?:W\/)?"[^"]*"))/y;
+  const tags: string[] = [];
+  let commaNeeded = false;
+  let end = 0;
+  for (let match = element.exec(headerValue); match; match = element.exec(headerValue)) {
+    end = element.lastIndex;
+    const [, comma, wildcard, tag] = match;
+    if (comma) {
+      commaNeeded = false;
+      continue;
+    }
+    if (commaNeeded) return null;
+    if (wildcard) return ['*'];
+    if (tag) tags.push(tag);
+    commaNeeded = true;
+  }
+  if (/^[ \t]*[W"]/.test(headerValue.slice(end))) return null;
+  return tags.length > 0 ? tags : null;
+}
+
 /** An IMF-fixdate, the one HTTP-date form a server sends (RFC 9110 §5.6.7). */
 const IMF_FIXDATE =
   /^(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun), \d{2} (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \d{4} \d{2}:\d{2}:\d{2} GMT$/;
+
+/** The two obsolete HTTP-date forms a recipient must still read (RFC 850, asctime). */
+const OBSOLETE_DATE =
+  /^(?:(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day, \d{2}-(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)-\d{2} \d{2}:\d{2}:\d{2} GMT|(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) [ \d]\d \d{2}:\d{2}:\d{2} \d{4})$/;
+
+/**
+ * The whole seconds of an HTTP-date, or NaN for a missing header or any other
+ * text: `Date.parse` alone reads `foo 2099` as a date, and a recipient must
+ * ignore a value that is not one (RFC 9110 §13.1.3, §13.1.4). An asctime date
+ * names no zone and is UTC, as the Workers runtime's own zone is.
+ */
+function httpDateSeconds(value: string | null): number {
+  if (value === null || !(IMF_FIXDATE.test(value) || OBSOLETE_DATE.test(value))) return Number.NaN;
+  return Math.floor(Date.parse(value) / 1000);
+}
 
 /**
  * Evaluate `If-Range` against the stored object (RFC 9110 §13.1.5).
@@ -165,90 +205,65 @@ export function ifRangeMatches(ifRange: string, object: R2Object): boolean {
   return IMF_FIXDATE.test(value) && value === object.uploaded.toUTCString();
 }
 
+/** How a GET or HEAD of a stored file is answered. */
+type FileAnswer =
+  | { status: 200 | 304 | 412 | 416 }
+  | { status: 206; offset: number; length: number };
+
+const WHOLE_FILE: FileAnswer = { status: 200 };
+
 /**
- * Decide whether a failed `onlyIf` is a 412 or a 304.
+ * The one reading of a request's preconditions and `Range` against the stored
+ * object, for GET and HEAD alike, in the order of RFC 9110 §13.2.2:
  *
- * R2 signals both the same way — an R2Object with no body — so re-evaluate the
- * request's own preconditions against the returned metadata. RFC 9110 §13.2.2
- * evaluates If-Match / If-Unmodified-Since first, and a failure there is a
- * 412 Precondition Failed; a failed If-None-Match / If-Modified-Since on a GET
- * is the 304 Not Modified cache-revalidation case.
+ *  1. If-Match (strong comparison), or If-Unmodified-Since only without it: 412.
+ *  2. If-None-Match (weak), or If-Modified-Since only without it: 304.
+ *  3. On a GET only (a Range is defined for no other method, §14.2), a
+ *     `Range`, unless an If-Range no longer matches: 206 for the slice, 416
+ *     when it selects no byte of the file (§15.5.17). One that is malformed,
+ *     names several ranges or uses another unit is ignored (§14.2): 200.
+ *
+ * A value that is not an HTTP-date is ignored. An If-None-Match that cannot be
+ * used (releases before v1.33.0 sent out the raw, unquoted tag, and clients
+ * echo it) is ignored too, with its date counterpart and the Range: the
+ * client's copy may be stale, so it gets the whole file. An If-Match is never
+ * ignored: an unquoted tag is compared as it is, and one that names another
+ * version is a 412, because its sender asked for that version or nothing.
  */
-function isStrongPreconditionFailure(requestHeaders: Headers, object: R2Object): boolean {
+function fileAnswer(request: Request, object: R2Object): FileAnswer {
+  const requestHeaders = request.headers;
+  // Whole seconds: HTTP-dates carry no milliseconds. No comparison with the NaN
+  // of a missing or malformed date holds
+  const uploaded = Math.floor(object.uploaded.getTime() / 1000);
+  const seconds = (name: string) => httpDateSeconds(requestHeaders.get(name));
+
   const ifMatch = requestHeaders.get('if-match');
-  if (ifMatch) {
-    // RFC 9110 §13.2.2 step 1: when If-Match is present its verdict is final
-    // — If-Unmodified-Since applies only when If-Match is ABSENT (step 2).
-    return !etagListMatches(ifMatch, object.httpEtag, 'strong');
-  }
-
-  const ifUnmodifiedSince = requestHeaders.get('if-unmodified-since');
-  if (ifUnmodifiedSince) {
-    const threshold = Date.parse(ifUnmodifiedSince);
-    // Second-granularity comparison: HTTP-dates carry no milliseconds.
-    if (
-      !Number.isNaN(threshold) &&
-      Math.floor(object.uploaded.getTime() / 1000) > threshold / 1000
-    ) {
-      return true;
+  if (ifMatch !== null) {
+    if (!etagListMatches(splitEntityTagList(ifMatch), object.httpEtag, 'strong')) {
+      return { status: 412 };
     }
+  } else if (uploaded > seconds('if-unmodified-since')) {
+    return { status: 412 };
   }
 
-  return false;
-}
-
-/**
- * The status of a bodiless R2 result (`onlyIf` not satisfied): 412 or 304.
- *
- * RFC 9110 §15.4.5: 304 is a cache-revalidation answer, defined for GET and
- * HEAD only. On any other method an unsatisfied precondition is a 412 —
- * returning 304 would tell a conditional writer its request succeeded against
- * an unchanged resource when nothing was evaluated for it. The method check at
- * the top of `handleR2` answers every other method before the R2 read, so the
- * method branch is the second line of defence: it keeps the rule (412, never
- * 304) if that check is ever moved or widened.
- */
-export function unmetPreconditionStatus(
-  method: string,
-  requestHeaders: Headers,
-  object: R2Object,
-): 304 | 412 {
-  const isSafeMethod = method === 'GET' || method === 'HEAD';
-  return !isSafeMethod || isStrongPreconditionFailure(requestHeaders, object) ? 412 : 304;
-}
-
-/**
- * Build the `Headers` handed to R2 as the `onlyIf` option.
- *
- * RFC 9110 §13.2.2 evaluates If-Match first and applies If-Unmodified-Since
- * ONLY when If-Match is absent. R2 is given a raw Headers object and its
- * precedence between the two is undocumented, so the subordinate validator is
- * dropped here rather than trusted. Only this copy is filtered — the raw
- * request headers still drive `range`, If-Range, and the 412-vs-304 decision.
- */
-function buildOnlyIfHeaders(requestHeaders: Headers): Headers {
-  if (!requestHeaders.has('if-match') || !requestHeaders.has('if-unmodified-since')) {
-    return requestHeaders;
+  const ifNoneMatch = requestHeaders.get('if-none-match');
+  if (ifNoneMatch !== null) {
+    const tags = readEntityTags(ifNoneMatch);
+    if (tags === null) return WHOLE_FILE;
+    if (etagListMatches(tags, object.httpEtag, 'weak')) return { status: 304 };
+  } else if (uploaded <= seconds('if-modified-since')) {
+    return { status: 304 };
   }
-  const filtered = new Headers(requestHeaders);
-  filtered.delete('if-unmodified-since');
-  return filtered;
-}
 
-/**
- * Validator headers carried by every bodiless response built from object
- * metadata (304 / 412), so a client can revalidate again without a full read.
- */
-function buildValidatorHeaders(object: R2Object, cacheControl?: string): Headers {
-  return new Headers({
-    // httpEtag, NOT etag: R2's `etag` is the raw unquoted hash, which is an
-    // invalid HTTP entity-tag. Emitting it made a conforming client echo an
-    // unquoted tag back in If-None-Match, and R2 rejects that outright
-    // ("Invalid ETag in if-none-match header") — a 500 on every revalidation.
-    ETag: object.httpEtag,
-    'Last-Modified': object.uploaded.toUTCString(),
-    'Cache-Control': cacheControl || 'public, max-age=3600',
-  });
+  const rangeHeader = requestHeaders.get('range');
+  if (rangeHeader === null || request.method !== 'GET') return WHOLE_FILE;
+  const ifRange = requestHeaders.get('if-range');
+  // An empty If-Range is there and matches nothing
+  if (ifRange !== null && !ifRangeMatches(ifRange, object)) return WHOLE_FILE;
+  const range = parseByteRange(rangeHeader, object.size);
+  if (range.kind === 'unsatisfiable') return { status: 416 };
+  if (range.kind === 'none') return WHOLE_FILE;
+  return { status: 206, offset: range.offset, length: range.length };
 }
 
 /**
@@ -256,7 +271,7 @@ function buildValidatorHeaders(object: R2Object, cacheControl?: string): Headers
  *
  * R2Range is a union — `{offset, length}`, `{offset}`, `{length}`, `{suffix}` —
  * and `size` is always the FULL object size, so a suffix range has to be
- * converted into an absolute offset before it can be put in a Content-Range.
+ * converted into an absolute offset before it can be compared.
  */
 function resolveRange(range: R2Range, size: number): { offset: number; length: number } {
   const parts = range as { offset?: number; length?: number; suffix?: number };
@@ -267,12 +282,84 @@ function resolveRange(range: R2Range, size: number): { offset: number; length: n
   }
 
   const offset = parts.offset ?? 0;
-  // Clamp to the bytes that actually remain: never let an over-long reported
-  // length reach Content-Length/Content-Range arithmetic (a Content-Length
-  // larger than the body hangs conforming clients on a truncated response).
+  // An over-long reported length is what remains of the file
   const remaining = Math.max(size - offset, 0);
   const length = Math.min(parts.length ?? remaining, remaining);
   return { offset, length };
+}
+
+/**
+ * Whether the bytes R2 opened are the ones `answer` sends, by the range R2 says
+ * it served (none: the whole file, as for a read with no `Range`).
+ */
+function opened(object: R2Object, answer: FileAnswer): boolean {
+  const { size, range } = object;
+  const served = range ? resolveRange(range, size) : { offset: 0, length: size };
+  const wanted = answer.status === 206 ? answer : { offset: 0, length: size };
+  return served.offset === wanted.offset && served.length === wanted.length;
+}
+
+/** A stored file, how it is answered, and its bytes when the answer has any. */
+interface FileRead {
+  object: R2Object;
+  answer: FileAnswer;
+  body?: ReadableStream | undefined;
+}
+
+const bodyOf = (object: R2Object) => (object as Partial<R2ObjectBody>).body;
+
+/**
+ * Read a file for a GET or HEAD and judge the request against what the read
+ * returned (`fileAnswer`); null when there is no file. `firstRead` hands R2 the
+ * request's headers, so an ordinary request, a range or a revalidation
+ * included, is that ONE read.
+ *
+ * R2 reads those headers in its own way, so its verdict is never the answer: a
+ * GET is read again when R2 opened no body, or other bytes, where the answer
+ * needs them (a stale If-Range; an If-Unmodified-Since that R2 declines but
+ * the RFC accepts). That read asks for exactly those bytes. If the object was
+ * replaced in between (its version differs), the request is judged again on
+ * one read of the new one, which is sent whole, never as a slice. So at most
+ * three R2 calls (a refused first read, its metadata, the bytes), and four when
+ * the object is replaced meanwhile.
+ */
+async function readFile(
+  bucket: R2Bucket,
+  key: string,
+  request: Request,
+  firstRead: () => Promise<R2Object | null>,
+): Promise<FileRead | null> {
+  const first = await firstRead();
+  if (!first) return null;
+  const answer = fileAnswer(request, first);
+  if (request.method === 'HEAD') return { object: first, answer };
+  const body = bodyOf(first);
+  const sendsFile = answer.status === 200 || answer.status === 206;
+  if (sendsFile && body && opened(first, answer)) return { object: first, answer, body };
+  await body?.cancel().catch(() => {});
+  if (!sendsFile) return { object: first, answer };
+
+  const slice =
+    answer.status === 206 ? { range: { offset: answer.offset, length: answer.length } } : undefined;
+  const second = await bucket.get(key, slice).catch((error: unknown) => {
+    // The slice fitted the object judged, so it was replaced by a shorter one
+    if (isR2InvalidRange(error)) return 'replaced' as const;
+    throw error;
+  });
+  if (!second) return null;
+  if (second !== 'replaced') {
+    if (second.version === first.version) return { object: second, answer, body: second.body };
+    await second.body.cancel().catch(() => {});
+  }
+
+  const now = await bucket.get(key);
+  if (!now) return null;
+  const again = fileAnswer(request, now);
+  if (again.status === 200 || again.status === 206) {
+    return { object: now, answer: WHOLE_FILE, body: now.body };
+  }
+  await now.body.cancel().catch(() => {});
+  return { object: now, answer: again };
 }
 
 /**
@@ -285,15 +372,15 @@ function resolveRange(range: R2Range, size: number): { offset: number; length: n
  * - Content-Disposition for downloads
  * - Path traversal protection
  * - Cloudflare Cache API integration for edge caching
- * - Range + conditional requests (206 / 304 / 412) served straight from R2
+ * - Range + conditional requests (206 / 304 / 412 / 416), judged by `fileAnswer`
+ * - A HEAD answered from the object's metadata, with the headers of a GET
  */
 export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promise<Response> {
   try {
     return await serveR2File(c, route);
   } catch (error) {
-    // A read that throws (an R2 fault on a plain read, the final
-    // unconditional read of the degrade ladder, the If-Range re-read, the
-    // edge cache) answers a fixed 500 in every environment: the global
+    // A read that throws (an R2 fault on a plain read, on the plainer read
+    // after refused options or on a second read, the edge cache) answers a fixed 500 in every environment: the global
     // onError adds the error's message on a development deployment, and an
     // R2 error's text can quote the object key, which a visitor on any
     // remainder of a wildcard route would then see. The log line names the
@@ -431,16 +518,9 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
   }
 
   const requestHeaders = c.req.raw.headers;
-  const method = c.req.method;
-  // Range is defined for GET only (RFC 9110 §14.2), so the `range` option is
-  // withheld on HEAD (the only other method that gets here); the conditional
-  // headers still apply to it. A Range header on a HEAD is ignored, but it
-  // still bypasses the edge cache.
-  const isGet = method === 'GET';
-  const hasRangeHeader = requestHeaders.has('range');
-  const rangeRequested = isGet && hasRangeHeader;
+  const isHead = c.req.method === 'HEAD';
+  const rangeRequested = requestHeaders.has('range');
   const conditionalRequested = PRECONDITION_HEADERS.some(header => requestHeaders.has(header));
-  const onlyIfHeaders = buildOnlyIfHeaders(requestHeaders);
 
   // Try the shared edge cache.
   //
@@ -453,7 +533,7 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
   // ignore Range and never produce a 304.
   const cache = caches.default;
   let cacheKey: Request | null = null;
-  if (!hasRangeHeader && !conditionalRequested && !skipCache) {
+  if (!rangeRequested && !conditionalRequested && !skipCache) {
     cacheKey = new Request(c.req.url, { method: 'GET' });
 
     const cachedResponse = await cache.match(cacheKey);
@@ -471,7 +551,10 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
         }),
       );
 
-      return new Response(cachedResponse.body, {
+      // The cache always answers with a body; a HEAD gives it back unread
+      if (isHead) await cachedResponse.body?.cancel().catch(() => {});
+
+      return new Response(isHead ? null : cachedResponse.body, {
         status: cachedResponse.status,
         headers,
       });
@@ -479,67 +562,41 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
   }
 
   // Cache MISS (or range/conditional bypass) - fetch from R2.
-  // Use sanitized key to prevent path traversal. The request's own headers are
-  // handed to R2 so it evaluates `Range` and the precondition headers itself.
-  let object: R2Object | null;
-  // Set when a degraded read discarded `onlyIf` entirely, so the strong
-  // preconditions can be re-evaluated in the handler afterwards.
-  let onlyIfDropped = false;
-  try {
-    object = await bucket.get(
-      validation.sanitizedKey,
-      isGet ? { onlyIf: onlyIfHeaders, range: requestHeaders } : { onlyIf: onlyIfHeaders },
-    );
-  } catch (error) {
-    // R2 throws on request options it cannot parse — a malformed or
-    // unsatisfiable Range, OR an invalid precondition validator. The latter is
-    // guaranteed real traffic on deploy day: earlier releases served the RAW
-    // unquoted etag, so every returning client echoes it back
-    // as `If-None-Match: <unquoted>` and R2 rejects it outright. RFC 9110
-    // §13.1/§14.2 let a recipient ignore a validator or Range it cannot use —
-    // degrade stepwise, never 500.
-    //
-    // The error is NOT inspected: R2 does not expose a stable machine-readable
-    // discriminator, so a transient fault reaching this branch is retried as a
-    // plainer read and only then surfaces. Limitation: with a MIXED validator
-    // set (one usable, one not) the ladder drops all of them together, which is
-    // why the strong preconditions are re-evaluated below.
-    if (!rangeRequested && !conditionalRequested) throw error;
-    console.warn(
-      JSON.stringify({
-        level: 'warn',
-        message:
-          'R2 read failed with request options present (malformed options or transient fault) — degrading to a plainer read',
-        ...logFields,
-        // Whether a Range header was sent (and whether it was used: GET
-        // only), never its text (v1.47.0): the header is the caller's own. An
-        // R2 error message can quote the rejected header back, so the error
-        // is logged by class only.
-        rangeSent: hasRangeHeader,
-        rangeRequested,
-        errorName: errorName(error),
-      }),
-    );
+  // Use sanitized key to prevent path traversal. A GET hands R2 the request's
+  // own headers, so that a slice or a 304 is one read; a HEAD never opens the
+  // body. `readFile` judges what comes back, for both.
+  const key = validation.sanitizedKey;
+  const read = await readFile(bucket, key, c.req.raw, async () => {
+    if (isHead) return bucket.head(key);
     try {
-      if (conditionalRequested && !rangeRequested) {
-        // No Range was sent, so the precondition set is the only thing R2 can
-        // have choked on — drop it.
-        onlyIfDropped = true;
-        object = await bucket.get(validation.sanitizedKey);
-      } else {
-        // Drop the Range first and keep the preconditions: they may be fine.
-        object = await bucket.get(validation.sanitizedKey, { onlyIf: onlyIfHeaders });
-      }
-    } catch {
-      // The precondition validator was (also) the unusable option — ignore it
-      // and serve the full object. A genuine R2 outage still surfaces: this
-      // final unconditional read is deliberately left unwrapped.
-      onlyIfDropped = true;
-      object = await bucket.get(validation.sanitizedKey);
+      return await bucket.get(key, { onlyIf: requestHeaders, range: requestHeaders });
+    } catch (error) {
+      // R2 throws on request options it cannot use: a Range outside the file,
+      // or an entity-tag it cannot parse (releases before v1.33.0 served the
+      // RAW unquoted etag, and clients echo it). Read again without them. After
+      // a Range the metadata alone is read: a 416 needs only the size, and
+      // `readFile` opens what any other answer needs. The error is not
+      // inspected (R2 offers no stable discriminator), so a transient fault is
+      // retried as a plainer read too; a genuine outage still surfaces, because
+      // this read is deliberately left unwrapped.
+      if (!rangeRequested && !conditionalRequested) throw error;
+      console.warn(
+        JSON.stringify({
+          level: 'warn',
+          message: 'R2 rejected request options — degrading to a plainer read',
+          ...logFields,
+          // Whether a Range was sent, never its text (v1.47.0): the header is
+          // the caller's own. An R2 error message can quote a rejected header
+          // back, so the error is logged by class only.
+          rangeRequested,
+          errorName: errorName(error),
+        }),
+      );
+      return rangeRequested ? bucket.head(key) : bucket.get(key);
     }
-  }
+  });
 
-  if (!object) {
+  if (!read) {
     // RFC 9110 §13.1.1: If-Match against a representation that does not exist
     // is a precondition FAILURE, not a miss — including `If-Match: *`. A 404
     // here would tell a conditional writer "no such object" when the honest
@@ -552,80 +609,26 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
     return c.json({ error: 'File not found' }, 404);
   }
 
-  // A bodiless R2Object means `onlyIf` was not satisfied: R2 declined to read
-  // the body. Which status that maps to depends on WHICH precondition failed.
-  let objectBody = (object as R2ObjectBody).body as ReadableStream | undefined;
-  if (!objectBody) {
-    return new Response(null, {
-      status: unmetPreconditionStatus(method, requestHeaders, object),
-      headers: buildValidatorHeaders(object, route.cacheControl),
-    });
-  }
+  const { object, answer, body: objectBody } = read;
 
-  // Precondition restoration after a degraded read — deliberately strict; the
-  // obvious implementation fails open here.
-  //
-  // The ladder above may have discarded `onlyIf` because ONE validator in the
-  // set was unusable. That silently converts a failing `If-Match` into a full
-  // 200: the caller believes it read the representation it pinned, when it read
-  // whatever is there now. Re-evaluate the STRONG preconditions against the
-  // metadata we did get back and fail closed. The weak validators
-  // (If-None-Match / If-Modified-Since) are deliberately not restored — losing
-  // them only costs a 304 optimisation, and a 200 is always a correct answer to
-  // a conditional GET.
-  if (
-    onlyIfDropped &&
-    (requestHeaders.has('if-match') || requestHeaders.has('if-unmodified-since')) &&
-    isStrongPreconditionFailure(requestHeaders, object)
-  ) {
-    await objectBody.cancel().catch(() => {});
-    return new Response(null, {
-      status: 412,
-      headers: buildValidatorHeaders(object, route.cacheControl),
+  // A precondition that failed (412, 304) or a Range outside the file (416):
+  // the validators and no body, so a client can revalidate without a full read
+  if (answer.status !== 200 && answer.status !== 206) {
+    const bodilessHeaders = new Headers({
+      // httpEtag, NOT etag: R2's `etag` is the raw unquoted hash, which is an
+      // invalid HTTP entity-tag, and a client echoes what it was sent.
+      ETag: object.httpEtag,
+      'Last-Modified': object.uploaded.toUTCString(),
+      // A 412 or 416 is about this request's own headers only, so it is never
+      // stored. A 304 renews the stored file
+      'Cache-Control':
+        answer.status === 304 ? route.cacheControl || 'public, max-age=3600' : 'no-store',
     });
-  }
-
-  // If-Range (RFC 9110 §13.1.5): a validator that no longer matches means the
-  // client's cached copy is stale, so its byte offsets are meaningless — the
-  // Range MUST be ignored and the whole representation served. R2's
-  // Headers-shaped `range` option parses only `Range`, so If-Range is not part
-  // of R2's conditional model and the sliced read has to be discarded and the
-  // object re-read in full. Only one strong tag or the exact Last-Modified
-  // date matches (see ifRangeMatches); any other value sends the whole object.
-  //
-  // The re-read KEEPS `onlyIf`: a concurrent overwrite between the two reads
-  // would otherwise let this serve a representation that the caller's passing
-  // If-Match never validated. A bodiless result therefore falls through to the
-  // vanished-object branch and 404s — deliberate fail-closed. Losing the race
-  // costs one retry; serving the wrong bytes to a conditional reader does not
-  // announce itself.
-  const ifRange = requestHeaders.get('if-range');
-  // Present, even empty: an empty If-Range matches nothing, so the whole
-  // object is sent, as on the storage download
-  if (ifRange !== null && object.range && !ifRangeMatches(ifRange, object)) {
-    const fullObject = await bucket.get(validation.sanitizedKey, { onlyIf: onlyIfHeaders });
-    const fullBody = (fullObject as R2ObjectBody | null)?.body;
-    if (fullObject && fullBody) {
-      await objectBody.cancel().catch(() => {});
-      object = fullObject;
-      objectBody = fullBody;
-    } else {
-      // The object vanished, or was overwritten into something the caller's
-      // preconditions no longer match, between the two reads. The client's
-      // validator is known-stale, so a 206 built from the old slice would be
-      // spliced into a stale local copy — silent file corruption. RFC 9110
-      // §13.1.5 says the Range must be ignored on a validator mismatch; with
-      // nothing left to serve in full, fail closed as not-found.
-      await objectBody.cancel().catch(() => {});
-      console.warn(
-        JSON.stringify({
-          level: 'warn',
-          message: 'R2 If-Range full re-read missed — object vanished, returning 404',
-          ...logFields,
-        }),
-      );
-      return c.json({ error: 'File not found' }, 404);
+    if (answer.status === 416) {
+      bodilessHeaders.set('Accept-Ranges', 'bytes');
+      bodilessHeaders.set('Content-Range', `bytes */${object.size}`);
     }
+    return new Response(null, { status: answer.status, headers: bodilessHeaders });
   }
 
   // Determine content type
@@ -634,27 +637,9 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
     getContentTypeFromKey(validation.sanitizedKey) ||
     'application/octet-stream';
 
-  // A satisfied range makes this a 206. `object.size` stays the FULL object
-  // size — only the body and Content-Length shrink to the served slice.
-  const servedRange =
-    rangeRequested && object.range ? resolveRange(object.range, object.size) : null;
-
-  // A zero-length satisfied range would render as `bytes N-(N-1)/N`, which is
-  // not a valid Content-Range and which some clients read as a negative length.
-  // R2 normally throws on an unsatisfiable range long before this (that path
-  // degrades to a full 200 above), so this is a guard against a shape R2 is not
-  // expected to produce rather than an observed case — but the invalid header
-  // is worse than an honest 416.
-  if (servedRange && servedRange.length === 0) {
-    await objectBody.cancel().catch(() => {});
-    return new Response(null, {
-      status: 416,
-      headers: {
-        'Content-Range': `bytes */${object.size}`,
-        'Accept-Ranges': 'bytes',
-      },
-    });
-  }
+  // A slice makes this a 206. `object.size` stays the FULL object size — only
+  // the body and Content-Length shrink to the served slice.
+  const servedRange = answer.status === 206 ? answer : null;
 
   // Build headers
   const headers = new Headers({
@@ -681,11 +666,12 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
     headers.set('Content-Disposition', `attachment; filename="${filename}"`);
   }
 
-  // Streamed straight to the client with no cache write: any partial response.
-  // A 206 must never enter caches.default — the entry is keyed on URL alone,
-  // so one client's byte range would be replayed to every subsequent requester
-  // as if it were the whole object.
-  if (!cacheKey || servedRange) {
+  // Sent straight to the client with no cache write: any partial response and
+  // any HEAD. A 206 must never enter caches.default — the entry is keyed on URL
+  // alone, so one client's byte range would be replayed to every subsequent
+  // requester as if it were the whole object. A HEAD has no body here: stored,
+  // it would answer later GETs with an empty file.
+  if (!cacheKey || servedRange || !objectBody) {
     console.log(
       JSON.stringify({
         level: 'info',
@@ -694,7 +680,7 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
         status: servedRange ? 206 : 200,
       }),
     );
-    return new Response(objectBody, { headers, status: servedRange ? 206 : 200 });
+    return new Response(objectBody ?? null, { headers, status: servedRange ? 206 : 200 });
   }
 
   // Stream the body using tee() to avoid buffering entire file in memory

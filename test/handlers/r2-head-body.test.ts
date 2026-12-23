@@ -1,13 +1,14 @@
 /**
  * A HEAD request for a file leaves no body open (v1.51.6).
  *
- * `handleR2` answers a HEAD with the headers of a GET, from a stored body it
- * opened (the edge cache's or R2's). Hono sends the headers only, and since
- * 4.13.28 cancels that body; before, it was dropped without a word, so the
- * stream behind it stayed open. The body here never ends by itself, so only a
- * cancel closes it.
+ * A file route answers a HEAD from R2's metadata, or from the edge cache, whose
+ * body it gives back unread. Every other route runs its GET handler: Hono sends
+ * the headers only, and since 4.13.28 cancels the body; before, the stream
+ * behind it stayed open. The body here never ends by itself, so only a cancel
+ * closes it.
  */
 import { env } from 'cloudflare:test';
+import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Bindings } from '../../src/types';
 import {
@@ -77,22 +78,11 @@ describe('a HEAD request for a file leaves no body open', { timeout: 30_000 }, (
     expect(get).not.toHaveBeenCalled();
   });
 
-  it('cancels the body R2 opened when the cache is bypassed', async () => {
+  it('cancels a body that any other GET handler opened', async () => {
     const { body, cancelled } = openBody();
-    const get = vi.fn<BucketGet>(async () => ({
-      key: 'file.txt',
-      size: 10,
-      etag: 'x',
-      httpEtag: '"x"',
-      uploaded: new Date('2026-01-01T00:00:00Z'),
-      httpMetadata: { contentType: 'text/plain' },
-      body,
-    }));
-    const response = await head(get, { 'If-None-Match': '"other"' });
-    expect(response.status).toBe(200);
-    expect(response.headers.get('ETag')).toBe('"x"');
+    const app = new Hono().get('/stream', () => new Response(body));
+    const response = await app.request('/stream', { method: 'HEAD' });
     expect(response.body).toBeNull();
-    expect(get).toHaveBeenCalledOnce();
     expect(cancelled).toHaveBeenCalledOnce();
   });
 });
