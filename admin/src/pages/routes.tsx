@@ -1,4 +1,5 @@
 import {
+  automaticCardsOn,
   getContentTypeFromKey,
   LINK_NAMING_HINT,
   linkNamingIssues,
@@ -935,6 +936,7 @@ function RouteForm(props: RouteFormProps) {
               onChange={patch => setFormData(current => ({ ...current, ...patch }))}
               errors={previewErrors}
               fileIsImage={previewFileIsImage(formData, storedContentType)}
+              automatic={automaticCardsOn(previewHost)}
               card={previewCardDecision}
               maker={{
                 // Only a target the storage API would read, as the live card;

@@ -74,6 +74,7 @@ const migrate = (oldPath: string, newPath: string, body?: Record<string, unknown
     `/routes/migrate?domain=${DOMAIN}&oldPath=${encodeURIComponent(oldPath)}&newPath=${encodeURIComponent(newPath)}`,
     body,
   );
+const readBriefing = () => call('GET', `/routes?domain=${DOMAIN}&path=/briefing`);
 const seed = (routes: unknown[]) => call('POST', `/routes/seed?domain=${DOMAIN}`, { routes });
 const stored = async (path: string, domain = DOMAIN) => {
   const text = await env.ROUTES.get(`${domain}:${path}`);
@@ -402,6 +403,90 @@ describe('link-preview fields through the Admin API (v1.48.0)', () => {
       // With the title cleared in the same move, it goes through
       expect((await migrate('/briefing-moved', '/docs/*', { previewTitle: '' })).status).toBe(200);
       expect(await stored('/docs/*')).not.toHaveProperty('previewTitle');
+    });
+  });
+
+  describe('the choice of no card (previewMode)', () => {
+    const TITLED = { previewTitle: 'Mine', previewDescription: 'Text' };
+    const NONE = 'previewMode none means no card';
+
+    it('is stored on create, alone; an empty value is no choice', async () => {
+      const made = await create(fileRoute({ previewMode: 'none' }));
+      expect(made).toMatchObject({ status: 201, body: { data: { previewMode: 'none' } } });
+      expect(await stored('/briefing')).toMatchObject({ previewMode: 'none' });
+      expect((await create(fileRoute({ path: '/other', previewMode: '' }))).status).toBe(201);
+      expect(await stored('/other')).not.toHaveProperty('previewMode');
+    });
+
+    it('refuses another value, and details beside it', async () => {
+      expect((await create(fileRoute({ previewMode: 'automatic' }))).status).toBe(400);
+      const both = await create(fileRoute({ previewMode: 'none', ...TITLED }));
+      expect(both.status).toBe(400);
+      expect(both.body.error).toContain(NONE);
+      expect(await stored('/briefing')).toBeNull();
+    });
+
+    it('needs the details of a titled link cleared in the same request', async () => {
+      await create(fileRoute(TITLED));
+      const refused = await update('/briefing', { previewMode: 'none' });
+      expect(refused.status).toBe(400);
+      expect(refused.body.error).toContain(NONE);
+      expect(await stored('/briefing')).toMatchObject(TITLED);
+      expect((await update('/briefing', { previewMode: 'none', previewTitle: '' })).status).toBe(
+        200,
+      );
+      const after = await stored('/briefing');
+      expect(after).toMatchObject({ previewMode: 'none' });
+      expect(after).not.toHaveProperty('previewTitle');
+      expect(after).not.toHaveProperty('previewDescription');
+    });
+
+    it('stays when another field or an empty title is written, and goes with an empty value', async () => {
+      await create(fileRoute({ previewMode: 'none' }));
+      await update('/briefing', { cacheControl: 'no-store' });
+      await update('/briefing', { previewTitle: '' });
+      expect(await stored('/briefing')).toMatchObject({ previewMode: 'none' });
+      expect((await update('/briefing', { previewMode: '' })).status).toBe(200);
+      expect(await stored('/briefing')).not.toHaveProperty('previewMode');
+    });
+
+    it('goes when a title is written without a mode: a client that cannot send it is not stuck', async () => {
+      await create(fileRoute({ previewMode: 'none' }));
+      expect((await update('/briefing', { previewTitle: 'Mine' })).status).toBe(200);
+      const after = await stored('/briefing');
+      expect(after).toMatchObject({ previewTitle: 'Mine' });
+      expect(after).not.toHaveProperty('previewMode');
+      // Both in one request contradict each other
+      const both = await update('/briefing', { previewTitle: 'Mine', previewMode: 'none' });
+      expect(both.status).toBe(400);
+    });
+
+    it('never holds a link back: another type, a wildcard path, a move, a transfer', async () => {
+      await create(fileRoute({ previewMode: 'none' }));
+      const target = 'https://example.org/';
+      expect((await update('/briefing', { type: 'redirect', target })).status).toBe(200);
+      await create(fileRoute({ path: '/moves', previewMode: 'none' }));
+      expect((await migrate('/moves', '/moved')).status).toBe(200);
+      expect(await stored('/moved')).toMatchObject({ previewMode: 'none' });
+      expect((await migrate('/moved', '/all/*')).status).toBe(200);
+    });
+
+    it('is seeded, and read by type only', async () => {
+      expect((await seed([fileRoute({ previewMode: 'none' })])).status).toBe(200);
+      expect(await stored('/briefing')).toMatchObject({ previewMode: 'none' });
+      const put = (previewMode: unknown) =>
+        env.ROUTES.put(
+          `${DOMAIN}:/briefing`,
+          JSON.stringify({ ...fileRoute(), createdAt: 1, updatedAt: 1, previewMode }),
+        );
+      // Of another version: still a readable link
+      await put('picture');
+      expect(await readBriefing()).toMatchObject({
+        status: 200,
+        body: { data: { previewMode: 'picture' } },
+      });
+      await put(3);
+      expect((await readBriefing()).status).toBe(409);
     });
   });
 

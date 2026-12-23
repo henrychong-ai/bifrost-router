@@ -552,7 +552,7 @@ The message reads `New feedback F-12: bug, P3 - Routine. Triage it on the dashbo
 
 ### Optional: Link previews for file routes
 
-A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Since v1.48.0 a route can carry preview details, and recognised link-preview fetchers (Facebook and WhatsApp, Signal, iMessage, LinkedIn, X, Slack, Discord, Telegram, Teams, Bluesky, Mastodon, Google Messages, Iframely, Embedly, Pinterest, Snapchat) get a small `no-store`, `noindex` HTML document of Open Graph and Twitter Card tags instead of the file. People, browser navigations, search engines, AI crawlers and `curl` get the file exactly as before, and a preview fetch is never counted as a download.
+A link to a file route (`r2`) shared in a chat app normally shows a bare URL. Since v1.48.0 a route can carry preview details, and recognised link-preview fetchers (Facebook and WhatsApp, Signal, iMessage, LinkedIn, X, Slack, Discord, Telegram, Teams, Bluesky, Mastodon, Google Messages, Iframely, Embedly, Pinterest, Snapchat) get a small `no-store`, `noindex` HTML document of Open Graph and Twitter Card tags instead of the file. People, browser navigations, search engines, AI crawlers and `curl` get the file exactly as before, and no request of such a fetcher is counted as a download, also when it gets the file.
 
 It changes nothing until you act: a route gets a card only once it has a `previewTitle`, and with the template's empty configuration no route can name an image, so a card is text only.
 
@@ -562,6 +562,8 @@ It changes nothing until you act: a route gets a card only once it has a `previe
 4. **A default image per domain (optional).** `PREVIEW_DEFAULT_IMAGES` in the same file names the image a titled route with no image of its own shows on that domain: `{ bucket, key, width, height }`, a JPEG or PNG in a preview image bucket, with its real pixel size (nothing measures it at serve time). Every domain ships `null`. An entry a route could not serve (a bucket with no custom domain, an invalid key, a size out of range) is skipped, never served.
 5. **Video (optional).** For an MP4 or WebM file, `previewVideoWidth` and `previewVideoHeight` add playback tags that point at the file's custom-domain address.
 
+6. **Automatic cards (optional, off).** Name a domain in `AUTOMATIC_CARD_DOMAINS` (`shared/src/automatic-card.ts`) and every link on it that serves one PDF or one film, and has no `previewTitle`, gets a card by itself: a title read from the link's address (`/brochures/garden-tools` gives "Garden tools") and the domain's default image, so step 4 is needed first. **This shows words of your links' addresses in chat apps, for all such links on the domain at once, old ones too**: leave out a domain whose addresses are not meant to be read. An address that says nothing sure, such as `/d/a7f3k9`, gives only "Document". The card never says where the file is stored. Wildcard and disabled links have none, and some apps go on getting the file itself so that they can show or play it (Telegram, and Discord and Slack for films). For one link without a card choose "No card" in the route dialog or send `previewMode: "none"`. How names are written (`KNOWN_WORDS`) and the language codes are in `shared/src/automatic-title.ts`. Rebuild `shared`, and redeploy the Worker and the dashboard.
+
 A test (`shared/src/link-preview.test.ts`) fails until every supported domain is classified in both maps, so a new domain cannot ship undecided.
 
 **Films in the dashboard (v1.49.0).** The dashboard's nginx (and `pnpm dev`) lets exactly one request through without its dashboard header: a same-origin `<video>` GET or HEAD of the storage download carrying only `?media=<signed token>`; the Worker checks the token again behind the admin key. The page policy gains `media-src 'self'`, and the Worker's Cloudflare logs drop query strings (`redact_query_string`). Deploy the Worker before the dashboard. MP4 and WebM films play in Chrome's engine and MP4 films in Safari's (a headless WebKit build); WebM in Safari and every film in Firefox are unverified.
@@ -570,7 +572,7 @@ A test (`shared/src/link-preview.test.ts`) fails until every supported domain is
 
 **Images in use are protected.** An object a route (or a domain default) shows as its preview image cannot be replaced, deleted, renamed or moved through the API, the dashboard or MCP: the answer is 409 `STORE_PREVIEW_IMAGE_IN_USE`, naming the routes and domains that use it. To change a card's image, upload the new one under a new key and point the route at it. A change made directly in Cloudflare cannot be refused; with the optional R2 event audit on, its audit row records whether a route uses the object and whether the route's stored size still matches.
 
-**Limits.** The fetcher's user agent can be spoofed; the document only repeats what you wrote for the card. Cloudflare edge rules in front of the Worker apply to fetchers as to anyone. Platforms cache cards on their side: after changing a card, use the platform's own refresh tool where it has one.
+**Limits.** The fetcher's user agent can be spoofed; the document only repeats what you wrote for the card, or for an automatic one the link's own address. Cloudflare edge rules in front of the Worker apply to fetchers as to anyone. Platforms cache cards on their side: after changing a card, use the platform's own refresh tool where it has one.
 
 ## Usage
 
@@ -756,9 +758,10 @@ development shadow stream enabled beyond short-lived testing.
   bucket?: string;        // R2 bucket name (default: "files")
   cacheControl?: string;  // Cache-Control header
   enabled?: boolean;      // Enable/disable (default: true)
+  previewMode?: "none";   // no link-preview card; '' clears it
   // Link preview (v1.48.0; r2 routes that serve one file). See
   // "Optional: Link previews for file routes"
-  previewTitle?: string;        // up to 120 characters; '' clears every preview field
+  previewTitle?: string;        // up to 120 characters; '' clears every preview field but previewMode
   previewDescription?: string;  // up to 240 characters
   previewImageBucket?: string;  // a bucket with an R2 custom domain
   previewImageKey?: string;     // a JPEG or PNG of at most 600,000 bytes

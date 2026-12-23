@@ -1,8 +1,11 @@
 import {
+  type AutomaticCardKind,
+  automaticPreview,
   dropOrphanPreviewImageSize,
   isCardEligibleFile,
   isServableR2Key,
   isWildcardRoutePath,
+  normalizeRoutePath,
   PREVIEW_DEFAULT_IMAGES,
   type PreviewCard,
   type PreviewDefaultImages,
@@ -37,6 +40,9 @@ import {
  *     the record the save would leave stored (`previewRecordIfSaved`).
  *  5. `previewCard` builds the card: the route's own image, else the
  *     domain's default (`PREVIEW_DEFAULT_IMAGES`), else text only.
+ *
+ * Without a title a PDF or a film can have the automatic card
+ * (`automaticPreview`), and with the mode `none` no file has one.
  */
 
 /**
@@ -45,9 +51,17 @@ import {
  * from its bucket and refuses unless it exists and is a JPEG or PNG within
  * the size and pixel limits. `provisional`: the route's file has not been
  * confirmed to exist, and a fetcher gets the card only if it does.
+ * `automatic`: nobody wrote this card; the kind of file it is made for, on which
+ * depends which apps show the file instead.
  */
 export type LivePreviewCard =
-  | { send: true; card: PreviewCard; imageCheckedOnSave: boolean; provisional: boolean }
+  | {
+      send: true;
+      card: PreviewCard;
+      imageCheckedOnSave: boolean;
+      provisional: boolean;
+      automatic?: AutomaticCardKind;
+    }
   | { send: false; reason: string };
 
 /**
@@ -76,6 +90,7 @@ export function previewFileStatus(read: {
   return status === 404 ? 'missing' : 'unconfirmed';
 }
 
+export const NO_CARD_CHOSEN = 'You chose no card: apps get the bare file';
 export const NO_CARD_DISABLED = 'This route is turned off: a disabled link serves nothing';
 export const NO_CARD_FILE_MISSING =
   'The file was not found in its bucket when the dialog last checked it: a link to a missing file has no card';
@@ -231,11 +246,31 @@ export function livePreviewCard({
   }
   if (fileStatus === 'missing') return { send: false, reason: NO_CARD_FILE_MISSING };
 
+  if (current.previewMode === 'none') return { send: false, reason: NO_CARD_CHOSEN };
+
+  const provisional = fileStatus !== 'found';
   const errors = previewFormErrors(opened, current, true);
   const fieldError = errors.title ?? errors.image ?? errors.videoWidth ?? errors.videoHeight;
   if (fieldError) return { send: false, reason: fieldError };
 
   const { record, imageMeasuredOnSave } = previewRecordIfSaved(opened, current, stored);
+  const writtenTitle = record['previewTitle'];
+  const automatic = automaticPreview(
+    {
+      type: route.type,
+      // The title is read from the path as it is stored
+      path: normalizeRoutePath(path),
+      previewTitle: typeof writtenTitle === 'string' ? writtenTitle : undefined,
+      previewMode: current.previewMode,
+    },
+    host,
+    contentType,
+    defaults,
+  );
+  if (automatic) {
+    const card = previewCard(automatic, host, defaults);
+    return { send: true, card, imageCheckedOnSave: false, provisional, automatic: automatic.kind };
+  }
   const servable = servablePreview(record, isServableR2Key);
   if (!servable) {
     const title = record['previewTitle'];
@@ -252,7 +287,7 @@ export function livePreviewCard({
     send: true,
     card,
     imageCheckedOnSave: imageMeasuredOnSave && card.imageSource === 'route',
-    provisional: fileStatus !== 'found',
+    provisional,
   };
 }
 

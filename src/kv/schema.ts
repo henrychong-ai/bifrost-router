@@ -4,6 +4,7 @@ import {
   NewRoutePathSchema,
   previewCreateVideoShape,
   previewInputShape,
+  previewModeShape,
   previewUpdateVideoShape,
   RouteCacheControlSchema,
   RouteHostHeaderSchema,
@@ -131,6 +132,7 @@ export const RouteConfigSchema = z.object({
   // custom domain, a video size; the image's pixel size is never accepted
   // (the Worker reads it from the image). Sanitised and checked against the
   // preview rules by the write paths (`normalizeNewPreview`, `previewRuleError`)
+  ...previewModeShape,
   ...previewInputShape,
   ...previewCreateVideoShape,
 });

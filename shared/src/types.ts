@@ -5,7 +5,7 @@
  * Cloudflare-specific bindings for use in API clients such as the MCP server.
  */
 
-import type { RoutePreviewFields } from './link-preview.js';
+import type { PreviewMode, RoutePreviewFields } from './link-preview.js';
 
 // =============================================================================
 // R2 Bucket Configuration
@@ -236,6 +236,7 @@ export interface CreateRouteInput {
   bucket?: R2BucketName | undefined;
   enabled?: boolean | undefined;
   /** Link-preview fields (v1.48.0); the image's pixel size is read by the Worker. */
+  previewMode?: '' | PreviewMode | undefined;
   previewTitle?: string | undefined;
   previewDescription?: string | undefined;
   previewImageBucket?: string | undefined;
@@ -263,6 +264,8 @@ export interface UpdateRouteInput {
    * an empty description, image bucket or key clears that part, and null
    * clears a video size.
    */
+  /** `none`: no card; '' goes back to an automatic one, where the operator turned it on */
+  previewMode?: '' | PreviewMode | undefined;
   previewTitle?: string | undefined;
   previewDescription?: string | undefined;
   previewImageBucket?: string | undefined;

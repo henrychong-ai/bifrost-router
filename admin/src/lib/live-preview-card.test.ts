@@ -19,6 +19,7 @@ import { describe, expect, it } from 'vitest';
 import {
   type LivePreviewCard,
   livePreviewCard,
+  NO_CARD_CHOSEN,
   NO_CARD_DESCRIPTION_UNSERVABLE,
   NO_CARD_DISABLED,
   NO_CARD_FILE_MISSING,
@@ -32,7 +33,7 @@ import {
   previewFileStatus,
   previewRecordIfSaved,
 } from './live-preview-card';
-import { usePreviewBuckets } from './preview-buckets.fixture';
+import { useAutomaticCards, usePreviewBuckets } from './preview-buckets.fixture';
 import {
   NEW_ROUTE_FORM_VALUES,
   PREVIEW_IMAGE_INCOMPLETE,
@@ -43,6 +44,7 @@ import {
 import type { Route } from './schemas';
 
 usePreviewBuckets();
+const turnOn = useAutomaticCards();
 
 const HOST = 'links.example.com';
 const DEFAULT = { bucket: 'assets', key: 'previews/default.png', width: 1200, height: 630 };
@@ -413,4 +415,70 @@ describe('the live card agrees with the Worker for an unchanged stored route', (
       expect(live.send ? live.card : null).toEqual(worker);
     });
   }
+});
+
+const live = (change: Partial<RouteFormValues> = {}, more: object = {}) =>
+  livePreviewCard({
+    opened: blankFile(),
+    current: { ...blankFile(), ...change },
+    path: '/Brochures/Garden%20Tools',
+    stored: undefined,
+    host: HOST,
+    storedContentType: 'application/pdf',
+    fileStatus: 'found',
+    defaults: DEFAULTS,
+    ...more,
+  });
+
+describe('livePreviewCard: the automatic card', () => {
+  const none = { send: false, reason: PREVIEW_TITLE_NEEDED };
+  it('shows on a named domain only, with the title of the path as it is stored', () => {
+    expect(live()).toEqual(none);
+    turnOn(HOST);
+    expect(live()).toMatchObject({
+      send: true,
+      automatic: 'document',
+      provisional: false,
+      imageCheckedOnSave: false,
+      card: { title: 'Garden tools', imageSource: 'default' },
+    });
+    expect(live({}, { storedContentType: 'video/mp4' })).toMatchObject({ automatic: 'film' });
+    expect(live({}, { fileStatus: 'unconfirmed' })).toMatchObject({ provisional: true });
+  });
+
+  it('gives way to a typed title, and to the choice of no card', () => {
+    turnOn(HOST);
+    const written = live({ previewTitle: 'Mine' });
+    expect(written).toMatchObject({ send: true, card: { title: 'Mine' } });
+    expect(written).not.toHaveProperty('automatic');
+    expect(live({ previewMode: 'none' })).toEqual({ send: false, reason: NO_CARD_CHOSEN });
+    // Whatever else is typed: the save clears it
+    expect(live({ previewMode: 'none', previewDescription: 'x' })).toEqual({
+      send: false,
+      reason: NO_CARD_CHOSEN,
+    });
+  });
+
+  it('is what a save that clears the title leaves', () => {
+    turnOn(HOST);
+    const route = stored();
+    const opened = routeFormValues(route);
+    expect(
+      live({ ...opened, previewTitle: '' }, { opened, stored: route, path: route.path }),
+    ).toMatchObject({ send: true, automatic: 'document', card: { title: 'Report' } });
+  });
+
+  it.each([
+    ['another type of file', {}, { storedContentType: 'application/zip' }],
+    ['no default image', {}, { defaults: {} }],
+    ['a stored mode of another version', { previewMode: 'picture' }, {}],
+  ])('has none: %s', (_why, change, more) => {
+    turnOn(HOST);
+    expect(live(change, more)).toEqual(none);
+  });
+
+  it('says first what holds the save', () => {
+    turnOn(HOST);
+    expect(live({ previewDescription: 'No title' })).toEqual(none);
+  });
 });

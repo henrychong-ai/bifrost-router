@@ -5,6 +5,7 @@ import {
   isWildcardRoutePath,
   normalizeRoutePath,
   PREVIEW_VIDEO_DIMENSION_MAX,
+  type PreviewMode,
   sanitizePreviewDescription,
   sanitizePreviewTitle,
   storedContentTypeOf,
@@ -32,6 +33,8 @@ export interface RouteFormValues {
   /** An R2 bucket, or a stored one no write accepts. */
   bucket: string;
   enabled: boolean;
+  /** `none`: no link-preview card; '' is the usual one, or an automatic one */
+  previewMode: string;
   /** Link preview (v1.48.0, r2 routes): '' means none; the video size as typed */
   previewTitle: string;
   previewDescription: string;
@@ -63,6 +66,7 @@ export const NEW_ROUTE_FORM_VALUES: RouteFormValues = {
   forceDownload: false,
   bucket: 'files',
   enabled: true,
+  previewMode: '',
   previewTitle: '',
   previewDescription: '',
   previewImageBucket: '',
@@ -87,6 +91,7 @@ export function routeFormValues(route: Route): RouteFormValues {
     forceDownload: route.forceDownload ?? false,
     bucket: route.bucket ?? 'files',
     enabled: route.enabled ?? true,
+    previewMode: route.previewMode ?? '',
     previewTitle: route.previewTitle ?? '',
     previewDescription: route.previewDescription ?? '',
     previewImageBucket: route.previewImageBucket ?? '',
@@ -198,14 +203,15 @@ const NO_PREVIEW_ERRORS: PreviewFieldErrors = {
  * needs its bucket and its key, or neither; the video size its width and
  * height, or neither, each a whole number from 1 to the limit. `allowed` is
  * {@link formAllowsPreview} of the form: where no preview may be, none is
- * judged (and an edit clears a stored one).
+ * judged (and an edit clears a stored one). Nor with the choice of no card,
+ * whose save clears the details whatever they are.
  */
 export function previewFormErrors(
   opened: RouteFormValues,
   current: RouteFormValues,
   allowed: boolean,
 ): PreviewFieldErrors {
-  if (!allowed) return NO_PREVIEW_ERRORS;
+  if (!allowed || current.previewMode === 'none') return NO_PREVIEW_ERRORS;
   if (PREVIEW_FORM_FIELDS.every(field => opened[field] === current[field])) {
     return NO_PREVIEW_ERRORS;
   }
@@ -261,12 +267,13 @@ export function previewFormBlocked(
 /**
  * The link-preview fields of a new route (v1.48.0): those that hold a value,
  * only where a preview may be and with a title (a blank title means no
- * preview, whatever else was typed).
+ * preview, whatever else was typed). With the choice of no card, that alone.
  */
 export function previewCreateFields(
   form: RouteFormValues,
   allowed: boolean,
 ): {
+  previewMode?: PreviewMode;
   previewTitle?: string;
   previewDescription?: string;
   previewImageBucket?: string;
@@ -274,6 +281,7 @@ export function previewCreateFields(
   previewVideoWidth?: number;
   previewVideoHeight?: number;
 } {
+  if (allowed && form.previewMode === 'none') return { previewMode: 'none' };
   if (!allowed || blank(form.previewTitle)) return {};
   const fields = {
     previewTitle: filledText(form.previewTitle),
@@ -302,7 +310,8 @@ const TYPE_FIELDS = {
  * changed, where a preview may be. A blank title clears every preview field
  * (only `previewTitle: ''` is sent: the Worker clears the rest). Where no
  * preview may be (another type, a wildcard path), a route that had one sends
- * `previewTitle: ''`, so the save is not refused for it.
+ * `previewTitle: ''`, so the save is not refused for it. The mode is sent when it
+ * changed; no card clears the details in the same request, or it is refused.
  */
 function previewEditPatch(
   opened: RouteFormValues,
@@ -311,10 +320,14 @@ function previewEditPatch(
 ): RouteEditPatch {
   const hadTitle = opened.previewTitle.trim() !== '';
   if (!allowed) return hadTitle ? { previewTitle: '' } : {};
-  if (final.previewTitle.trim() === '') {
-    return hadTitle ? { previewTitle: '' } : {};
+  const mode = final.previewMode === opened.previewMode ? {} : { previewMode: final.previewMode };
+  if (final.previewMode === 'none') {
+    return mode.previewMode && hadTitle ? { ...mode, previewTitle: '' } : mode;
   }
-  const patch: RouteEditPatch = {};
+  if (final.previewTitle.trim() === '') {
+    return hadTitle ? { ...mode, previewTitle: '' } : mode;
+  }
+  const patch: RouteEditPatch = { ...mode };
   for (const field of PREVIEW_FORM_FIELDS) {
     if (final[field] !== opened[field]) Object.assign(patch, { [field]: final[field] });
   }
@@ -365,7 +378,7 @@ export function unsupportedPatchFields(patch: RouteEditPatch): Array<'statusCode
 
 /** The patch as the update the API takes; null when it holds an unsupported value. */
 export function toUpdateRouteInput(patch: RouteEditPatch): UpdateRouteInput | null {
-  const { statusCode, bucket, previewVideoWidth, previewVideoHeight, ...rest } = patch;
+  const { statusCode, bucket, previewMode, previewVideoWidth, previewVideoHeight, ...rest } = patch;
   if (statusCode !== undefined && !isRedirectStatusCode(statusCode)) return null;
   if (bucket !== undefined && !isR2BucketName(bucket)) return null;
   const width = sentDimension(previewVideoWidth);
@@ -374,6 +387,7 @@ export function toUpdateRouteInput(patch: RouteEditPatch): UpdateRouteInput | nu
     ...rest,
     ...(statusCode === undefined ? {} : { statusCode }),
     ...(bucket === undefined ? {} : { bucket }),
+    ...(previewMode === '' || previewMode === 'none' ? { previewMode } : {}),
     ...(width === undefined ? {} : { previewVideoWidth: width }),
     ...(height === undefined ? {} : { previewVideoHeight: height }),
   };
@@ -414,12 +428,14 @@ export function routeTargetProblem(type: Route['type'], target: string): string 
  */
 export function unappliedPatchFields(patch: UpdateRouteInput, route: Route): string[] {
   const routeFields = new Map<string, unknown>(Object.entries(route));
-  // A cleared title clears every preview field (v1.48.0)
+  // A cleared title clears every preview field (v1.48.0), but not the mode
   const previewCleared = patch.previewTitle === '';
   return Object.entries(patch)
     .filter(([field, value]) => {
       const stored = routeFields.get(field);
-      if (previewCleared && field.startsWith('preview')) return stored !== undefined;
+      if (previewCleared && field !== 'previewMode' && field.startsWith('preview')) {
+        return stored !== undefined;
+      }
       // The Worker sanitises preview text and stores a cleared size as none
       const sent =
         field === 'previewTitle' && typeof value === 'string'

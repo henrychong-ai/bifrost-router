@@ -24,6 +24,7 @@ let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
 const empty: LinkPreviewFieldValues = {
+  previewMode: '',
   previewTitle: '',
   previewDescription: '',
   previewImageBucket: '',
@@ -47,7 +48,7 @@ type Patch = Partial<LinkPreviewFieldValues>;
 
 async function render(
   values: Partial<LinkPreviewFieldValues> = {},
-  extra: { card?: LivePreviewCard; fileIsImage?: boolean } = {},
+  extra: { card?: LivePreviewCard; fileIsImage?: boolean; automatic?: boolean } = {},
 ) {
   const onChange = vi.fn<(patch: Patch) => void>();
   if (!container) {
@@ -232,5 +233,41 @@ describe('LinkPreviewFields on a deployment with no custom domain', () => {
     } finally {
       Object.assign(R2_BUCKET_CUSTOM_DOMAINS, saved);
     }
+  });
+});
+
+const choices = () => Array.from(select('previewMode').options, option => option.value);
+
+describe('LinkPreviewFields: the choice of no card', () => {
+  it('is not offered where no link has an automatic card, and nothing speaks of one', async () => {
+    await render();
+    expect(document.getElementById('previewMode')).toBeNull();
+    expect(container?.textContent).toContain('Leave the title empty for no card.');
+    expect(container?.textContent).not.toContain('by itself');
+  });
+
+  it('is offered where the domain has them', async () => {
+    const onChange = await render({}, { automatic: true });
+    expect(choices()).toEqual(['', 'none']);
+    expect(container?.textContent).toContain('a PDF or film has one by itself');
+    expect(container?.textContent).not.toContain('Leave the title empty for no card.');
+    await choose(select('previewMode'), 'none');
+    expect(onChange).toHaveBeenCalledWith({ previewMode: 'none' });
+  });
+
+  it('is always shown once stored, one of another version too', async () => {
+    await render({ previewMode: 'none' });
+    expect(select('previewMode').value).toBe('none');
+    await render({ previewMode: 'picture' });
+    expect(choices()).toEqual(['', 'none', 'picture']);
+    expect(input('previewTitle')).not.toBeNull();
+  });
+
+  it('hides the details, and says when saving removes some', async () => {
+    await render({ previewMode: 'none' }, { automatic: true });
+    expect(input('previewTitle')).toBeNull();
+    expect(container?.textContent).not.toContain('Saving removes');
+    await render({ previewMode: 'none', previewTitle: 'Mine' }, { automatic: true });
+    expect(container?.textContent).toContain('Saving removes the title, text and image');
   });
 });

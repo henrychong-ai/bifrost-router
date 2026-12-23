@@ -5,6 +5,12 @@ import type { LivePreviewCard } from '@/lib/live-preview-card';
 /** How long an image address must stay unchanged before the card loads it. */
 export const CARD_IMAGE_SETTLE_MS = 400;
 
+/** Which apps show the file of an automatic card themselves (`appShowsFile`). */
+const SHOWN_BY_APPS = {
+  document: 'Telegram gets the document itself instead.',
+  film: 'Discord, Slack and Telegram get the film itself instead, so that they can play it, and Apple Messages when the address ends like a film file.',
+} as const;
+
 /** A reason as a sentence: the form's error texts do not all end in a full stop. */
 const sentence = (text: string) => (/[.!?]$/.test(text) ? text : `${text}.`);
 
@@ -89,6 +95,12 @@ export function LinkPreviewCard({ decision }: { decision: LivePreviewCard }): Re
             {decision.card.description && (
               <p className="line-clamp-3 font-inter text-tiny wrap-break-word whitespace-pre-line text-charcoal-500">
                 {decision.card.description}
+              </p>
+            )}
+            {decision.automatic && (
+              <p className="font-inter text-tiny text-muted-foreground">
+                Automatic: the title is read from the link's address. Enter a title above to write
+                your own. {SHOWN_BY_APPS[decision.automatic]}
               </p>
             )}
             {decision.imageCheckedOnSave && (

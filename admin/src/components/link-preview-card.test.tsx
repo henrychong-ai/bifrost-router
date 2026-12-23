@@ -138,6 +138,17 @@ describe('LinkPreviewCard', () => {
     expect(region().querySelector('img')?.hasAttribute('width')).toBe(false);
   });
 
+  it('says of an automatic card where its title is from and which apps get the file', async () => {
+    await render({ ...card, automatic: 'film' });
+    expect(region().textContent).toContain("the title is read from the link's address");
+    expect(region().textContent).toContain('Discord, Slack and Telegram get the film itself');
+    await render({ ...card, automatic: 'document' });
+    expect(region().textContent).toContain('Telegram gets the document itself');
+    expect(region().textContent).not.toContain('Discord');
+    await render(card);
+    expect(region().textContent).not.toContain('Automatic');
+  });
+
   it('updates as the decision changes', async () => {
     await render(card);
     await render({

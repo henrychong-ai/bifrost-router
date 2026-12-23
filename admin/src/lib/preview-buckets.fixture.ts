@@ -1,5 +1,5 @@
-import { R2_BUCKET_CUSTOM_DOMAINS } from '@bifrost/shared';
-import { afterAll, beforeAll } from 'vitest';
+import { AUTOMATIC_CARD_DOMAINS, R2_BUCKET_CUSTOM_DOMAINS } from '@bifrost/shared';
+import { afterAll, afterEach, beforeAll } from 'vitest';
 
 /**
  * The operator configuration the dashboard's link-preview tests (v1.48.0)
@@ -26,4 +26,16 @@ export function usePreviewBuckets(): void {
     }
     Object.assign(R2_BUCKET_CUSTOM_DOMAINS, saved);
   });
+}
+
+/** Turn the automatic card on for a domain, as an operator does; off again after each test. */
+export function useAutomaticCards(): (host: string) => void {
+  const domains = AUTOMATIC_CARD_DOMAINS as string[];
+  const named = [...domains];
+  afterEach(() => {
+    domains.splice(0, domains.length, ...named);
+  });
+  return host => {
+    domains.push(host);
+  };
 }

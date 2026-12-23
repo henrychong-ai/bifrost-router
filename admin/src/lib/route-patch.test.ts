@@ -407,3 +407,60 @@ describe('link-preview fields in the route form (v1.48.0)', () => {
     expect(unappliedPatchFields({ previewVideoWidth: null }, previewFile)).toEqual([]);
   });
 });
+
+const link: Route = {
+  path: '/report',
+  type: 'r2',
+  target: 'docs/report.pdf',
+  createdAt: 1,
+  updatedAt: 1,
+};
+const patchOf = (route: Route, change: Partial<RouteFormValues>, allowed = true) => {
+  const opened = routeFormValues(route);
+  return routeEditPatch(opened, { ...opened, ...change }, allowed);
+};
+
+describe('the choice of no card in the route form', () => {
+  it('is sent when it changed, and clears the details in the same request', () => {
+    expect(patchOf(link, { previewMode: 'none' })).toEqual({ previewMode: 'none' });
+    expect(patchOf({ ...link, previewTitle: 'Mine' }, { previewMode: 'none' })).toEqual({
+      previewMode: 'none',
+      previewTitle: '',
+    });
+    const none = { ...link, previewMode: 'none' };
+    expect(patchOf(none, {})).toEqual({});
+    expect(patchOf(none, { previewMode: '' })).toEqual({ previewMode: '' });
+    expect(patchOf(none, { previewMode: '', previewTitle: 'Mine' })).toEqual({
+      previewMode: '',
+      previewTitle: 'Mine',
+    });
+  });
+
+  it('is left alone where no preview may be, and when it is of another version', () => {
+    expect(patchOf(link, { previewMode: 'none' }, false)).toEqual({});
+    const other = { ...link, previewMode: 'picture' };
+    expect(patchOf(other, { enabled: false })).toEqual({ enabled: false });
+    expect(toUpdateRouteInput({ previewMode: 'picture' })).toEqual({});
+    expect(toUpdateRouteInput({ previewMode: '' })).toEqual({ previewMode: '' });
+  });
+
+  it('a create sends it alone, whatever was typed', () => {
+    const form = { ...NEW_ROUTE_FORM_VALUES, previewTitle: 'Mine', previewMode: 'none' };
+    expect(previewCreateFields(form, true)).toEqual({ previewMode: 'none' });
+    expect(previewCreateFields(form, false)).toEqual({});
+  });
+
+  it('has no field errors: the details are cleared', () => {
+    const opened = { ...NEW_ROUTE_FORM_VALUES };
+    const half = { ...opened, previewVideoWidth: 'x', previewImageKey: 'a.png' };
+    expect(previewFormBlocked(opened, half, true)).toBe(true);
+    expect(previewFormBlocked(opened, { ...half, previewMode: 'none' }, true)).toBe(false);
+  });
+
+  it('a migrate that cleared the title and kept the mode applied both', () => {
+    const patch = { previewMode: 'none', previewTitle: '' } as const;
+    expect(unappliedPatchFields(patch, { ...link, previewMode: 'none' })).toEqual([]);
+    expect(unappliedPatchFields(patch, link)).toEqual(['previewMode']);
+    expect(unappliedPatchFields({ previewMode: '' }, link)).toEqual([]);
+  });
+});

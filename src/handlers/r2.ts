@@ -1,4 +1,13 @@
-import { getContentTypeFromKey, isCardEligibleFile, type ServablePreview } from '@bifrost/shared';
+import {
+  AUTOMATIC_CARD_KINDS,
+  appShowsFile,
+  automaticCardsOn,
+  automaticPreview,
+  getContentTypeFromKey,
+  isCardEligibleFile,
+  mayHaveAutomaticCard,
+  type ServablePreview,
+} from '@bifrost/shared';
 import type { Context } from 'hono';
 import type { AppEnv, Bindings, KVRouteConfig } from '../types';
 import { BUCKET_BINDINGS, isValidR2Bucket } from '../types';
@@ -484,28 +493,38 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
 
   // LINK PREVIEW (v1.48.0): a recognised link-preview fetcher asking for a
   // file a card may be given for (`isCardEligibleFile`: an r2 route that
-  // serves one file, not a wildcard route, and not an image) whose route
-  // holds a servable preview (`routeServablePreview`: today's rules, applied
-  // at serve time) gets the preview document instead of the file. After the
+  // serves one file, not a wildcard route, and not an image) gets the preview
+  // document instead of the file: the route's own (`routeServablePreview`:
+  // today's rules, applied at serve time), or for a PDF or a film without one
+  // the automatic card (`automaticPreview`: only on the domains the operator
+  // named), unless the app shows the file itself. Never with the `previewMode`
+  // `none`. After the
   // method check, BEFORE the cache lookup and any Range or conditional
   // handling, so a fetcher is never answered from the cached file and the
   // document is never cached. When the branch's `head` finds no object, or
   // fails, the request goes on as anyone's would, with the cache read and
   // write skipped (never a stale cached copy of a deleted file). Every other
-  // request (a person, a browser navigation, a route without a servable
-  // preview) continues below unchanged. The fetcher test comes first: it
+  // request (a person, a browser navigation, a file without a card)
+  // continues below unchanged. The fetcher test comes first: it
   // reads two headers, while the stored preview's validation re-sanitises its
   // text and checks the image key, so an ordinary visitor pays only for the
   // header read. All three tests are pure, so the order changes no answer.
   let skipCache = false;
-  const platform = route.previewTitle ? detectPreviewFetcher(c.req.raw.headers) : null;
+  const mayHaveCard =
+    route.previewMode !== 'none' && (!!route.previewTitle || automaticCardsOn(domain));
+  const platform = mayHaveCard ? detectPreviewFetcher(c.req.raw.headers) : null;
   if (platform) {
-    const preview = routeServablePreview(route);
-    if (preview && isCardEligibleFile(route, '')) {
+    const written = route.previewTitle ? routeServablePreview(route) : null;
+    // Asked before the file is looked at; what the file is decides the rest
+    const goesOn = written
+      ? isCardEligibleFile(route, '')
+      : mayHaveAutomaticCard(route, domain) &&
+        !AUTOMATIC_CARD_KINDS.every(kind => appShowsFile(platform, kind, route.path));
+    if (goesOn) {
       const answer = await linkPreviewResponse(
         c,
         route,
-        preview,
+        written,
         bucket,
         validation.sanitizedKey,
         platform,
@@ -736,7 +755,8 @@ function shouldForceDownload(contentType: string): boolean {
  * The preview document for a fetcher, or how the file path continues:
  * `'uncached'` when the `head` finds no object or fails (the ordinary path
  * answers, its 404 for a missing object, without the cache), `'file'` when
- * the file may not have a card (an image: it previews as itself). GET and
+ * the file has no card (an image: it previews as itself; without a `written`
+ * preview, anything the automatic card leaves out). GET and
  * HEAD get the same status and headers; `Range` and the conditional headers
  * are ignored (fetchers need a 200 `text/html`). `no-store` and no
  * `cache.put`: the edge cache keys on the URL alone, so a cached document
@@ -748,7 +768,7 @@ function shouldForceDownload(contentType: string): boolean {
 async function linkPreviewResponse(
   c: Context<AppEnv>,
   route: KVRouteConfig,
-  servable: ServablePreview,
+  written: ServablePreview | null,
   bucket: R2Bucket,
   key: string,
   platform: string,
@@ -773,9 +793,13 @@ async function linkPreviewResponse(
   const contentType =
     object.httpMetadata?.contentType || getContentTypeFromKey(key) || 'application/octet-stream';
   if (!isCardEligibleFile(route, contentType)) return 'file';
+  const automatic = written ? null : automaticPreview(route, requestUrl.hostname, contentType);
+  if (automatic && appShowsFile(platform, automatic.kind, route.path)) return 'file';
+  const servable = written ?? automatic;
+  if (!servable) return 'file';
   const preview = buildLinkPreviewDocument(
     servable,
-    route.bucket ?? 'files',
+    automatic ? null : (route.bucket ?? 'files'),
     requestUrl,
     key,
     contentType,
@@ -790,6 +814,7 @@ async function linkPreviewResponse(
       message: 'R2 link preview',
       ...logFields,
       platform,
+      ...(automatic && { automatic: true }),
     }),
   );
   // A HEAD gets the same headers; the runtime sends no body for it

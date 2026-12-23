@@ -5,6 +5,19 @@
  */
 
 export * from './analytics-utils.js';
+// The automatic link-preview card for PDFs and films: off by default, on per domain
+export {
+  AUTOMATIC_CARD_DOMAINS,
+  AUTOMATIC_CARD_KINDS,
+  type AutomaticCardKind,
+  type AutomaticCardRoute,
+  appShowsFile,
+  automaticCardKind,
+  automaticCardsOn,
+  automaticPreview,
+  mayHaveAutomaticCard,
+} from './automatic-card.js';
+export { automaticTitle, KNOWN_WORDS, LANGUAGE_ENDINGS } from './automatic-title.js';
 // Backup health answer (v1.38.0): one definition for the Worker and the dashboard
 export {
   type ArchiveInfo,
@@ -158,6 +171,8 @@ export {
   PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_IMAGE_MAX_KB,
   PREVIEW_IMAGE_PAIR_ERROR,
+  PREVIEW_MODES,
+  PREVIEW_NONE_ERROR,
   PREVIEW_R2_ONLY_ERROR,
   PREVIEW_SITE_NAMES,
   PREVIEW_TEXT_FIELDS,
@@ -171,6 +186,7 @@ export {
   type PreviewDefaultImages,
   type PreviewField,
   type PreviewImageRef,
+  type PreviewMode,
   type PreviewRuleInput,
   previewCard,
   previewImageBucketError,
@@ -381,6 +397,7 @@ export {
   PreviewImageBucketInputSchema,
   previewCreateVideoShape,
   previewInputShape,
+  previewModeShape,
   previewUpdateVideoShape,
   type R2DeleteObjectInput,
   R2DeleteObjectInputSchema,

@@ -1958,6 +1958,14 @@ components:
         enabled:
           type: boolean
           default: true
+        previewMode:
+          type: string
+          enum: ['', none]
+          description: >-
+            `none`: no link-preview card, apps get the bare file; refused
+            beside any other preview field. Absent or empty: the card written
+            here, else an automatic one for a PDF or a film where the
+            deployment has them on.
         previewTitle:
           type: string
           maxLength: 120
@@ -1965,7 +1973,7 @@ components:
             Link preview title (v1.48.0; r2 routes that serve one file, never a
             wildcard route). Recognised link-preview fetchers get an Open
             Graph card with it; everyone else gets the file. An empty value
-            clears every preview field.
+            clears every preview field but previewMode.
         previewDescription:
           type: string
           maxLength: 240
@@ -2025,12 +2033,19 @@ components:
           description: R2 bucket for file serving (R2 only)
         enabled:
           type: boolean
+        previewMode:
+          type: string
+          enum: ['', none]
+          description: >-
+            `none`: no link-preview card; on a route with a title send
+            previewTitle '' in the same request. An empty value goes back. A
+            title written without previewMode clears a stored one.
         previewTitle:
           type: string
           maxLength: 120
           description: >-
             Link preview title (v1.48.0). An empty value clears every preview
-            field.
+            field but previewMode.
         previewDescription:
           type: string
           maxLength: 240
@@ -2260,6 +2275,9 @@ components:
           type: string
         enabled:
           type: boolean
+        previewMode:
+          type: string
+          description: '`none`: no link-preview card'
         previewTitle:
           type: string
           description: Link preview title (v1.48.0)

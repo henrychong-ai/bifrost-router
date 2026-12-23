@@ -322,8 +322,9 @@ interface KVRouteConfig {
   forceDownload?: boolean; // Force download (R2)
   bucket?: string;         // R2 bucket name
   enabled?: boolean;       // Default: true
+  previewMode?: string;    // 'none': no link-preview card; '' clears it; absent: at most an automatic one
   // Link preview (v1.48.0; r2 routes that serve one file, never a wildcard):
-  previewTitle?: string;   // ≤ 120 after sanitising; '' clears every preview field
+  previewTitle?: string;   // ≤ 120 after sanitising; '' clears every preview field but previewMode
   previewDescription?: string; // ≤ 240
   previewImageBucket?: string; // a bucket in R2_BUCKET_CUSTOM_DOMAINS; '' clears the image
   previewImageKey?: string;    // a JPEG or PNG ≤ 600,000 bytes
@@ -670,6 +671,45 @@ default images ship `null`.
 - **Making the image in the dashboard** (v1.49.0): see the next section.
 - **Tests** configure the maps per file with `test/link-preview-config.ts`;
   image headers come from `test/image-bytes.ts`.
+
+### The automatic card (off by default)
+
+On a domain the operator names in `AUTOMATIC_CARD_DOMAINS`
+(`shared/src/automatic-card.ts`, shipped empty), a link to a PDF or a film
+nobody wrote a card for shows a title read from its own address and the
+domain's default image. Nothing is stored.
+
+- **Who has one** (`mayHaveAutomaticCard`, `automaticPreview`): an enabled r2
+  route that serves one file (never a wildcard: any address below it leads to
+  its file, and each would show one title), on a named domain with a
+  `PREVIEW_DEFAULT_IMAGES` entry a card could show, with no stored
+  `previewTitle` (one that cannot be served is no reason for an automatic card
+  either) and no `previewMode`, whose file is `application/pdf` or `video/*`.
+- **Its title** (`automaticTitle`, `shared/src/automatic-title.ts`): the last
+  part of the link's STORED path, never of the visitor's address nor of the
+  file's name; words for `-` and `_`, no file ending, a capital first, a date
+  and a language set apart (`/price-list-aug-2026-en` is "Price list, Aug 2026
+  (English)"). A part that says nothing alone takes the folder before it. An
+  address that says nothing sure (a code such as `a7f3k9`, fewer than three
+  letters) gives "Document" or "Film", with the site name when there is one:
+  neutral before wrong. `KNOWN_WORDS` holds how names are written,
+  `LANGUAGE_ENDINGS` the language codes; both are operator maps.
+- **What it does not say:** where the file is stored. A written card has an
+  "Open file" link to the bucket's own address; the automatic one leaves it out
+  (`buildLinkPreviewDocument` with no file bucket), since that address works on
+  after the link is switched off.
+- **Apps that can show the file itself keep it** (`appShowsFile`): Telegram and
+  Iframely both kinds, Discord and Slack films, Apple Messages a film whose
+  address ends like one. A written card goes to every app.
+- **`previewMode: 'none'`** is the choice of no card: refused beside any other
+  preview field (`PREVIEW_NONE_ERROR`), so clear the title in the same request.
+  Clearing the title leaves it; writing a title without a mode clears it. The
+  mode alone never refuses a write, on any route type. A mode this version does
+  not know gives no automatic card. The MCP tools do not offer it.
+- **Dashboard:** the form offers the choice on a named domain, or when one is
+  stored; the live card says that it is automatic and which apps get the file.
+- Tests: `shared/src/automatic-{title,card}.test.ts` (the second checks the
+  configured domains), `test/handlers/r2-automatic-card.test.ts`.
 
 ## Preview image maker (v1.49.0, dashboard only)
 
@@ -1884,7 +1924,7 @@ All single-route operations use query parameters (not path parameters) to avoid 
 - **Entity-tag lists split only on commas outside quotes** (`splitEntityTagList` in `src/handlers/r2.ts`), so a quoted tag holding a comma (`"x,abc123"`) is one tag and never matched by a fragment. It decides the `If-Match` verdict from validators the client sends: such an `If-Match` gets 412. R2 never emits such tags. An unquoted `If-Match` token is compared as it is and splits on every comma. An `If-None-Match` is read as the runtime's own parser reads it (`readEntityTags`), and `If-Range` takes one tag.
 - **`Last-Modified` is emitted** on 200/206/304/412/416, enabling date-based validators, which are compared in whole seconds.
 - **206 offsets are ABSOLUTE.** `object.size` is always the FULL size; all three `R2Range` shapes (`{offset,length}`, `{offset}`, `{suffix}`) are resolved to an absolute offset and a length clamped to the remaining bytes, and compared with the slice the answer names; `Content-Range` and `Content-Length` come from that answer.
-- **Downloads are recorded on GET + status 200 only** (`shouldRecordFileDownload()` in `src/db/analytics.ts`) — a 206 is one slice of a file (many per view, `file_size` = slice, cache status always MISS), a HEAD returns headers with the full `Content-Length` but reads and sends no bytes, and a 304 transfers nothing. In unified traffic, 304 maps to outcome `success`, not `redirect`.
+- **A request of a link-preview fetcher is no download** (`detectPreviewFetcher`, asked in the catch-all), whether it got a card or the file. **Downloads are recorded on GET + status 200 only** (`shouldRecordFileDownload()` in `src/db/analytics.ts`) — a 206 is one slice of a file (many per view, `file_size` = slice, cache status always MISS), a HEAD returns headers with the full `Content-Length` but reads and sends no bytes, and a 304 transfers nothing. In unified traffic, 304 maps to outcome `success`, not `redirect`.
 - **`servedR2Key` is set BEFORE the cache lookup.** The cache-HIT branch returns early, so setting it below `cache.match()` would attribute every cached serve to `route.target`.
 - **Mutations purge, they do not wait for `max-age`.** `purgeRouteUrl()` (route's own URL, r2 routes only) and `purgeR2CacheForObject()` (every URL serving a key) are both **zone** purges — never `caches.default.delete()`, which evicts one colo while reading as a global purge. Route create/update/toggle/delete/migrate/transfer purge the route URL (migrate and transfer purge both; an update purges when either the before- or after-type is r2). Object delete/rename/move/metadata-update/overwrite-upload purge the object URLs (rename and move purge both keys). Purge URLs are **percent-encoded per segment** — `normalizePath()` decodes, but the cache entry lives under the encoded request URL, and Cloudflare rejects a batch containing raw spaces. Every purge runs OUTSIDE the audit-log try block and carries its own `.catch()`: an unhandled rejection inside `waitUntil` can abort the invocation, and cache invalidation must never be skipped because an unrelated audit write threw. **Residual:** a purge covers the route's own URL only; prefix and tag purge are not used (see the next bullet).
 - **Wildcard routes cannot be purged.** Cloudflare's purge-by-URL does not expand `*`, so `purgeRouteUrlIfR2` SKIPS the call for any path containing `*` and warns instead. Issuing it would delete nothing while reporting success — an operator would believe the cache was cleared. Cached sub-paths of a wildcard route expire via TTL only. Purge by prefix is offered on every Cloudflare plan (rate-limited; per Cloudflare's purge-cache documentation, which no longer limits it to Enterprise), but it is not used: that documentation does not say whether a zone prefix purge evicts entries a Worker wrote with the Cache API, so it needs a live check first (TODO.md).

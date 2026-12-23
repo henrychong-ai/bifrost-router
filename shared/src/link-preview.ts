@@ -78,8 +78,20 @@ export const PREVIEW_FIELDS = [...PREVIEW_TEXT_FIELDS, ...PREVIEW_DIMENSION_FIEL
 
 export type PreviewField = (typeof PREVIEW_FIELDS)[number];
 
-/** The preview fields of a stored route (all optional; absent = no preview). */
+/**
+ * How a link is previewed when nobody wrote a card for it. Absent:
+ * automatically, where the operator turned that on (`automatic-card.ts`).
+ * `none`: never with a card, so apps get the bare file. Apart from
+ * `PREVIEW_FIELDS`, which an empty title clears: this is a choice about the
+ * link, not a part of its card.
+ */
+export const PREVIEW_MODES = ['none'] as const;
+export type PreviewMode = (typeof PREVIEW_MODES)[number];
+
+/** The preview fields of a stored route (all optional; absent = at most an automatic card). */
 export interface RoutePreviewFields {
+  /** One of {@link PREVIEW_MODES}; read by type only, like the others. */
+  previewMode?: string | undefined;
   previewTitle?: string | undefined;
   previewDescription?: string | undefined;
   previewImageBucket?: string | undefined;
@@ -163,6 +175,9 @@ export const PREVIEW_WILDCARD_ERROR =
 /** The refusal of preview details without a title. */
 export const PREVIEW_TITLE_REQUIRED_ERROR =
   'A link preview needs a title (previewTitle) when any other preview field is set';
+/** The refusal of preview details on a link that is to have no card. */
+export const PREVIEW_NONE_ERROR =
+  "previewMode none means no card: clear the preview details (previewTitle '') in the same request, or leave previewMode out";
 /** The refusal of half an image reference. */
 export const PREVIEW_IMAGE_PAIR_ERROR =
   'A preview image needs both previewImageBucket and previewImageKey';
@@ -183,6 +198,7 @@ export function previewImageBucketError(): string {
 
 /** The fields {@link previewRuleError} examines. */
 export interface PreviewRuleInput extends Partial<Record<PreviewField, unknown>> {
+  previewMode?: unknown;
   type?: string | undefined;
   path?: string | undefined;
 }
@@ -197,6 +213,8 @@ export interface PreviewRuleInput extends Partial<Record<PreviewField, unknown>>
  *  3. `previewTitle` is required when any other preview field is set.
  *  4. An image is a bucket AND a key, in a bucket that has a custom domain.
  *  5. A video size is a width AND a height.
+ *  6. No preview field beside `previewMode` `none`. The mode alone passes on
+ *     every route: it only ever takes a card away.
  */
 export function previewRuleError(route: PreviewRuleInput): string | null {
   if (!hasPreviewFields(route)) return null;
@@ -204,6 +222,7 @@ export function previewRuleError(route: PreviewRuleInput): string | null {
   if (typeof route.path === 'string' && isWildcardRoutePath(route.path)) {
     return PREVIEW_WILDCARD_ERROR;
   }
+  if (route.previewMode === 'none') return PREVIEW_NONE_ERROR;
   if (!isSet(route.previewTitle)) return PREVIEW_TITLE_REQUIRED_ERROR;
   const hasBucket = isSet(route.previewImageBucket);
   if (hasBucket !== isSet(route.previewImageKey)) return PREVIEW_IMAGE_PAIR_ERROR;

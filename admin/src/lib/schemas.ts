@@ -6,6 +6,7 @@ import {
   AuditSourceSchema,
   InvalidRouteRowSchema,
   isRecord,
+  PREVIEW_MODES,
   parseStoredRoute,
   type QRCode,
   QRCodeSchema,
@@ -117,6 +118,7 @@ export const CreateRouteSchema = z.object({
   bucket: R2BucketSchema.optional(),
   enabled: z.boolean().optional(),
   // Link preview (v1.48.0): checked by the Worker
+  previewMode: z.enum(['', ...PREVIEW_MODES]).optional(),
   previewTitle: z.string().optional(),
   previewDescription: z.string().optional(),
   previewImageBucket: z.string().optional(),

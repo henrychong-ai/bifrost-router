@@ -13,6 +13,7 @@ import {
   PREVIEW_IMAGE_KEY_MAX_LENGTH,
   PREVIEW_IMAGE_MAX_BYTES,
   PREVIEW_IMAGE_MAX_KB,
+  PREVIEW_MODES,
   PREVIEW_TITLE_MAX_LENGTH,
   PREVIEW_VIDEO_DIMENSION_MAX,
   previewImageBucketError,
@@ -435,6 +436,20 @@ export const previewInputShape = {
   ),
 };
 
+/**
+ * How a link is previewed when nobody wrote a card for it: `none`, or '' to
+ * clear a stored one. Apart from {@link previewInputShape}: the MCP tools do
+ * not offer it.
+ */
+export const previewModeShape = {
+  previewMode: z
+    .enum(['', ...PREVIEW_MODES])
+    .optional()
+    .describe(
+      'none: no link-preview card, apps get the bare file. An empty value goes back to an automatic card, where the deployment has them on',
+    ),
+};
+
 /** The video size fields of a create: positive whole numbers. */
 export const previewCreateVideoShape = {
   previewVideoWidth: PreviewVideoDimensionSchema.optional().describe(
@@ -462,6 +477,7 @@ export const previewUpdateVideoShape = {
  * `servablePreview` (link-preview.ts), at serve time.
  */
 const previewStoredShape = {
+  previewMode: z.string().optional().describe('none: no link-preview card'),
   previewTitle: z.string().optional().describe('Link preview title'),
   previewDescription: z.string().optional().describe('Link preview description'),
   previewImageBucket: z.string().optional().describe('Bucket of the preview image'),
@@ -523,6 +539,7 @@ export const CreateRouteInputSchema = z.object({
     'R2 bucket for file serving (R2 only, default: "files")',
   ),
   enabled: z.boolean().optional().default(true).describe('Enable/disable route'),
+  ...previewModeShape,
   ...previewInputShape,
   ...previewCreateVideoShape,
 });
@@ -544,6 +561,7 @@ export const UpdateRouteInputSchema = z.object({
     .describe('Force browser to download instead of display inline (R2 only)'),
   bucket: R2BucketSchema.optional().describe('R2 bucket for file serving (R2 only)'),
   enabled: z.boolean().optional().describe('Enable/disable route'),
+  ...previewModeShape,
   ...previewInputShape,
   ...previewUpdateVideoShape,
 });

@@ -33,7 +33,7 @@ const ROUTE_TYPES: ReadonlySet<unknown> = new Set(['redirect', 'proxy', 'r2']);
 export const STORED_ROUTE_FIELDS = {
   boolean: ['preserveQuery', 'preservePath', 'forceDownload', 'enabled'],
   number: ['statusCode', 'createdAt', 'updatedAt'],
-  string: ['cacheControl', 'hostHeader', 'bucket'],
+  string: ['cacheControl', 'hostHeader', 'bucket', 'previewMode'],
   previewText: PREVIEW_TEXT_FIELDS,
   previewDimension: PREVIEW_DIMENSION_FIELDS,
 } as const;
@@ -60,6 +60,7 @@ export interface StoredRoute {
   enabled?: boolean | undefined;
   createdAt?: number | undefined;
   updatedAt?: number | undefined;
+  previewMode?: string | undefined;
   previewTitle?: string | undefined;
   previewDescription?: string | undefined;
   previewImageBucket?: string | undefined;

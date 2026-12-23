@@ -1,4 +1,9 @@
-import { afterAll, beforeAll } from 'vitest';
+import {
+  AUTOMATIC_CARD_DOMAINS,
+  PREVIEW_DEFAULT_IMAGES,
+  type PreviewImageRef,
+} from '@bifrost/shared';
+import { afterAll, afterEach, beforeAll } from 'vitest';
 import { CLOUDFLARE_ZONE_IDS, R2_BUCKET_CUSTOM_DOMAINS } from '../src/types';
 
 /**
@@ -37,4 +42,32 @@ export function usePreviewBuckets(): void {
     Object.assign(R2_BUCKET_CUSTOM_DOMAINS, domains);
     Object.assign(CLOUDFLARE_ZONE_IDS, zones);
   });
+}
+
+/** The default image {@link useAutomaticCards} gives a domain. */
+export const DEFAULT_CARD_IMAGE: PreviewImageRef = {
+  bucket: 'assets',
+  key: 'previews/default.png',
+  width: 1200,
+  height: 630,
+};
+
+/**
+ * Turn the automatic card on for one domain, as an operator does (the shipped
+ * list is empty and no domain has a default image), and off again after each
+ * test. Needs {@link usePreviewBuckets}: the image must have a public address.
+ */
+export function useAutomaticCards(): (host: string) => void {
+  const domains = AUTOMATIC_CARD_DOMAINS as string[];
+  const images = PREVIEW_DEFAULT_IMAGES as Record<string, PreviewImageRef | null>;
+  const named = [...domains];
+  const shown = { ...images };
+  afterEach(() => {
+    domains.splice(0, domains.length, ...named);
+    Object.assign(images, shown);
+  });
+  return host => {
+    domains.push(host);
+    images[host] = DEFAULT_CARD_IMAGE;
+  };
 }

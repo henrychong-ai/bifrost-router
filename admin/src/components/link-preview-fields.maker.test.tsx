@@ -54,6 +54,7 @@ let root: Root | undefined;
 let container: HTMLDivElement | undefined;
 
 const empty: LinkPreviewFieldValues = {
+  previewMode: '',
   previewTitle: '',
   previewDescription: '',
   previewImageBucket: '',

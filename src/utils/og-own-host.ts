@@ -28,8 +28,9 @@
  *   service binding's own response if the host has one (a failed binding gives
  *   503, as the router does), else 404. A stored record on the way that cannot
  *   be read gives 404, as the router answers it, never the binding (v1.38.0).
- * - r2 route with a servable link preview (v1.48.0) on a file a card may be
- *   given for: the preview document link-preview fetchers receive
+ * - r2 route with a servable link preview (v1.48.0), or an automatic one
+ *   (`automaticPreview`; also where some apps get the file instead), on a file a
+ *   card may be given for: the preview document link-preview fetchers receive
  *   (`renderLinkPreviewHtml`), built by the same predicates and builder as
  *   the serving branch, so the panel shows exactly the card the link serves.
  *   Only for a file that exists (one R2 `head`), as the serving branch.
@@ -46,7 +47,12 @@
  * visit.
  */
 
-import { getContentTypeFromKey, isCardEligibleFile } from '@bifrost/shared';
+import {
+  automaticPreview,
+  getContentTypeFromKey,
+  isCardEligibleFile,
+  mayHaveAutomaticCard,
+} from '@bifrost/shared';
 import { getPath } from 'hono/utils/url';
 import { proxyDestination } from '../handlers/proxy';
 import { redirectDestination, redirectStatus } from '../handlers/redirect';
@@ -204,9 +210,11 @@ async function linkPreviewCard(
   requestUrl: URL,
   env: Bindings,
 ): Promise<OwnHostAnswer | null> {
-  if (!route.previewTitle) return null;
-  const servable = routeServablePreview(route);
-  if (!servable || !isCardEligibleFile(route, '')) return null;
+  if (route.previewMode === 'none') return null;
+  const written = route.previewTitle ? routeServablePreview(route) : null;
+  // Asked before the file is looked at
+  if (!written && !mayHaveAutomaticCard(route, requestUrl.hostname)) return null;
+  if (!isCardEligibleFile(route, '')) return null;
   const bucketName = route.bucket ?? 'files';
   if (!isValidR2Bucket(bucketName)) return null;
   const bucket = env[BUCKET_BINDINGS[bucketName]];
@@ -219,9 +227,11 @@ async function linkPreviewCard(
     getContentTypeFromKey(validation.sanitizedKey) ||
     'application/octet-stream';
   if (!isCardEligibleFile(route, contentType)) return null;
+  const servable = written ?? automaticPreview(route, requestUrl.hostname, contentType);
+  if (!servable) return null;
   const document = buildLinkPreviewDocument(
     servable,
-    bucketName,
+    written ? bucketName : null,
     requestUrl,
     validation.sanitizedKey,
     contentType,

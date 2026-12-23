@@ -51,7 +51,9 @@ export function routeServablePreview(route: KVRouteConfig): ServablePreview | nu
 /**
  * The preview document for a route's validated `preview`, answering
  * `requestUrl`, whose file lives in `fileBucket` at `servedKey` with content
- * type `contentType`. Its title, description, site name and image are the
+ * type `contentType`; with `fileBucket` null the file's own address stays out.
+ * An automatic card is built so: nobody chose to give that address out, it
+ * shows the folders, and it works on after the link is switched off. Its title, description, site name and image are the
  * shared card decision (`previewCard`: the route's own image, else the
  * domain's default in `defaults`, else none), so the dashboard's live card
  * decides as this does. `defaults` is the shipped map; a test may pass its
@@ -59,14 +61,14 @@ export function routeServablePreview(route: KVRouteConfig): ServablePreview | nu
  */
 export function buildLinkPreviewDocument(
   preview: ServablePreview,
-  fileBucket: string,
+  fileBucket: string | null,
   requestUrl: URL,
   servedKey: string,
   contentType: string,
   defaults: PreviewDefaultImages = PREVIEW_DEFAULT_IMAGES,
 ): LinkPreviewDocument {
   const host = requestUrl.hostname;
-  const fileUrl = bucketCustomDomainUrl(fileBucket, servedKey, host) ?? undefined;
+  const fileUrl = fileBucket === null ? null : bucketCustomDomainUrl(fileBucket, servedKey, host);
   const mediaType = (contentType.split(';')[0] ?? '').trim().toLowerCase();
   const card = previewCard(preview, host, defaults);
 

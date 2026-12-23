@@ -8,7 +8,10 @@
  *   `sanitizePreviewDescription`); empty or whitespace-only text drops the
  *   field, and an empty image bucket or key drops the whole image (both
  *   fields and the measured size).
- * - Clearing the title clears EVERY preview field.
+ * - Clearing the title clears EVERY preview field, but not `previewMode`,
+ *   which an empty value of its own clears. A title written without a mode
+ *   clears a stored one: who writes a card wants it shown, also a client that
+ *   cannot send the mode.
  * - The image's pixel size is server-derived: the handler reads it from the
  *   image (`src/routes/route-preview-image.ts`) and passes it here; it is
  *   dropped whenever the record names no image.
@@ -31,6 +34,7 @@ export interface PreviewImageSize {
 
 /** The preview fields a write may carry, as parsed, plus the derived image size. */
 export interface PreviewWriteFields {
+  previewMode?: string | undefined;
   previewTitle?: string | undefined;
   previewDescription?: string | undefined;
   previewImageBucket?: string | undefined;
@@ -59,6 +63,7 @@ function clearImage(record: Mutable): void {
  */
 export function normalizeNewPreview<T extends object>(input: T): T {
   const record = { ...input } as Mutable;
+  if (!record['previewMode']) delete record['previewMode'];
   const title = sanitizePreviewTitle(record['previewTitle'] as string | undefined);
   if (title === null) delete record['previewTitle'];
   else record['previewTitle'] = title;
@@ -89,6 +94,9 @@ export function applyPreviewPatch(merged: KVRouteConfig, updates: PreviewWriteFi
   const record = merged as unknown as Mutable;
   const names = (field: keyof PreviewWriteFields) => updates[field] !== undefined;
 
+  // Before the title, whose clearing ends this
+  if (updates.previewMode === '') delete record['previewMode'];
+
   if (names('previewTitle')) {
     const title = sanitizePreviewTitle(updates.previewTitle);
     if (title === null) {
@@ -97,6 +105,7 @@ export function applyPreviewPatch(merged: KVRouteConfig, updates: PreviewWriteFi
       return;
     }
     record['previewTitle'] = title;
+    if (!names('previewMode')) delete record['previewMode'];
   }
   if (names('previewDescription')) {
     const description = sanitizePreviewDescription(updates.previewDescription);
@@ -122,12 +131,13 @@ export function applyPreviewPatch(merged: KVRouteConfig, updates: PreviewWriteFi
 
 /**
  * Whether a patch must have the preview rules checked on its result: it
- * names a preview field, or changes a field the rules depend on (the type).
+ * names a preview field or the mode, or changes a field the rules depend on
+ * (the type).
  * A move to a new path checks them too when that path is a wildcard
  * (`isWildcardRoutePath`), which the caller decides. Stored preview data
  * never refuses any other edit.
  */
 export function patchAppliesPreviewRules(patch: object): boolean {
   const fields = patch as Record<string, unknown>;
-  return [...PREVIEW_FIELDS, 'type'].some(field => fields[field] !== undefined);
+  return [...PREVIEW_FIELDS, 'previewMode', 'type'].some(field => fields[field] !== undefined);
 }
