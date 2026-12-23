@@ -6,6 +6,40 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.51.8 (2026-12-24) — Install and build with pnpm 12
+
+**Why:** pnpm 12 is the current release line, and its installs are stricter by default. PATCH under the Versioning rule: tooling and documents. What the Worker, the dashboard and the MCP server do is unchanged. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.
+
+**After upgrading:**
+
+1. On each computer, once: `npm install --global corepack@0.37.0 && corepack enable` (add `--force` if npm says that a `yarn` or `pnpm` command already exists). pnpm 12 needs Corepack 0.35.0 or newer; an older one fails with `Cannot find module …/pnpm.cjs`.
+2. In the checkout, once after every update: `pnpm install`, or without a terminal `CI=true pnpm install --frozen-lockfile`. Until then no script starts (`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`).
+3. If your fork added settings under `pnpm` in `package.json` (an override, a patch, a build permission), move them to `pnpm-workspace.yaml`: pnpm 12 does not read them in `package.json`, and says so in a warning only.
+4. If your fork has its own workflow with `pnpm/action-setup`, take the Corepack step of `.github/workflows/ci.yml`. A job that installs nothing calls `node scripts/…` instead of `pnpm run …`.
+
+### Changed
+
+- **pnpm 10.34.10 → 12.30.1**, pinned by hash in `package.json`. The package versions in the lockfile are the same, without a second `@types/node` that nothing needed. The lockfile now starts with a section about pnpm itself.
+- **All pnpm settings are in `pnpm-workspace.yaml`:** the dependency floors, the `qrcode-svg` patch and the permission to run an install script, which only `workerd` has now (`esbuild` and `sharp` work without). `@napi-rs/canvas` is left out by an override, because pnpm 13 will not read the earlier setting.
+- **Stricter installs:** a package with an install script needs an entry, a version less than a day old is refused, and so is one the registry gives no publish date for.
+- **CI, the workflow example and both dashboard images** take pnpm from one Corepack release, at the version `package.json` pins. The images had pnpm 10.28.2 written in them. CI no longer caches the pnpm store. The dashboard container job starts its script with `node`, because it installs nothing.
+
+### Added
+
+- **pnpm settings check** (`scripts/check-pnpm-settings.test.mjs`, in `test:gates`): fails when a floor, the patch or a safe setting goes missing or is loosened, or when CI and the images take pnpm from anywhere else. pnpm itself only warns about a setting in the wrong place.
+
+### Fixed
+
+- docs/upgrade-operations.md: `wrangler kv key put` and `delete` have `--preview false`. The `ROUTES` binding has a preview namespace too, and without the flag Wrangler stopped and asked which one was meant.
+
+### Documents
+
+- README.md, CONTRIBUTING.md and AGENTS.md: which Corepack pnpm 12 needs, and the one install after an update.
+
+Dashboard start-up code: 610.3 KiB gzip (ceiling 672.0 KiB); on-demand files 2325.5 KiB gzip (ceiling 2528.0 KiB).
+
+---
+
 ## v1.51.7 (2026-12-23) — Storage acts on the right bucket; nothing is sent late; remote dev never binds production
 
 **Why:** three ways to change a file nobody meant to change. After another bucket was selected on the Storage page, the old bucket's rows stayed on screen while the new listing loaded, and Delete, Rename and Replace sent their keys with the new bucket's name. A change asked for offline was held and sent once the connection was back, without another click. And `wrangler dev --remote` bound the production database and buckets, because the configuration gave them no preview value. PATCH under the Versioning rule: fixes and a check. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.
