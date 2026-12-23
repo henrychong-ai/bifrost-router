@@ -2017,10 +2017,11 @@ If switching to Workers Static Assets in future, add a KV-route-precedence check
 
 ## Versioning
 
-**Which number moves: Semantic Versioning 2.0.0 (`MAJOR.MINOR.PATCH`).** The public interface is the Admin API (`openapi/bifrost-api.yaml`), the MCP tool catalogue (`shared/src/tools.ts`), and what a route serves to a visitor.
+**Which number moves (`MAJOR.MINOR.PATCH`): Semantic Versioning 2.0.0 with one difference, the version stays on 1.x, so a breaking change is a MINOR.** The public interface is the Admin API (`openapi/bifrost-api.yaml`), the MCP tool catalogue (`shared/src/tools.ts`), and what a route serves to a visitor.
 - **PATCH:** backward-compatible fixes, security fixes, dependency updates, and changes with no behaviour change (tests, CI, docs, refactors, log text). A security fix that refuses requests which were never valid is a PATCH.
-- **MINOR:** backward-compatible new functionality (a new endpoint, parameter, response field, MCP tool, dashboard feature or setting), or a deprecation. PATCH resets to 0.
-- **MAJOR:** anything that breaks an existing client (removing or renaming an endpoint, tool or parameter; changing a response shape; changing what an existing URL serves to a valid request). MINOR and PATCH reset to 0.
+- **MINOR:** new functionality (a new endpoint, parameter, response field, MCP tool, dashboard feature or setting), a deprecation, or a **breaking change**: anything that breaks an existing client (removing or renaming an endpoint, tool or parameter; changing a response shape; changing what an existing URL serves to a valid request). PATCH resets to 0.
+- **A breaking change is named as breaking in its CHANGELOG entry**, in the opening paragraph and under a `### Breaking` heading that says what stops working and what to do about it. The number alone does not show it, so whoever upgrades reads the entries in between.
+- **MAJOR:** not used. Only the repository owner decides to leave 1.x.
 - A release carrying several changes takes the highest of them. When unsure between two, take the higher.
 
 **How to release:**
