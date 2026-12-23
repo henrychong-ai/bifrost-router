@@ -3,4 +3,59 @@ packages:
   - "admin"
   - "shared"
   - "mcp"
-confirmModulesPurge: false
+
+# Floors under transitive dependencies: a version with a known advisory is
+# never installed, also after the lockfile is written again. pnpm warns that some
+# match nothing today; they stay, because a new dependency can ask for an affected
+# version again (and micromatch, should it return, needs its own picomatch 2).
+overrides:
+  "undici@>=7.0.0 <7.30.1": "7.30.1"
+  "undici@>=8.0.0 <8.10.2": "8.10.2"
+  "flatted": ">=3.4.2"
+  "picomatch": ">=4.0.4"
+  "micromatch>picomatch": "^2.3.2"
+  "yaml": ">=2.8.3"
+  "devalue": ">=5.6.2"
+  "qs": ">=6.16.0"
+  "minimatch": ">=10.2.3"
+  "rollup": ">=4.59.0"
+  "ajv@^6": "^6.14.0"
+  "hono": ">=4.13.28 <5"
+  "@hono/node-server@>=2.0.0 <2.1.7": "2.1.7"
+  "path-to-regexp@>=8.0.0 <8.4.0": ">=8.4.0 <9"
+  "body-parser@>=2.0.0 <2.4.0": "2.4.0"
+  "brace-expansion@>=5.0.0 <5.0.12": "5.0.12"
+  "vite@>=7.0.0 <7.3.8": "7.3.8"
+  "vite@>=8.0.0 <8.3.7": "8.3.7"
+  "ip-address@<=10.7.3": "10.7.4"
+  "fast-uri": ">=4.1.5 <5"
+  "nanoid@>=3.0.0 <3.3.18": "3.3.18"
+  "postcss": ">=8.5.23"
+  "ws@>=8.0.0 <8.23.2": "8.23.2"
+  "esbuild@<=0.24.2": "0.25.12"
+  "esbuild@>=0.27.3 <0.28.1": "0.28.1"
+  "@babel/core@<=7.29.0": "7.29.6"
+  "sharp": ">=0.35.6 <0.36.0"
+  "source-map-js@<1.2.2": "1.2.2"
+  "cross-spawn@>=7.0.0 <7.1.2": "7.1.2"
+  "es-toolkit@>=1.26.0 <1.53.1": "1.53.2"
+  # Not a floor: leaves out an optional dependency nobody uses
+  "@napi-rs/canvas:optional": "-"
+
+patchedDependencies:
+  "qrcode-svg@1.1.0": "patches/qrcode-svg-1.1.0.patch"
+
+# Whether a dependency may run its install script. Every package that has one
+# needs an entry: an install with an undecided one fails.
+allowBuilds:
+  esbuild: false
+  workerd: true
+
+# A script does not start while node_modules is behind the lockfile; it says to
+# run `pnpm install`. pnpm's default installs by itself, and goes on when that
+# fails.
+verifyDepsBeforeRun: error
+
+# pnpm refuses a version less than a day old. Fail as well when the registry
+# gives no publish date; pnpm's default skips the rule without a word.
+minimumReleaseAgeIgnoreMissingTime: false

@@ -86,7 +86,7 @@ This repo is designed as a forkable template. Follow these steps to deploy your 
 ### Prerequisites
 
 - Node.js 24, or 26 and later (see `.nvmrc`; Vitest 5 does not support Node 25)
-- [pnpm](https://pnpm.io/) (`corepack enable && corepack prepare`)
+- [pnpm](https://pnpm.io/) 12, through Corepack 0.35.0 or newer: run `npm install --global corepack@0.37.0 && corepack enable` once (add `--force` if npm says that a `yarn` or `pnpm` command already exists). The version `package.json` pins then starts by itself inside the checkout. An older Corepack fails with `Cannot find module …/pnpm.cjs`
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) with Workers enabled (free plan works)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) authenticated (`wrangler login`)
 
@@ -98,6 +98,13 @@ git clone https://github.com/YOUR-USERNAME/bifrost-router.git
 cd bifrost-router
 pnpm install
 ```
+
+> **After every update of your checkout, run `pnpm install` once.** Until then no
+> script starts (`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`), so nothing is built or
+> deployed with old packages. Without a terminal (a script, a server):
+> `CI=true pnpm install --frozen-lockfile`. If your fork added settings under
+> `pnpm` in `package.json` (an override, a patch), move them to
+> `pnpm-workspace.yaml`: pnpm 12 does not read them in `package.json`.
 
 ### Step 2: Create Cloudflare Resources
 
@@ -787,7 +794,7 @@ pnpm run deploy:dev   # Deploy to dev environment
 | **Object Storage** | Cloudflare R2 | — |
 | **Testing** | Vitest + @cloudflare/vitest-plugin | 5.1.2 / 1.7.0 |
 | **Linting** | Oxlint + Biome (formatter) | — |
-| **Package Manager** | pnpm (workspaces) | 10.33.0 |
+| **Package Manager** | pnpm (workspaces) | 12.30.1 |
 | **Admin Dashboard** | React 19 + Vite 8 + Tailwind CSS 4 + shadcn/ui | — |
 
 ## License

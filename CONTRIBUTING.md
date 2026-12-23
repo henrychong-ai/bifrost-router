@@ -5,7 +5,7 @@ Thanks for your interest in contributing! This guide will help you get started.
 ## Development Setup
 
 1. Fork and clone the repo
-2. Install dependencies: `pnpm install`
+2. Install dependencies: `pnpm install` (pnpm 12 through Corepack, see the README prerequisites; again after each pull)
 3. Start the dev server: `pnpm run dev`
 
 See the [Fork & Deploy Guide](README.md#fork--deploy-guide) in the README for full setup instructions including Cloudflare resource creation.

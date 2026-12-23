@@ -172,6 +172,14 @@ pnpm run check:dashboard-container # Docker: build the dashboard image and check
 pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CHANGELOG.md
 ```
 
+**pnpm 12 (v1.51.8).** `packageManager` in `package.json` pins it with its SHA-512, and Corepack 0.35.0 or newer starts it (`npm install --global corepack@0.37.0 && corepack enable`). Run pnpm inside the checkout: started from another folder with `-C`, it is another version.
+- **All pnpm settings are in `pnpm-workspace.yaml`** (overrides, patches, install scripts); a `pnpm` field in `package.json` is ignored. `scripts/check-pnpm-settings.test.mjs` (in `test:gates`) fails when a floor, the patch or a safe setting goes missing or is loosened: change it there and in the workspace file together.
+- **After a pull run `pnpm install` once.** Until then no script starts (`verifyDepsBeforeRun: error`, `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`). Without a terminal: `CI=true pnpm install --frozen-lockfile`. A CI job that installs nothing calls `node scripts/…` directly.
+- **An install script needs an entry in `allowBuilds`,** `true` or `false`; an undecided one fails the install (`ERR_PNPM_IGNORED_BUILDS`).
+- **A version less than a day old is refused,** also in a frozen install, and so is one the registry gives no publish date for. For an urgent security fix name that exact version under `minimumReleaseAgeExclude`, and remove the entry once it is a day old.
+- **`pnpm-lock.yaml` starts with a section about pnpm itself;** commit it. To change the version: `corepack use pnpm@<version>`.
+- CI and both dashboard images install the same Corepack release; `scripts/check-pnpm-settings.test.mjs` keeps them in step.
+
 ### Local Development
 
 ```bash
@@ -763,7 +771,7 @@ work, so no image drawn on the old one is kept.
 - **PDFs** (`admin/src/lib/preview-image-pdf.ts`, loaded with a dynamic
   `import()` through `preview-image-pdf-loader.ts`, so neither it nor pdf.js
   is start-up code): pdfjs-dist **6.5.438, pinned exactly** (its optional
-  native `@napi-rs/canvas` is ignored, `pnpm.ignoredOptionalDependencies`).
+  native `@napi-rs/canvas` is left out by an override, `pnpm-workspace.yaml`).
   A browser without the built-ins pdf.js 6 calls unguarded
   (`PDF_RENDERER_BUILT_INS`: Chrome or Edge 147, Firefox 144, Safari 26.2 or
   later) is told before the download. Each run creates its own module worker
@@ -1577,6 +1585,7 @@ If the domain is missing from this list, the binding was never created.
 | `scripts/check-single-guards.test.mjs` | Gate: one copy of each plain guard and of the envelope reader |
 | `src/kv/stored-route.ts` | Stored route reads; invalid records fail closed |
 | `scripts/check-boundary-reads.mjs` | Boundary-read gate |
+| `scripts/check-pnpm-settings.test.mjs` | Gate: the pnpm settings that must not go missing or loosen, and one Corepack release for CI and the images (v1.51.8) |
 | `scripts/check-preview-bindings.test.mjs` | Gate: every KV, D1 and R2 binding has a preview value, never a production resource (v1.51.7) |
 | `scripts/check-name-keyed-reads.mjs` | Name-keyed read gate: listed lookup tables are read through `ownEntry` only (v1.51.1) |
 | `shared/src/search.ts` | The one search matcher and ranking (routes, QR codes, Cmd+K) |
@@ -1726,7 +1735,7 @@ Unified QR resource with optional route linking. Feature files: `shared/src/qr.t
 
 **Dashboard contact card (v1.42.0).** The contact form (`admin/src/lib/qr-form-state.ts`) has phone rows, each with a form-only `id` as its React key and never sent, and the address parts; a legacy card opens with its name as the first name (chosen by filled, not truthy), its phone as a `work` row, and every field without control characters, as encoded (CR and LF kept only where escaped); it is written in the new fields only when the payload changes, and until then the edit preview renders the stored payload. The preview waits for a name and shows the encoded size against `MAX_QR_PAYLOAD_LENGTH`.
 
-**No byte-order mark (v1.42.0).** qrcode-svg 1.1.0 is patched (`patches/qrcode-svg-1.1.0.patch`, `pnpm.patchedDependencies`) to drop the UTF-8 byte-order mark it put before any non-ASCII content (the five-line block in `lib/qrcode.js`, the entry point the Worker and the dashboard bundle), so an accented contact card starts with `BEGIN:VCARD` at byte 0 as scanners such as ZXing require; ASCII content renders byte for byte as before (`shared/src/qr-render-bom.test.ts` pins the unpatched library's SVG hashes). Both dashboard Dockerfiles copy `patches/` before `pnpm install`, which fails without it. On a qrcode-svg upgrade, re-check the mark before dropping the patch.
+**No byte-order mark (v1.42.0).** qrcode-svg 1.1.0 is patched (`patches/qrcode-svg-1.1.0.patch`, `patchedDependencies` in `pnpm-workspace.yaml`) to drop the UTF-8 byte-order mark it put before any non-ASCII content (the five-line block in `lib/qrcode.js`, the entry point the Worker and the dashboard bundle), so an accented contact card starts with `BEGIN:VCARD` at byte 0 as scanners such as ZXing require; ASCII content renders byte for byte as before (`shared/src/qr-render-bom.test.ts` pins the unpatched library's SVG hashes). Both dashboard Dockerfiles copy `patches/` before `pnpm install`, which fails without it. On a qrcode-svg upgrade, re-check the mark before dropping the patch.
 
 **Real UTF-8 (v1.42.1).** The same patch makes `QR8bitByte` encode with `TextEncoder` and sizes the symbol (`_getUTF8Length`) from those bytes plus the library's own 3-byte allowance, kept so ASCII and other BMP text render byte for byte as before. ⚠️ The allowance is a quirk to keep, not a bug to fix: `result.length != content` compares a byte count with the content string, which is coerced to a number (NaN for nearly all text), so the 3 bytes are added to almost all content, ASCII and non-ASCII alike, except a string whose numeric value equals its byte length (such as `"1"`). Never "fix" it to `content.length` or drop it: that changes the version of every ASCII code near a capacity limit, and the `qr-render-bom.test.ts` SHA-256 pins would catch it only after the edit. Unpatched, an emoji was written as six CESU-8 bytes, U+0080 and U+0800 took the wrong branch (`>` for `>=`), a short emoji card could throw `code length overflow` (a 500 from the image route), and a lone surrogate threw `URIError` on every render (`shared/src/qr-render-utf8.test.ts`). The content is encoded to UTF-8 once per render: the `QRCode` constructor encodes it and passes the same bytes to the version choice and to the data segment (a segment built without them encodes its own data); output is unchanged. The tests that read the library's internals share one test-only fixture, `shared/src/qrcode-internals.test-support.ts`. Writes refuse an unpaired surrogate in every string of a payload with `QR_TEXT_MALFORMED_MESSAGE`, nested phone and address fields included, as a payload-level rule (`wellFormed` and `refuseLoneSurrogates` in `buildPayloadSchemas`, `shared/src/qr.ts`, which builds the write and the stored payload schemas, so a field built without the length-cap helper cannot skip it; `shared/src/qr.test.ts` reads every string field from the schemas and checks the surrogate cases cover them; `hasLoneSurrogate` in `shared/src/text-scan.ts`; never `String.prototype.isWellFormed` or `toWellFormed`, which the dashboard's build target lacks). `qrIssueMessage` (`shared/src/qr.ts`) adds the field to that refusal, from the issue path's names and indexes only (`… (field: address.city)`), in the create and update handlers (`src/routes/qr.ts`) and the dashboard's pre-save check. Stored records stay readable (`STORED_QR_PAYLOAD_SCHEMAS` carries no such rule), a stored one renders as U+FFFD, and the dashboard's edit form opens stored payload text through `replaceLoneSurrogates` (`admin/src/lib/qr-form-state.ts`), so it shows U+FFFD, as the code encodes it, and an edit that resends the payload passes the write rule.
 

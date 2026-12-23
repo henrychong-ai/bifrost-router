@@ -3,8 +3,11 @@ FROM node:24-alpine AS builder
 
 WORKDIR /app
 
-# Install pnpm
-RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
+# pnpm comes through Corepack, at the version and hash package.json pins. The
+# image's own Corepack can be too old for pnpm 12, so one release of it is
+# installed; --force, because the image has a global yarn and Corepack's
+# package brings that command too (v1.51.8)
+RUN npm install --global --force corepack@0.37.0 && corepack enable
 
 # Copy workspace root files needed for pnpm install and version
 COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
@@ -13,7 +16,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
 COPY shared/package.json ./shared/
 COPY admin/package.json ./admin/
 
-# The patched dependencies package.json names (pnpm.patchedDependencies): the
+# The patched dependencies pnpm-workspace.yaml names (patchedDependencies): the
 # install applies them, and fails without them (v1.42.0)
 COPY patches/ ./patches/
 
