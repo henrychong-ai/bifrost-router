@@ -176,7 +176,7 @@ pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CH
 - **All pnpm settings are in `pnpm-workspace.yaml`** (overrides, patches, install scripts); a `pnpm` field in `package.json` is ignored. `scripts/check-pnpm-settings.test.mjs` (in `test:gates`) fails when a floor, the patch or a safe setting goes missing or is loosened: change it there and in the workspace file together.
 - **After a pull run `pnpm install` once.** Until then no script starts (`verifyDepsBeforeRun: error`, `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`). Without a terminal: `CI=true pnpm install --frozen-lockfile`. A CI job that installs nothing calls `node scripts/…` directly.
 - **An install script needs an entry in `allowBuilds`,** `true` or `false`; an undecided one fails the install (`ERR_PNPM_IGNORED_BUILDS`).
-- **A version less than a day old is refused,** also in a frozen install, and so is one the registry gives no publish date for. For an urgent security fix name that exact version under `minimumReleaseAgeExclude`, and remove the entry once it is a day old.
+- **A version less than a day old is refused** (`minimumReleaseAgeStrict: true`), also in a frozen install, and so is one the registry gives no publish date for. In a terminal pnpm asks instead, and a yes writes the exclusion. For an urgent security fix name that exact version under `minimumReleaseAgeExclude` (`name@1.2.3`) in the same commit, and remove the entry once it is a day old.
 - **`pnpm-lock.yaml` starts with a section about pnpm itself;** commit it. To change the version: `corepack use pnpm@<version>`.
 - CI and both dashboard images install the same Corepack release; `scripts/check-pnpm-settings.test.mjs` keeps them in step.
 

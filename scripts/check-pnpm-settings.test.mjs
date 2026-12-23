@@ -84,13 +84,13 @@ test('only workerd may run an install script', () => {
 
 test('no script starts on old packages, and the safe defaults stay on', () => {
   assert.equal(workspace.verifyDepsBeforeRun, 'error');
+  assert.equal(workspace.minimumReleaseAgeStrict, true);
   assert.equal(workspace.minimumReleaseAgeIgnoreMissingTime, false);
   for (const setting of [
     'auditConfig',
     'blockExoticSubdeps',
     'dangerouslyAllowAllBuilds',
     'minimumReleaseAge',
-    'minimumReleaseAgeStrict',
     'permissions',
     'pmOnFail',
     'strictDepBuilds',

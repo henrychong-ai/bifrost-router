@@ -56,6 +56,11 @@ allowBuilds:
 # fails.
 verifyDepsBeforeRun: error
 
-# pnpm refuses a version less than a day old. Fail as well when the registry
-# gives no publish date; pnpm's default skips the rule without a word.
+# An install that asks for a version less than a day old fails. By default pnpm
+# installs it and adds it to minimumReleaseAgeExclude below by itself, also
+# without a terminal; now a person decides (AGENTS.md, "pnpm 12").
+minimumReleaseAgeStrict: true
+
+# Fail as well when the registry gives no publish date; pnpm's default skips the
+# rule without a word.
 minimumReleaseAgeIgnoreMissingTime: false
