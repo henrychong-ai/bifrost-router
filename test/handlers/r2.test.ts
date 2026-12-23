@@ -2028,6 +2028,7 @@ describe('handleR2', () => {
         );
 
         expect(response.status).toBe(412);
+        expect(response.headers.get('Cache-Control')).toBe('no-store');
         expect(await response.text()).toBe('');
       });
 

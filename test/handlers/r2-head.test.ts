@@ -150,6 +150,7 @@ const CONDITIONAL_CASES: Case[] = [
   ['If-Match: a list that has it', 200, v => ({ 'If-Match': `"x", ${v.tag}` })],
   ['If-Match: the weak form', 412, v => ({ 'If-Match': `W/${v.tag}` })],
   ['If-Match: another tag', 412, () => ({ 'If-Match': '"x"' })],
+  ['If-Match: empty, so it names no version', 412, () => ({ 'If-Match': '' })],
   ['If-Match: the unquoted tag', 200, v => ({ 'If-Match': v.raw })],
   ['If-Match: another unquoted tag', 412, () => ({ 'If-Match': 'stale' })],
   [

@@ -379,12 +379,12 @@ export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promis
   try {
     return await serveR2File(c, route);
   } catch (error) {
-    // A read that throws (an R2 fault on a plain read, on the plainer read
-    // after refused options or on a second read, the edge cache) answers a fixed 500 in every environment: the global
-    // onError adds the error's message on a development deployment, and an
-    // R2 error's text can quote the object key, which a visitor on any
-    // remainder of a wildcard route would then see. The log line names the
-    // domain, the route path, the bucket and the error class only.
+    // Any read that throws, of R2 or of the edge cache, answers a fixed 500 in
+    // every environment: the global onError adds the error's message on a
+    // development deployment, and an R2 error's text can quote the object key,
+    // which a visitor on any remainder of a wildcard route would then see. The
+    // log line names the domain, the route path, the bucket and the error class
+    // only.
     const bucketName = route.bucket ?? 'files';
     console.error(
       JSON.stringify({
@@ -602,7 +602,7 @@ async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Re
     // here would tell a conditional writer "no such object" when the honest
     // answer is "your precondition does not hold".
     if (requestHeaders.has('if-match')) {
-      return new Response(null, { status: 412 });
+      return new Response(null, { status: 412, headers: { 'Cache-Control': 'no-store' } });
     }
     // Never the stored object key: on a wildcard route it would be shown for
     // any remainder a visitor types
