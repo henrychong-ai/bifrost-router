@@ -43,6 +43,11 @@ export function FilesAndStorageSection() {
         still show the old version for a while: purge again.
       </p>
       <p>
+        <strong>Offline:</strong> a change you ask for while your computer has no connection is not
+        sent, now or later, and the dashboard says so. Connect, then do it again. This is the same
+        on every page. A dashboard that runs on your own computer still works.
+      </p>
+      <p>
         <strong>Link preview images:</strong> a route that serves one file can carry a link preview
         (the card chat apps show when the link is shared), set in the route dialog. Its image is a
         JPEG or PNG of at most {PREVIEW_IMAGE_MAX_KB} KB in a bucket with its own web address:

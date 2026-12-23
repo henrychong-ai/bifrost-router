@@ -16,7 +16,12 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, DownloadStoppedError, MalformedAnswerError } from '@/lib/api-error';
+import {
+  ApiError,
+  DownloadStoppedError,
+  MalformedAnswerError,
+  OfflineWriteError,
+} from '@/lib/api-error';
 
 type UploadOptions = { signal?: AbortSignal };
 type DownloadOptions = {
@@ -614,6 +619,15 @@ describe('PreviewImageMaker', () => {
       },
     );
 
+    it('an address request refused offline says so (v1.51.7)', async () => {
+      mocks.meta.mockResolvedValue(filmMeta);
+      mocks.mediaAddress.mockRejectedValue(new OfflineWriteError());
+      await render({ file: film });
+      await click('Create image from file');
+      await untilAlert(PREVIEW_MAKER_TEXT.offline);
+      expect(mocks.video).not.toHaveBeenCalled();
+    });
+
     it('an address answer of another shape is the generic failure', async () => {
       mocks.meta.mockResolvedValue(filmMeta);
       mocks.mediaAddress.mockRejectedValue(new MalformedAnswerError());
@@ -887,6 +901,16 @@ describe('PreviewImageMaker', () => {
     mocks.meta.mockRejectedValueOnce(new ApiError(500, 'Meta failed for previews/x.jpg'));
     await clickUpload();
     await untilAlert(PREVIEW_MAKER_TEXT.failed);
+  });
+
+  it('an upload refused offline says so, and the image is kept (v1.51.7)', async () => {
+    mocks.upload.mockRejectedValueOnce(new OfflineWriteError());
+    const onCreated = await render();
+    await click('Create image from file');
+    await clickUpload();
+    await untilAlert(PREVIEW_MAKER_TEXT.offline);
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(madeImage()).toBe('blob:made');
   });
 
   it('a 409 without the object-exists code is never taken for the same image', async () => {

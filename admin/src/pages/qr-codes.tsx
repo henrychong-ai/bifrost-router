@@ -95,7 +95,13 @@ import {
   useUpdateQr,
 } from '@/hooks';
 import type { QrQueryParams } from '@/lib/api-client';
-import { isQrNotFoundError, isUncertainAnswer, RouteExistsError } from '@/lib/api-error';
+import {
+  isQrNotFoundError,
+  isUncertainAnswer,
+  OfflineWriteError,
+  RouteExistsError,
+  RouteWriteRefusedError,
+} from '@/lib/api-error';
 import { getPersistedPageSize, persistPageSize } from '@/lib/constants';
 import { credentialTargetParametersFromError } from '@/lib/credential-target';
 import { useClearNavigationState } from '@/lib/navigation-state';
@@ -117,7 +123,7 @@ import {
   WIFI_AUTH_TRIGGER_LABELS,
 } from '@/lib/qr-form-state';
 import { initialQrPageDomain, qrPageNavDomain } from '@/lib/qr-page-domain';
-import { keyOfInput, type RouteStoreKey, RouteWritePendingError } from '@/lib/route-pending';
+import { keyOfInput, type RouteStoreKey } from '@/lib/route-pending';
 import { type CreateRouteInput, CreateRouteSchema, type Route } from '@/lib/schemas';
 import { downloadPng, downloadSvg } from '@/lib/svg-to-png';
 
@@ -494,16 +500,23 @@ function QrForm({ mode, domain, initial, submitting, onSubmit }: QrFormProps) {
    * A route this form created is kept when the code is not saved. A refusal
    * the server answered (a 400 reason, a 409 such as an id already taken or
    * an unreadable record) is shown as the server wrote it (v1.38.0); an
-   * answer that never arrived says the save could not be confirmed.
+   * answer that never arrived says the save could not be confirmed. A save
+   * refused offline (v1.51.7) says only that it was not sent: an earlier one
+   * may have landed.
    */
   const reportRetainedRoute = (route: Route, error?: unknown) => {
     const url = linkedRouteUrl({ domain, path: route.path });
     // One predicate for what the server definitely refused (v1.41.2)
-    const refused = error instanceof Error && !isUncertainAnswer(error) ? error.message : undefined;
+    const refused =
+      error instanceof Error && !isUncertainAnswer(error)
+        ? error.message.replace(/\.$/, '')
+        : undefined;
     toast.error(
-      refused === undefined
-        ? `Route ${url} was created, but the QR save could not be confirmed. The route is kept; retry the QR save or view the route.`
-        : `Route ${url} was created, but the QR code was not saved: ${refused}. The route is kept; fix the code and save again, or view the route.`,
+      error instanceof OfflineWriteError
+        ? `Route ${url} is kept. You are offline, so this QR save was not sent. Connect, then save again or view the route.`
+        : refused === undefined
+          ? `Route ${url} was created, but the QR save could not be confirmed. The route is kept; retry the QR save or view the route.`
+          : `Route ${url} was created, but the QR code was not saved: ${refused}. The route is kept; fix the code and save again, or view the route.`,
       { action: { label: 'View route', onClick: () => viewRoute(route) } },
     );
   };
@@ -536,11 +549,12 @@ function QrForm({ mode, domain, initial, submitting, onSubmit }: QrFormProps) {
           }));
         } catch (failure) {
           // Refused before any request (another write of this route is still
-          // saving): nothing was sent, so nothing is uncertain and the mark
-          // stays as it was; the toast below says why (v1.41.1 review). A
-          // create answered 2xx without a route is uncertain since v1.41.2
-          // (status 0), so its retry reads the route back
-          if (!(failure instanceof RouteWritePendingError)) {
+          // saving, or the browser is offline): nothing was sent, so nothing
+          // is uncertain and the mark stays as it was; the toast below says
+          // why (v1.41.1 review). A create answered 2xx without a route is
+          // uncertain since v1.41.2 (status 0), so its retry reads the route
+          // back
+          if (!(failure instanceof RouteWriteRefusedError)) {
             uncertainRoute.current = isUncertainAnswer(failure) ? routeKey : null;
           }
           throw failure;
@@ -1241,7 +1255,11 @@ export function QrCodesPage() {
         afterUncertainAnswer: key !== undefined && uncertainCreate.current === key,
       });
     } catch (failure) {
-      uncertainCreate.current = isUncertainAnswer(failure) && key !== undefined ? key : null;
+      // Refused before any request (offline, v1.51.7): an earlier create may
+      // still have landed, so the mark stays as it was
+      if (!(failure instanceof RouteWriteRefusedError)) {
+        uncertainCreate.current = isUncertainAnswer(failure) && key !== undefined ? key : null;
+      }
       throw failure;
     }
     uncertainCreate.current = null;

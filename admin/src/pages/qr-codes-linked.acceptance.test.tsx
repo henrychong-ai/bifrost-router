@@ -11,7 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ApiError, RouteExistsError } from '@/lib/api-error';
+import { ApiError, OfflineWriteError, RouteExistsError } from '@/lib/api-error';
 import { RouteWritePendingError } from '@/lib/route-pending';
 import type { Route } from '@/lib/schemas';
 
@@ -474,6 +474,23 @@ describe('a save failure after the editor created the linked route (v1.38.0)', (
     await click(button('Create QR code'));
     expect(state.createQr.mock.calls[1]?.[0]).toMatchObject({ afterUncertainAnswer: false });
   });
+
+  // Nothing was sent, so the earlier save may still have landed (v1.51.7)
+  it('a retry refused offline leaves the mark as it was', async () => {
+    state.createQr.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await click(button('Create QR code'));
+    state.createQr.mockRejectedValueOnce(new OfflineWriteError());
+    await click(button('Create QR code'));
+    expect(lastError()[0]).toBe(
+      `Route https://${DOMAIN}/autumn is kept. You are offline, so this QR save was not sent. Connect, then save again or view the route.`,
+    );
+    await click(button('Create QR code'));
+    expect(state.createQr.mock.calls.map(call => call[0].afterUncertainAnswer)).toEqual([
+      false,
+      true,
+      true,
+    ]);
+  });
 });
 
 describe('unreadable QR records', () => {
@@ -589,5 +606,19 @@ describe('a new linked route whose create got no certain answer (v1.38.0)', () =
     // Not marked by the first refusal; still marked after the second
     expect(afterUncertain()).toEqual([false, false, true, true]);
     expect(state.createQr).toHaveBeenCalledTimes(1);
+  });
+
+  it('a create refused offline leaves the mark as it was', async () => {
+    state.createRoute.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await click(button('Create QR code'));
+    state.createRoute.mockRejectedValueOnce(new OfflineWriteError());
+    await click(button('Create QR code'));
+    expect(lastError()[0]).toBe(new OfflineWriteError().message);
+    await click(button('Create QR code'));
+    expect(state.createRoute.mock.calls.map(call => call[0].afterUncertainAnswer)).toEqual([
+      false,
+      true,
+      true,
+    ]);
   });
 });

@@ -54,6 +54,7 @@ export const PREVIEW_MAKER_TEXT = {
   conflict:
     'Another image already has this name in that bucket. Make the image again or choose another bucket.',
   failed: 'The image could not be made.',
+  offline: 'You are offline, so nothing was sent. Connect, then try again.',
   uploadTimedOut: 'The upload took too long. Check your connection and try again.',
   uploadAnswerUnreadable: "The upload's answer could not be read. Upload again to use the image.",
   imageUnreadable: 'The browser could not read this image.',

@@ -4,7 +4,12 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { storageKeys } from '@/hooks/use-storage';
 import { api } from '@/lib/api-client';
-import { ApiError, DownloadStoppedError, MalformedAnswerError } from '@/lib/api-error';
+import {
+  ApiError,
+  DownloadStoppedError,
+  MalformedAnswerError,
+  OfflineWriteError,
+} from '@/lib/api-error';
 import {
   apiRefusalText,
   defaultPreviewImageBucket,
@@ -94,13 +99,15 @@ const abandonTransient = (state: State): State =>
  * never the storage API's own message, which can name an object key. A maker error shows its text, a storage
  * API refusal the text for its request, status and code (`apiRefusalText`), a
  * download stopped past the size limit `tooLargeSource` (the route file's own
- * download maps every stop to `sourceChanged` itself, v1.51.2); anything else
+ * download maps every stop to `sourceChanged` itself, v1.51.2), an upload or
+ * a film's address refused offline `offline` (v1.51.7); anything else
  * thrown (a `TypeError`, a schema error from an unexpected metadata answer,
  * an aborted request) is `failed`.
  */
 const messageOf = (error: unknown, request: 'source' | 'upload'): PreviewMakerText => {
   if (error instanceof PreviewMakerError) return error.text;
   if (error instanceof ApiError) return apiRefusalText(request, error.status, error.code);
+  if (error instanceof OfflineWriteError) return PREVIEW_MAKER_TEXT.offline;
   if (error instanceof DownloadStoppedError && error.reason === 'too-large') {
     return PREVIEW_MAKER_TEXT.tooLargeSource;
   }

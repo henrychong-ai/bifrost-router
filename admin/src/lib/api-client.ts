@@ -27,6 +27,7 @@ import {
   ApiError,
   DownloadStoppedError,
   MalformedAnswerError,
+  OfflineWriteError,
   UNCONFIRMED_ANSWER_STATUS,
 } from './api-error';
 import {
@@ -80,13 +81,26 @@ const API_BASE = env.API_ORIGIN;
 // Base Fetch Functions
 // =============================================================================
 
+/** This computer, as a URL spells it: its API answers without a network. */
+const LOCAL_API_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
 /**
  * Every API request the dashboard makes (v1.39.0): the caller's request with
  * the dashboard header set last, so no caller can drop it. The server in
  * front of the dashboard adds the admin key only to requests that carry it
  * (`./dashboard-request`), so a request without it is refused there with 403.
+ *
+ * A write (any method but GET) is refused while the browser is offline
+ * (v1.51.7, `OfflineWriteError`): nothing is sent, now or later. `onLine` is
+ * `false` only when the browser has no network at all; any other failure is
+ * the request's own. A dashboard opened on this computer is reached without a
+ * network, so its writes are always sent.
  */
-function apiFetch(url: URL, init: RequestInit = {}): Promise<Response> {
+async function apiFetch(url: URL, init: RequestInit = {}): Promise<Response> {
+  const isWrite = (init.method ?? 'GET') !== 'GET';
+  if (isWrite && navigator.onLine === false && !LOCAL_API_HOSTS.has(url.hostname)) {
+    throw new OfflineWriteError();
+  }
   const headers = new Headers(init.headers);
   headers.set(DASHBOARD_REQUEST_HEADER, DASHBOARD_REQUEST_VALUE);
   return fetch(url.toString(), { ...init, headers });

@@ -17,6 +17,11 @@ export const queryClient = new QueryClient({
     mutations: {
       // Don't retry mutations by default
       retry: false,
+      // A write runs when it is asked for, never later (v1.51.7). By default
+      // TanStack Query holds one started offline and sends it once the
+      // connection is back, also after its dialog was closed. The API client
+      // refuses it at once instead (`OfflineWriteError`).
+      networkMode: 'always',
     },
   },
 });

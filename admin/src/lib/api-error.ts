@@ -86,13 +86,25 @@ export const UNCONFIRMED_ANSWER_STATUS = 0;
  * (v1.41.2): the one marker for "nothing went out", so nothing changed. Every
  * such client-side refusal extends it (another write of this session holds
  * the route, `RouteWritePendingError`; the write names no domain,
- * `RouteWriteDomainError`), and {@link isUncertainAnswer} reads it as
- * definite.
+ * `RouteWriteDomainError`; the browser is offline, `OfflineWriteError`), and
+ * {@link isUncertainAnswer} reads it as definite.
  */
 export class RouteWriteRefusedError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'RouteWriteRefusedError';
+  }
+}
+
+/**
+ * Any write (route, QR code, file or feedback) refused because the browser is
+ * offline (v1.51.7): thrown by the API client before the request, so nothing
+ * went out and nothing is sent later. A fixed message.
+ */
+export class OfflineWriteError extends RouteWriteRefusedError {
+  constructor() {
+    super('You are offline, so this change was not sent. Connect, then try again.');
+    this.name = 'OfflineWriteError';
   }
 }
 
