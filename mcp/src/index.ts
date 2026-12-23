@@ -8,9 +8,10 @@
  */
 
 import { createClientFromEnv, type EdgeRouterClient } from '@bifrost/shared';
-import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { StdioServerTransport } from '@modelcontextprotocol/server/stdio';
 import { warnIgnoredEnv } from './boot-warnings.js';
 import { createServer } from './server.js';
+import { holdStdin } from './stdin.js';
 
 /**
  * Main entry point
@@ -37,8 +38,14 @@ async function main(): Promise<void> {
   const server = createServer(client);
 
   // Set up stdio transport and connect
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  const { input, release } = holdStdin(process.stdin, () => {
+    console.error('The client has gone and the API has not answered: giving up.');
+    process.exit(1);
+  });
+  // The transport closes on an oversized message or when stdout is gone
+  // oxlint-disable-next-line unicorn/prefer-add-event-listener -- an MCP Server has no addEventListener; onclose is its one callback slot
+  server.onclose = release;
+  await server.connect(new StdioServerTransport(input));
 
   // Log startup (to stderr to avoid interfering with stdio protocol)
   console.error('Bifrost MCP server started');

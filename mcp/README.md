@@ -265,7 +265,7 @@ The MCP server can manage routes for any domain configured in `shared/src/types.
 
 ## Dependencies
 
-- `@modelcontextprotocol/sdk` - MCP server implementation
+- `@modelcontextprotocol/server` - MCP server implementation
 - `@bifrost/shared` - Shared types, schemas, and client
 - `zod` - Runtime validation
 

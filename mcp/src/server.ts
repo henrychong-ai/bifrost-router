@@ -4,8 +4,13 @@
  */
 import { readFileSync } from 'node:fs';
 import { type EdgeRouterClient, isRecord, toolDefinitions } from '@bifrost/shared';
-import { Server } from '@modelcontextprotocol/sdk/server/index.js';
-import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
+import {
+  isTaskAugmentedRequestParams,
+  ProtocolError,
+  ProtocolErrorCode,
+  Server,
+  type Tool,
+} from '@modelcontextprotocol/server';
 import { callTool, isKnownTool } from './dispatch.js';
 
 /** The version the server reports when its package.json cannot be read. */
@@ -58,20 +63,39 @@ export function createServer(client: EdgeRouterClient): Server {
     { capabilities: { tools: {} } },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
+  server.setRequestHandler('tools/list', async () => ({
     tools: toolDefinitions.map(tool => ({
       name: tool.name,
       description: tool.description,
-      inputSchema: tool.inputSchema,
+      // The catalogue's JSON Schema types have no index signature, which the
+      // library's type asks for; the value is sent as it is
+      inputSchema: tool.inputSchema as unknown as Tool['inputSchema'],
     })),
   }));
+
+  // This server declares no task support, so a request that asks for a task is
+  // refused before it runs. Version 1 of the library did this itself; version
+  // 2 ignores the field and would run the call (v1.51.9).
+  for (const method of ['initialize', 'ping', 'tools/list', 'tools/call'] as const) {
+    server.use(method, async (request, ctx, next) => {
+      const { params } = request;
+      const asks = method === 'tools/call' || isTaskAugmentedRequestParams(params);
+      if (asks && params?.task !== undefined) {
+        throw new ProtocolError(
+          ProtocolErrorCode.InternalError,
+          `Server does not support task creation (required for ${method})`,
+        );
+      }
+      return next(request, ctx);
+    });
+  }
 
   // The arguments are raw JSON-RPC: they are read as unknown and validated
   // with each tool's shared schema before a handler sees them (dispatch.ts,
   // v1.38.0), never cast. A refusal (a missing domain, arguments that fail
   // the schema, an API error) goes back as `isError: true` (v1.40.0), so a
   // client sees it as a failed call, not as a result.
-  server.setRequestHandler(CallToolRequestSchema, async request => {
+  server.setRequestHandler('tools/call', async request => {
     const { name } = request.params;
     if (!isKnownTool(name)) {
       return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };

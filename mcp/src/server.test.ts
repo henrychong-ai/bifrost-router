@@ -9,8 +9,7 @@ import {
   EdgeRouterClient as EdgeRouterClientImpl,
   toolDefinitions,
 } from '@bifrost/shared';
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, isRefusal, serverVersion, UNKNOWN_SERVER_VERSION } from './server';
 import { NO_DOMAIN_ERROR } from './tools/domain';
@@ -90,6 +89,22 @@ describe('the MCP server on the wire', () => {
     expect(answer).toEqual({
       content: [{ type: 'text', text: `No routes configured for ${DOMAIN}` }],
     });
+  });
+
+  // Version 2 of the MCP library ignores `task` and would run the call
+  it('refuses a call that asks for a task, and runs nothing', async () => {
+    let listed = 0;
+    const client = await connect({
+      listRoutes: async () => {
+        listed += 1;
+        return [];
+      },
+    } as unknown as EdgeRouterClient);
+    const call = { name: 'list_routes', arguments: { domain: DOMAIN }, task: { ttl: 1000 } };
+    await expect(client.callTool(call)).rejects.toThrow(
+      'Server does not support task creation (required for tools/call)',
+    );
+    expect(listed).toBe(0);
   });
 
   it('answers an unknown tool as a failed call', async () => {
