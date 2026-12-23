@@ -193,6 +193,7 @@ export function useUpdateObjectMetadata() {
  * changed) is dropped by the Worker's own match (`routeR2ObjectId`). A route
  * that newly serves it shows on the refetch. `unreadable` is how many stored
  * routes could not be read, so whether they use the object is not known.
+ * `isPaused`: offline, so `data` is an earlier answer, or none.
  */
 export function useRoutesByTarget(bucket: string, target: string) {
   const view = usePendingRouteView();
@@ -228,7 +229,7 @@ export function useRoutesByTarget(bucket: string, target: string) {
     },
     [view, bucket, target],
   );
-  const { data, isPending, error, refetch, isFetching } = useQuery({
+  const { data, isPending, isPaused, error, refetch, isFetching } = useQuery({
     queryKey: routeKeys.byTarget(bucket, target),
     queryFn: () => api.routes.byTarget(bucket, target),
     select,
@@ -238,6 +239,7 @@ export function useRoutesByTarget(bucket: string, target: string) {
     data: data?.routes,
     unreadable: data?.unreadable ?? 0,
     isPending,
+    isPaused,
     error,
     refetch,
     isFetching,

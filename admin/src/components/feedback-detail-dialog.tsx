@@ -43,6 +43,7 @@ import { useReadError } from '@/hooks/use-read-error';
 import { api } from '@/lib/api-client';
 import { isFeedbackSavedUnread, isNotFoundError } from '@/lib/api-error';
 import { parseStoredCapture } from '@/lib/stored-json';
+import { waitingText } from '@/lib/unanswered';
 
 export function FeedbackDetailDialog({
   id,
@@ -174,7 +175,7 @@ export function FeedbackDetailDialog({
               ? `Submitted by ${item.submitterEmail ?? '—'} · ${item.createdAt}`
               : readError
                 ? 'Not loaded'
-                : 'Loading…'}
+                : waitingText(query.isPaused)}
           </DialogDescription>
         </DialogHeader>
 

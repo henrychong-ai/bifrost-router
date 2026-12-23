@@ -35,6 +35,7 @@ import {
 } from '@/lib/audit-format';
 import type { AuditAction, AuditLog, AuditSource } from '@/lib/schemas';
 import { AuditSourceSchema } from '@/lib/schemas';
+import { waitingText } from '@/lib/unanswered';
 
 export function AuditPage() {
   const [offset, setOffset] = useState(0);
@@ -71,7 +72,7 @@ export function AuditPage() {
     ],
   );
 
-  const { data, isLoading, error } = useAuditLogs(queryParams);
+  const { data, isPending, isPaused, error } = useAuditLogs(queryParams);
 
   // Handle filter changes - reset pagination when filters change
   const handleFilterChange = (newFilters: FilterState) => {
@@ -260,13 +261,13 @@ export function AuditPage() {
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">Activity History</CardTitle>
           <CardDescription className="font-inter">
-            {isLoading
-              ? 'Loading...'
+            {isPending
+              ? waitingText(isPaused)
               : `Showing ${data?.items.length || 0} of ${data?.meta.total || 0} audit entries`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isPending ? (
             <div className="space-y-2">
               {Array.from({ length: 10 }, (_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />

@@ -97,10 +97,8 @@ import { storageApi } from '@/lib/api-client';
 import { MalformedAnswerError } from '@/lib/api-error';
 import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/constants';
 import { purgeCacheMessages } from '@/lib/purge-cache-messages';
+import { isUnanswered, OFFLINE_READ, waitingText } from '@/lib/unanswered';
 import { copyToClipboard } from '@/lib/utils';
-
-/** Shown in place of a list never read, while the browser is offline (v1.51.7). */
-const OFFLINE_LIST = 'You are offline. The list will load when the connection is back.';
 
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024; // 100MB
 
@@ -361,10 +359,10 @@ function UnreadableRoutesNote({ count }: { count: number }) {
 
 /** Which routes the file about to be deleted leaves without it, as far as they can be read. */
 function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: string }) {
-  const { data, unreadable, error, isFetching } = useRoutesByTarget(bucket, objectKey);
+  const { data, unreadable, error, isFetching, isPaused } = useRoutesByTarget(bucket, objectKey);
   const routes = data ?? [];
-  // No answer and no error either: the read waits for a network
-  const notRead = error !== null || data === undefined;
+  // Paused: offline, so an earlier answer is all there is, without an error
+  const notRead = error !== null || data === undefined || isPaused;
   const names = routes.slice(0, 5).map(route => `${route.domain}${route.path}`);
   return (
     // A status, so that what arrives after the dialog opened is read out
@@ -382,7 +380,7 @@ function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: s
       )}
       {routes.length > 0 && (
         <span className="block">
-          {error && 'When last read: '}
+          {notRead && 'When last read: '}
           {routes.length === 1 ? '1 route uses' : `${routes.length} routes use`} this file:{' '}
           {names.join(', ')}
           {routes.length > names.length && ', ...'}
@@ -481,6 +479,7 @@ function StorageEditDialog({
     isPending: routesLoading,
     refetch: refetchRoutes,
     isFetching: routesFetching,
+    isPaused: routesPaused,
     error: routesQueryError,
   } = useRoutesByTarget(bucket, object.key);
   const routesError = useReadError(
@@ -700,7 +699,13 @@ function StorageEditDialog({
                   retrying={routesFetching}
                 />
               )}
-              {routesError && !associatedRoutes?.length ? null : routesLoading ? (
+              {routesPaused && !routesError && (
+                <p className="font-inter text-tiny text-amber-800">
+                  You are offline, so it is not known which routes use this file
+                  {associatedRoutes?.length ? ' now. When last read:' : '.'}
+                </p>
+              )}
+              {(routesError || routesPaused) && !associatedRoutes?.length ? null : routesLoading ? (
                 <Skeleton className="h-8 w-full" />
               ) : associatedRoutes && associatedRoutes.length > 0 ? (
                 <div className="space-y-1.5">
@@ -1141,7 +1146,10 @@ export function StoragePage() {
 
   // Pending, not loading: a read that waits for a connection has no answer yet,
   // and must not look like an empty folder (v1.51.7)
-  const { data, isPending, isPaused, error } = useStorageObjects(selectedBucket, params);
+  const listing = useStorageObjects(selectedBucket, params);
+  const { isPaused, error } = listing;
+  const isPending = isUnanswered(listing);
+  const data = isPending ? undefined : listing.data;
   const deleteObject = useDeleteObject();
   const meta = data?.meta;
   // The folder holds more direct entries than one listing materialises, so
@@ -1313,7 +1321,7 @@ export function StoragePage() {
     return (
       <div className="space-y-6">
         <h1 className="font-inter text-huge font-bold text-blue-950">Storage</h1>
-        {bucketsPaused && <p className="font-inter text-muted-foreground">{OFFLINE_LIST}</p>}
+        {bucketsPaused && <p className="font-inter text-muted-foreground">{OFFLINE_READ}</p>}
         <div className="space-y-2">
           {Array.from({ length: 3 }, (_, i) => (
             <Skeleton key={i} className="h-12 w-full" />
@@ -1459,9 +1467,7 @@ export function StoragePage() {
           <CardTitle className="font-inter font-semibold text-blue-950">Objects</CardTitle>
           <CardDescription className="font-inter">
             {isPending
-              ? isPaused
-                ? OFFLINE_LIST
-                : 'Loading...'
+              ? waitingText(isPaused)
               : `${meta?.total ?? (data?.delimitedPrefixes.length ?? 0) + (data?.objects.length ?? 0)}${beyondCap ? '+' : ''} items${prefix ? ` in ${prefix}` : ''}`}
           </CardDescription>
         </CardHeader>

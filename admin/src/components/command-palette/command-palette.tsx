@@ -88,7 +88,9 @@ export function CommandPalette() {
   const debouncedSearch = useDebounce(search, 300);
   const routeQuery = debouncedSearch.trim();
   const showRouteResults = routeQuery.length >= MIN_ROUTE_SEARCH_LENGTH;
-  const { data: searchResults, isLoading: isSearching } = useSearchRoutes(routeQuery);
+  const { data: searchResults, isPending, isPaused, error } = useSearchRoutes(routeQuery);
+  // Without an answer about the routes nobody can say that nothing was found
+  const unanswered = showRouteResults && (isPending || !!error);
   const searchedRoutes = searchResults?.routes ?? [];
   // Parsed once per keystroke, not once per command
   const commandQuery = useMemo(() => parseSearchQuery(search), [search]);
@@ -283,9 +285,11 @@ export function CommandPalette() {
             />
           </div>
           <Command.List className="max-h-[300px] overflow-y-auto overflow-x-hidden p-2">
-            <Command.Empty className="py-6 text-center text-sm text-muted-foreground">
-              No results found.
-            </Command.Empty>
+            {!unanswered && (
+              <Command.Empty className="py-6 text-center text-sm text-muted-foreground">
+                No results found.
+              </Command.Empty>
+            )}
 
             {navigationCommands.length > 0 && (
               <Command.Group heading="Navigation" className="px-1 py-1.5">
@@ -311,7 +315,14 @@ export function CommandPalette() {
               </Command.Group>
             )}
 
-            {showRouteResults && isSearching && (
+            {unanswered && (isPaused || error) && (
+              <p className="py-6 text-center text-sm text-muted-foreground">
+                {isPaused
+                  ? 'You are offline, so the routes were not searched.'
+                  : 'The routes could not be searched.'}
+              </p>
+            )}
+            {unanswered && !isPaused && !error && (
               <div className="flex items-center justify-center py-6">
                 <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
                 <span className="ml-2 text-sm text-muted-foreground">Searching routes...</span>

@@ -13,16 +13,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Route } from '@/lib/schemas';
 
 const searches = vi.hoisted(() => vi.fn<(query: string) => void>());
-const results = vi.hoisted(() => ({ routes: [] as Route[] }));
+const results = vi.hoisted(() => ({
+  routes: [] as Route[],
+  /** Set: the search has no answer, for this reason. */
+  unanswered: null as { isPaused: boolean; error: Error | null } | null,
+}));
 
 vi.mock('@/hooks', () => ({
   MIN_ROUTE_SEARCH_LENGTH: 2,
   useDebounce: <T,>(value: T) => value,
   useSearchRoutes: (query: string) => {
     searches(query);
+    if (results.unanswered) {
+      return {
+        data: undefined,
+        isPending: results.unanswered.error === null,
+        ...results.unanswered,
+      };
+    }
     return {
       data: query.trim().length >= 2 ? { routes: results.routes } : undefined,
-      isLoading: false,
+      isPending: false,
+      isPaused: false,
+      error: null,
     };
   },
 }));
@@ -65,6 +78,7 @@ beforeEach(async () => {
   } as unknown as typeof ResizeObserver;
   Element.prototype.scrollIntoView ??= () => {};
   results.routes = [];
+  results.unanswered = null;
   searches.mockReset();
   container = document.createElement('div');
   document.body.append(container);
@@ -104,6 +118,28 @@ describe('command palette search', () => {
       expect(items().some(text => text.includes('Create New Route'))).toBe(true);
     },
   );
+
+  it.each([
+    [
+      'offline',
+      { isPaused: true, error: null },
+      'You are offline, so the routes were not searched.',
+    ],
+    [
+      'after an error',
+      { isPaused: false, error: new Error('away') },
+      'The routes could not be searched.',
+    ],
+    ['while it asks', { isPaused: false, error: null }, 'Searching routes...'],
+  ])('does not say that nothing was found %s', async (_when, unanswered, says) => {
+    results.unanswered = unanswered;
+    await type('zzzz');
+    expect(document.body.textContent).toContain(says);
+    expect(document.body.textContent).not.toContain('No results found');
+    results.unanswered = null;
+    await type('zzzzz');
+    expect(document.body.textContent).toContain('No results found');
+  });
 
   it('waits for two trimmed characters before searching routes', async () => {
     results.routes = [route('/summer-sale')];

@@ -21,6 +21,7 @@ import {
   analyticsFiltersToSearchParams,
   parseAnalyticsFilterSearchParams,
 } from '@/lib/analytics-filter-url';
+import { waitingText } from '@/lib/unanswered';
 
 function formatDate(timestamp: number): string {
   return new Date(timestamp * 1000).toLocaleString();
@@ -60,7 +61,7 @@ export function DownloadsPage() {
     [limit, offset, filters.domain, filters.days, filters.country, debouncedSearch],
   );
 
-  const { data, isLoading, error } = useDownloads(queryParams);
+  const { data, isPending, isPaused, error } = useDownloads(queryParams);
 
   // Handle filter changes - reset pagination when filters change
   const handleFilterChange = (newFilters: FilterState) => {
@@ -118,13 +119,13 @@ export function DownloadsPage() {
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">Download Log</CardTitle>
           <CardDescription className="font-inter">
-            {isLoading
-              ? 'Loading...'
+            {isPending
+              ? waitingText(isPaused)
               : `Showing ${data?.items.length || 0} of ${data?.meta.total || 0} downloads`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isPending ? (
             <div className="space-y-2">
               {Array.from({ length: 10 }, (_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />

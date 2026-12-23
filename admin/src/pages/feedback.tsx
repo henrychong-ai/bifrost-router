@@ -34,6 +34,7 @@ import { useFeedbackList } from '@/hooks/use-feedback';
 import { useReadError } from '@/hooks/use-read-error';
 import { openFeedbackDialog } from '@/lib/feedback-dialog';
 import { feedbackListParams } from '@/lib/feedback-list';
+import { isUnanswered, OFFLINE_READ } from '@/lib/unanswered';
 
 const STATUS_COLORS: Record<FeedbackStatus, string> = {
   new: 'bg-blue-100 text-blue-800 border-blue-200',
@@ -62,10 +63,11 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
   const [sort, setSort] = useState<FeedbackSort>('newest');
   const params = feedbackListParams({ status, type, priority, sort });
   const list = useFeedbackList(params);
-  const { data, isPending, refetch, isFetching } = list;
+  const { isPaused, refetch, isFetching } = list;
+  const unanswered = isUnanswered(list);
   const error = useReadError(list, JSON.stringify(params));
 
-  const items: FeedbackItem[] = data?.feedback ?? [];
+  const items: FeedbackItem[] = list.data?.feedback ?? [];
   // ONE clock read for the whole table. `formatFeedbackAge` defaults `now` to a
   // fresh Date on every call, so calling it per reference would evaluate each
   // row's guard and its rendered text against different instants — and do the
@@ -144,7 +146,9 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
           retrying={isFetching}
         />
       )}
-      {error && items.length === 0 ? null : isPending ? (
+      {error && items.length === 0 ? null : unanswered && isPaused ? (
+        <p className="py-10 text-center font-inter text-sm text-muted-foreground">{OFFLINE_READ}</p>
+      ) : unanswered ? (
         <div className="flex justify-center py-10">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>

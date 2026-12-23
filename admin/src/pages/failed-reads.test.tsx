@@ -21,9 +21,18 @@ vi.mock('sonner', () => ({ toast }));
 import { BackupHealthWidget } from '@/components/backup-health-widget';
 import { FeedbackDetailDialog } from '@/components/feedback-detail-dialog';
 import { FilterProvider } from '@/context/filter-context';
+import { OFFLINE_READ } from '@/lib/unanswered';
 import { AuditPage } from './audit';
+import { ChangelogPage } from './changelog';
+import { DashboardPage } from './dashboard';
+import { DownloadsPage } from './downloads';
 import { FeedbackPage } from './feedback';
+import { ProxyPage } from './proxy';
+import { QrCodesPage } from './qr-codes';
+import { RedirectsPage } from './redirects';
+import { RoutesPage } from './routes';
 import { StoragePage } from './storage';
+import { ViewsPage } from './views';
 
 type Answer = { status?: number; body: unknown };
 /** By path, or by method and path; the longest that fits is used. */
@@ -64,6 +73,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   container.remove();
+  onlineManager.setOnline(true);
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -375,6 +385,23 @@ async function open(what: 'edit' | 'delete', answer: Answer | (() => Promise<Ans
   await shows(what === 'edit' ? 'Edit Object' : 'Delete Object');
 }
 
+// Read before, and asked for again now that there is no network
+const earlier = async (what: 'edit' | 'delete', routes: unknown[]) => {
+  await open('edit', byTarget([], 0));
+  await act(async () => button('Close').click());
+  client.setQueryData(['routes', 'by-target', 'files', 'report.pdf'], {
+    routes,
+    unreadable: 0,
+  });
+  await act(async () => onlineManager.setOnline(false));
+  await client.invalidateQueries({ queryKey: ['routes'], refetchType: 'none' });
+  requests = [];
+  await open(what, byTarget([], 0));
+  expect(requests).not.toContain('GET /api/routes/by-target');
+};
+const dialog = () =>
+  document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? '';
+
 describe('the routes that use a file', () => {
   const route = {
     domain: 'links.example.com',
@@ -468,9 +495,9 @@ describe('the routes that use a file', () => {
     ],
   ])(
     'Delete says that the list could not be read again, over an earlier answer of %s',
-    async (_name, earlier, says, never) => {
+    async (_name, before, says, never) => {
       client.setQueryData(['routes', 'by-target', 'files', 'report.pdf'], {
-        routes: earlier,
+        routes: before,
         unreadable: 0,
       });
       await client.invalidateQueries();
@@ -487,18 +514,51 @@ describe('the routes that use a file', () => {
   );
 
   it('Delete says so too while the browser is offline and nothing is asked', async () => {
-    onlineManager.setOnline(true);
     await open('edit', byTarget([], 0));
     await act(async () => button('Close').click());
     client.removeQueries({ queryKey: ['routes', 'by-target'] });
     onlineManager.setOnline(false);
-    try {
-      await open('delete', byTarget([], 0));
+    await open('delete', byTarget([], 0));
+    await shows('could not be read');
+    expect(text()).toContain('so it is not known whether any does.');
+  });
+
+  describe('offline, over an earlier answer', () => {
+    it('Delete does not take an empty one for "none"', async () => {
+      await earlier('delete', []);
       await shows('could not be read');
-      expect(text()).toContain('so it is not known whether any does.');
-    } finally {
-      onlineManager.setOnline(true);
-    }
+      expect(dialog()).toContain('so it is not known whether any does.');
+    });
+
+    it('Delete does not show an old route as a current one', async () => {
+      await earlier('delete', [route]);
+      await shows('could not be read');
+      expect(dialog()).toContain('so it is not known which do now.');
+      expect(dialog()).toContain(
+        'When last read: 1 route uses this file: links.example.com/report',
+      );
+    });
+
+    it('the file dialog does not take an empty one for "none"', async () => {
+      await earlier('edit', []);
+      await shows('You are offline, so it is not known which routes use this file.');
+      expect(dialog()).not.toContain('No routes use this file');
+    });
+
+    it('the file dialog does not show an old route as a current one', async () => {
+      await earlier('edit', [route]);
+      await shows('You are offline, so it is not known which routes use this file now.');
+      expect(dialog()).toContain('When last read:');
+      expect(dialog()).toContain('/report');
+    });
+
+    it('both say nothing of it once there is an answer', async () => {
+      await earlier('edit', [route]);
+      await shows('You are offline');
+      await act(async () => onlineManager.setOnline(true));
+      await shows('No routes use this file');
+      expect(dialog()).not.toContain('offline');
+    });
   });
 
   it('the file dialog does not say "none" under an earlier empty answer either', async () => {
@@ -562,5 +622,160 @@ describe('the backup card', () => {
     await show(<BackupHealthWidget />);
     await shows('lastBackup' in state ? 'Number of routes not known' : 'No backup to show');
     expect(text()).not.toMatch(/No backup found|\b0 routes/);
+  });
+});
+
+describe('a page opened offline', () => {
+  const none = { items: [], total: 0, count: 0, offset: 0, limit: 50, hasMore: false };
+  const page = (data: unknown): Answer => ({ body: { success: true, data, meta: none } });
+
+  it.each<[string, () => ReactElement, RegExp, string, Answer]>([
+    ['Audit', () => <AuditPage />, /No audit logs|0 of 0/, '/api/analytics/audit', page([])],
+    [
+      'Routes',
+      () => <RoutesPage />,
+      /No routes|0 of 0/,
+      '/api/routes',
+      page({ routes: [], meta: none }),
+    ],
+    ['QR codes', () => <QrCodesPage />, /No QR codes/, '/api/qr', page([])],
+    ['Views', () => <ViewsPage />, /No views|0 of 0/, '/api/analytics/views', page([])],
+    [
+      'Downloads',
+      () => <DownloadsPage />,
+      /No downloads|0 of 0/,
+      '/api/analytics/downloads',
+      page([]),
+    ],
+    ['Proxy', () => <ProxyPage />, /No proxy|0 of 0/, '/api/analytics/proxy', page([])],
+    [
+      'Redirects',
+      () => <RedirectsPage />,
+      /No redirects|0 of 0/,
+      '/api/analytics/clicks',
+      page([]),
+    ],
+    [
+      'Feedback',
+      () => <FeedbackPage />,
+      /No feedback/,
+      '/api/feedback',
+      page({ feedback: [], total: 0 }),
+    ],
+  ])(
+    '%s says that it is offline, never "none"; online, it reads',
+    async (_name, view, nothing, path, answer) => {
+      answers[path] = answer;
+      onlineManager.setOnline(false);
+      await show(view());
+      await shows(OFFLINE_READ);
+      expect(text()).not.toMatch(nothing);
+      expect(requests).toEqual([]);
+
+      await act(async () => onlineManager.setOnline(true));
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(text()).toMatch(nothing);
+      });
+      expect(text()).not.toContain(OFFLINE_READ);
+    },
+  );
+
+  it('the Changelog does not count no versions', async () => {
+    vi.stubGlobal('__APP_VERSION__', '1.0.0');
+    onlineManager.setOnline(false);
+    await show(<ChangelogPage />);
+    await shows(OFFLINE_READ);
+    expect(text()).not.toMatch(/0 of 0|No versions/);
+  });
+
+  it('the Dashboard shows no zeros, nor when its read failed', async () => {
+    onlineManager.setOnline(false);
+    await show(<DashboardPage />);
+    await shows(OFFLINE_READ);
+    expect(text()).toContain('Redirect clicks');
+    expect(text()).not.toMatch(/\b0 unique|0 B served|0 5xx/);
+    expect(document.querySelector('.tabular-nums')).toBeNull();
+
+    answers['/api/analytics/summary'] = { status: 500, body: { error: 'Internal Error' } };
+    await act(async () => onlineManager.setOnline(true));
+    await shows('Failed to load analytics: Internal Error');
+    expect(document.querySelector('.tabular-nums')).toBeNull();
+    expect(text()).not.toMatch(/\b0 unique/);
+  });
+
+  it('a feedback item says why it does not load', async () => {
+    onlineManager.setOnline(false);
+    await show(<FeedbackDetailDialog id="item-1" open onOpenChange={() => {}} />);
+    await shows(OFFLINE_READ);
+    expect(text()).not.toContain('Loading');
+  });
+
+  it('the rows of the filter before do not stand in for those of the new one', async () => {
+    answers['/api/feedback'] = {
+      body: { success: true, data: { feedback: [{ ...ITEM, shortId: 'F-7' }], total: 1 } },
+    };
+    await show(<FeedbackPage />);
+    await shows('F-7');
+    onlineManager.setOnline(false);
+    const order = document.querySelector<HTMLElement>('[aria-label="Order"]');
+    await act(async () =>
+      order?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    );
+    const oldest = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      option => option.textContent === 'Oldest first',
+    );
+    await act(async () =>
+      oldest?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+    );
+    await shows(OFFLINE_READ);
+    expect(text()).not.toContain('F-7');
+  });
+
+  it('neither do the QR codes of the search before', async () => {
+    answers['/api/qr'] = {
+      body: {
+        success: true,
+        data: [{ id: 'old-code', domain: 'links.example.com', invalid: true }],
+        meta: { ...none, total: 1, count: 1 },
+      },
+    };
+    await show(<QrCodesPage />);
+    await shows('old-code');
+    expect(text()).toContain('of 1');
+    onlineManager.setOnline(false);
+    const search = document.querySelector<HTMLInputElement>('input[placeholder*="earch"]');
+    if (!search) throw new Error('no search field');
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+    await act(async () => {
+      setValue?.call(search, 'other');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await shows(OFFLINE_READ);
+    expect(text()).not.toContain('old-code');
+    expect(text()).not.toContain('of 1');
+  });
+
+  it('neither do the files of the folder before', async () => {
+    answers['/api/storage/buckets'] = {
+      body: { success: true, data: { buckets: [{ name: 'files', access: 'read-write' }] } },
+    };
+    answers['/api/storage/files/objects'] = page({
+      objects: [{ key: 'top.pdf', size: 1, etag: 'e', uploaded: '2026-01-01T00:00:00.000Z' }],
+      delimitedPrefixes: ['reports/'],
+      truncated: false,
+      meta: { ...none, total: 2, count: 2 },
+    });
+    await show(<StoragePage />, '/storage?bucket=files');
+    await shows('top.pdf');
+    expect(text()).toContain('of 2');
+    onlineManager.setOnline(false);
+    const folder = [...document.querySelectorAll('tr')].find(r =>
+      r.textContent?.includes('reports'),
+    );
+    await act(async () => folder?.click());
+    await shows(OFFLINE_READ);
+    expect(text()).not.toContain('top.pdf');
+    expect(text()).not.toContain('of 2');
   });
 });

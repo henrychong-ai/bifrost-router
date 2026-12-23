@@ -11,6 +11,7 @@ import {
   parseChangelog,
   renderInlineCode,
 } from '@/lib/parse-changelog';
+import { waitingText } from '@/lib/unanswered';
 
 /** "2026-06-24" → "24 Jun 2026" (en-GB, UTC-pinned so the date never shifts). */
 function formatReleaseDate(isoDate: string): string {
@@ -48,7 +49,7 @@ function matchesSearch(version: ChangelogVersion, lowerQuery: string): boolean {
  */
 export function ChangelogPage() {
   const [search, setSearch] = useState('');
-  const { data: markdown, isLoading, error } = useChangelog();
+  const { data: markdown, isPending, isPaused, error } = useChangelog();
 
   const allVersions = useMemo(() => (markdown ? parseChangelog(markdown) : []), [markdown]);
 
@@ -100,12 +101,14 @@ export function ChangelogPage() {
           />
         </div>
         <span aria-live="polite" className="font-inter text-small text-muted-foreground">
-          {isLoading ? 'Loading...' : `${filtered.length} of ${allVersions.length} versions`}
+          {isPending
+            ? waitingText(isPaused)
+            : `${filtered.length} of ${allVersions.length} versions`}
         </span>
       </div>
 
       {/* Version cards */}
-      {isLoading ? (
+      {isPending ? (
         <div className="space-y-4">
           {['a', 'b', 'c', 'd'].map(placeholder => (
             <Skeleton key={placeholder} className="h-40 w-full" />

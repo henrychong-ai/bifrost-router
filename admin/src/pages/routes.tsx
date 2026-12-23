@@ -133,6 +133,7 @@ import { routeWriteFailureText } from '@/lib/route-write-outcome';
 import type { CreateRouteInput, InvalidRouteRow, Route, UpdateRouteInput } from '@/lib/schemas';
 import { isR2BucketName, isRedirectStatusCode, R2_BUCKETS } from '@/lib/schemas';
 import { downloadPng, downloadSvg } from '@/lib/svg-to-png';
+import { waitingText } from '@/lib/unanswered';
 import { copyToClipboard } from '@/lib/utils';
 import {
   applyUtm,
@@ -1073,7 +1074,7 @@ export function RoutesPage() {
   );
 
   // Fetch routes with server-side search and pagination
-  const { data, isLoading, error } = useRoutes(filters.domain, {
+  const { data, isPending, isPaused, error } = useRoutes(filters.domain, {
     search: debouncedSearch || undefined,
     limit: pageSize,
     offset,
@@ -1839,13 +1840,13 @@ export function RoutesPage() {
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">All Routes</CardTitle>
           <CardDescription className="font-inter">
-            {isLoading
-              ? 'Loading...'
+            {isPending
+              ? waitingText(isPaused)
               : `Showing ${filteredRoutes.length} of ${total} routes${hasActiveFilters ? ' (filtered)' : ''}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isPending ? (
             <div className="space-y-2">
               {Array.from({ length: 5 }, (_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />

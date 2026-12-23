@@ -126,6 +126,7 @@ import { initialQrPageDomain, qrPageNavDomain } from '@/lib/qr-page-domain';
 import { keyOfInput, type RouteStoreKey } from '@/lib/route-pending';
 import { type CreateRouteInput, CreateRouteSchema, type Route } from '@/lib/schemas';
 import { downloadPng, downloadSvg } from '@/lib/svg-to-png';
+import { isUnanswered, OFFLINE_READ } from '@/lib/unanswered';
 
 // =============================================================================
 // Helpers
@@ -1224,7 +1225,10 @@ export function QrCodesPage() {
     [domain, typeFilter, debouncedSearch, limit, offset],
   );
 
-  const { data, isLoading, error } = useQrCodes(queryParams);
+  const list = useQrCodes(queryParams);
+  const { isPaused, error } = list;
+  const unanswered = isUnanswered(list);
+  const data = unanswered ? undefined : list.data;
   const items = data?.items ?? [];
   // Records that cannot be read (v1.38.0): listed flagged, Delete only
   const invalidItems = data?.invalid ?? [];
@@ -1423,8 +1427,11 @@ export function QrCodesPage() {
             <p className="text-sm text-destructive">
               {error instanceof Error ? error.message : 'Failed to load QR codes'}
             </p>
-          ) : isLoading ? (
-            <Skeleton className="h-40 w-full" />
+          ) : unanswered ? (
+            <>
+              {isPaused && <p className="text-sm text-muted-foreground">{OFFLINE_READ}</p>}
+              <Skeleton className="h-40 w-full" />
+            </>
           ) : items.length === 0 && invalidItems.length === 0 ? (
             <p className="py-8 text-center text-sm text-muted-foreground">
               No QR codes yet{debouncedSearch ? ' matching your search' : ''}.

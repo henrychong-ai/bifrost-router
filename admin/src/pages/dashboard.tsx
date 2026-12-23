@@ -59,6 +59,7 @@ import {
 } from '@/lib/dashboard-analytics';
 import { buildRecentActivityHref } from '@/lib/dashboard-navigation';
 import type { AnalyticsSummary, TopClick, TopPage, TopProxy } from '@/lib/schemas';
+import { OFFLINE_READ } from '@/lib/unanswered';
 import { copyToClipboard } from '@/lib/utils';
 
 const PERIOD_OPTIONS = [
@@ -132,7 +133,8 @@ function KpiCard({
         ) : (
           <p className="font-inter text-xlarge font-bold text-blue-950 tabular-nums">{value}</p>
         )}
-        <p className="mt-1 text-tiny text-muted-foreground">{detail}</p>
+        {/* No number at all without an answer: a 0 would be one */}
+        <p className="mt-1 text-tiny text-muted-foreground">{isLoading ? '\u00a0' : detail}</p>
         {delta !== undefined && !isLoading && <Delta value={delta} />}
       </CardContent>
     </Card>
@@ -513,7 +515,7 @@ export function DashboardPage() {
 
   const {
     data: summary,
-    isLoading,
+    isPaused,
     isFetching,
     error,
     refetch,
@@ -534,9 +536,7 @@ export function DashboardPage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="font-inter text-huge font-bold text-blue-950">Dashboard</h1>
-            {isFetching && !isLoading && (
-              <RefreshCw className="size-4 animate-spin text-blue-600" />
-            )}
+            {isFetching && summary && <RefreshCw className="size-4 animate-spin text-blue-600" />}
           </div>
           <p className="mt-1 max-w-3xl text-small text-muted-foreground">
             Domain-aware traffic overview with Cloudflare Health Checks excluded by default and
@@ -674,6 +674,8 @@ export function DashboardPage() {
         </Card>
       )}
 
+      {!summary && isPaused && <p className="text-small text-muted-foreground">{OFFLINE_READ}</p>}
+
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           title="Recorded events"
@@ -682,7 +684,7 @@ export function DashboardPage() {
           delta={summary?.overview.deltaPercent}
           badge="Partial coverage"
           icon={Activity}
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Redirect clicks"
@@ -691,7 +693,7 @@ export function DashboardPage() {
           delta={summary?.clicks.deltaPercent}
           icon={MousePointerClick}
           href="/analytics/redirects"
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Downloads"
@@ -700,7 +702,7 @@ export function DashboardPage() {
           delta={summary?.downloads.deltaPercent}
           icon={FileDown}
           href="/analytics/downloads"
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Proxy requests"
@@ -709,7 +711,7 @@ export function DashboardPage() {
           delta={summary?.proxy.deltaPercent}
           icon={ServerCog}
           href="/analytics/proxy"
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Website pages"
@@ -718,14 +720,14 @@ export function DashboardPage() {
           delta={summary?.views.deltaPercent}
           icon={Globe}
           href="/analytics/views"
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Unique full URLs"
           value={(summary?.overview.uniqueUrls ?? 0).toLocaleString()}
           detail="Domain and path counted together"
           icon={Route}
-          isLoading={isLoading}
+          isLoading={!summary}
         />
         <KpiCard
           title="Unified requests"
@@ -737,7 +739,7 @@ export function DashboardPage() {
           }
           badge="Not in headline"
           icon={ShieldCheck}
-          isLoading={isLoading}
+          isLoading={!summary}
         />
       </div>
 

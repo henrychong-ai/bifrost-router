@@ -19,6 +19,7 @@ import {
   analyticsFiltersToSearchParams,
   parseAnalyticsFilterSearchParams,
 } from '@/lib/analytics-filter-url';
+import { waitingText } from '@/lib/unanswered';
 
 function formatDate(timestamp: number): string {
   return new Date(timestamp * 1000).toLocaleString();
@@ -53,7 +54,7 @@ export function RedirectsPage() {
     [limit, offset, filters.domain, filters.days, filters.country, debouncedSearch],
   );
 
-  const { data, isLoading, error } = useClicks(queryParams);
+  const { data, isPending, isPaused, error } = useClicks(queryParams);
 
   // Handle filter changes - reset pagination when filters change
   const handleFilterChange = (newFilters: FilterState) => {
@@ -111,13 +112,13 @@ export function RedirectsPage() {
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">Redirect Log</CardTitle>
           <CardDescription className="font-inter">
-            {isLoading
-              ? 'Loading...'
+            {isPending
+              ? waitingText(isPaused)
               : `Showing ${data?.items.length || 0} of ${data?.meta.total || 0} redirects`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isPending ? (
             <div className="space-y-2">
               {Array.from({ length: 10 }, (_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />
