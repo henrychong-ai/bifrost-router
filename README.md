@@ -757,7 +757,7 @@ pnpm run deploy:dev   # Deploy to dev environment
 | Layer | Technology | Version |
 |-------|------------|---------|
 | **Language** | TypeScript | 6.0.3 |
-| **Framework** | [Hono](https://hono.dev/) | 4.13.18 |
+| **Framework** | [Hono](https://hono.dev/) | 4.13.28 |
 | **Runtime** | Cloudflare Workers | — |
 | **CLI** | Wrangler | 4.160.0 |
 | **Validation** | Zod | 4.6.7 |
