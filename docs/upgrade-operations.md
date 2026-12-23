@@ -80,6 +80,9 @@ dangerous for it**: the delete normalises the path, so `DELETE
 ?path=/promo?x` resolves to `/promo` and would delete a different, live
 route. Repair such a record by its EXACT KV key, outside the API.
 
+`put` and `delete` need `--preview false`: the `ROUTES` binding has a preview
+namespace too, and without the flag Wrangler stops and asks which one you mean.
+
 1. Find the keys (route keys are `{domain}:{path}`), per supported domain:
 
    ```bash
@@ -119,7 +122,7 @@ route. Repair such a record by its EXACT KV key, outside the API.
    `new.json`:
 
    ```bash
-   wrangler kv key put --binding ROUTES --remote 'links.example.com:/promo-x' --path new.json
+   wrangler kv key put --binding ROUTES --remote --preview false 'links.example.com:/promo-x' --path new.json
    wrangler kv key get --binding ROUTES --remote 'links.example.com:/promo-x' > check.json
    diff <(jq -S . new.json) <(jq -S . check.json) && echo verified
    ```
@@ -127,7 +130,7 @@ route. Repair such a record by its EXACT KV key, outside the API.
 6. Only after it verified, delete the OLD key, exactly as stored:
 
    ```bash
-   wrangler kv key delete --binding ROUTES --remote 'links.example.com:/promo?x'
+   wrangler kv key delete --binding ROUTES --remote --preview false 'links.example.com:/promo?x'
    ```
 
    Then open the route in the dashboard at its new path and check it serves.
