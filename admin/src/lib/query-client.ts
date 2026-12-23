@@ -1,4 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
+import { retryReads } from './query-retry';
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -7,8 +8,8 @@ export const queryClient = new QueryClient({
       staleTime: 30 * 1000,
       // Cache time: 5 minutes - data stays in cache this long after becoming unused
       gcTime: 5 * 60 * 1000,
-      // Retry failed requests 3 times
-      retry: 3,
+      // Retry a failed request 3 times, but never a final answer
+      retry: retryReads(3),
       // Retry delay: exponential backoff
       retryDelay: attemptIndex => Math.min(1000 * 2 ** attemptIndex, 30000),
       // Refetch on window focus for fresh data

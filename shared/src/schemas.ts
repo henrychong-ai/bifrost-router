@@ -1049,18 +1049,20 @@ export const AuditSourceSchema = z.enum(['bifrost', 'r2_event', 'cf_audit']);
 export type AuditSource = z.infer<typeof AuditSourceSchema>;
 
 /**
- * Audit log entry schema
+ * Audit log entry schema. `action` and `source` are plain strings, not the
+ * enums: a row can come from a newer Worker (or one since rolled back), and one
+ * value this build does not know must not make the whole page unreadable.
  */
 export const AuditLogSchema = z.object({
   id: z.number(),
   domain: z.string(),
-  action: AuditActionSchema,
+  action: z.string(),
   actorLogin: z.string().nullable(),
   actorName: z.string().nullable(),
   path: z.string().nullable(),
   details: z.string().nullable(),
   ipAddress: z.string().nullable(),
-  source: AuditSourceSchema,
+  source: z.string(),
   createdAt: z.number(),
 });
 

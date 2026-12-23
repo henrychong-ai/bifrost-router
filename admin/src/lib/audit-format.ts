@@ -1,4 +1,4 @@
-import { isRecord } from '@bifrost/shared';
+import { isRecord, ownEntry } from '@bifrost/shared';
 import type { AuditAction, AuditLog, AuditSource } from '@/lib/schemas';
 
 export function formatDate(timestamp: number): string {
@@ -43,6 +43,13 @@ export const ACTION_COLORS: Record<AuditAction, string> = {
   qr_delete: 'bg-red-100 text-red-800 border-red-200',
 };
 
+/** The badge colour of an action or a source this dashboard does not know. */
+const NEUTRAL_COLOR = 'bg-charcoal-100 text-charcoal-700 border-charcoal-200';
+
+/** An action's badge colour. */
+export const actionColor = (action: string): string =>
+  ownEntry(ACTION_COLORS, action) ?? NEUTRAL_COLOR;
+
 /**
  * Source pipeline badges. 'bifrost' renders no badge (the default,
  * uninteresting case); external pipelines get a visible marker.
@@ -58,6 +65,13 @@ export const SOURCE_COLORS: Record<AuditSource, string> = {
   r2_event: 'bg-orange-100 text-orange-800 border-orange-200',
   cf_audit: 'bg-blue-100 text-blue-800 border-blue-200',
 };
+
+/** A source's badge text: its name as stored when this dashboard does not know it. */
+export const sourceLabel = (source: string): string => ownEntry(SOURCE_LABELS, source) ?? source;
+
+/** A source's badge colour. */
+export const sourceColor = (source: string): string =>
+  ownEntry(SOURCE_COLORS, source) ?? NEUTRAL_COLOR;
 
 /**
  * The detail fields the Worker writes to an audit row; which are present
@@ -248,6 +262,11 @@ function isNonEmptyString(value: unknown): value is string {
 export function computeNavTargets(
   log: Pick<AuditLog, 'action' | 'domain' | 'path' | 'details'>,
 ): NavTarget[] {
+  // What an action this dashboard does not know refers to is not known either
+  if (ownEntry(ACTION_COLORS, log.action) === undefined) {
+    return [];
+  }
+
   // cf_config_change rows live under domain='storage' but their path is
   // `resource.type/resource.id` (e.g. "queue/bifrost-r2-events"), not a real
   // bucket/key — a storage nav target would dead-end on a non-existent bucket.

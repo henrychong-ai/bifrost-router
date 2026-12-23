@@ -757,7 +757,10 @@ describe('the route queries show their cached listing through the store', () => 
     const stale = route({ type: 'r2', target: 'a.pdf', updatedAt: 5 });
     client.setQueryData(routeKeys.list(HC), list([stale]));
     client.setQueryData(routeKeys.search('talk'), list([{ ...stale, domain: HC }]));
-    client.setQueryData(routeKeys.byTarget('files', 'a.pdf'), [{ ...stale, domain: HC }]);
+    client.setQueryData(routeKeys.byTarget('files', 'a.pdf'), {
+      routes: [{ ...stale, domain: HC }],
+      unreadable: 0,
+    });
     const listed = await renderHook(() => ({
       page: useRoutes(HC).data?.routes,
       search: useSearchRoutes('talk').data?.routes,
@@ -797,7 +800,10 @@ describe('the route queries show their cached listing through the store', () => 
         domain: HC,
       };
       const shown = { ...plain, usage: 'preview-image' as const, previewImage: true as const };
-      client.setQueryData(routeKeys.byTarget('assets', 'previews/a.png'), [shown]);
+      client.setQueryData(routeKeys.byTarget('assets', 'previews/a.png'), {
+        routes: [shown],
+        unreadable: 0,
+      });
       const listed = await renderHook(() => useRoutesByTarget('assets', 'previews/a.png').data);
       expect(listed.current).toEqual([shown]);
       const renamed = { ...plain, previewTitle: 'Renamed', updatedAt: 6 };
@@ -1064,7 +1070,7 @@ describe('expiry touches only what is on screen (v1.41.1 review)', () => {
     routes.list.mockImplementation(async (domain: unknown) =>
       domain === HC ? list([stale]) : list([{ ...stale, domain: HC }]),
     );
-    routes.byTarget.mockResolvedValue([{ ...stale, domain: HC }]);
+    routes.byTarget.mockResolvedValue({ routes: [{ ...stale, domain: HC }], unreadable: 0 });
     const page = await mount(root, () => useRoutes(HC).data?.routes);
     await vi.waitFor(() => expect(page.current).toEqual([stale]));
     await openAndClosePanels();
@@ -1085,14 +1091,14 @@ describe('expiry touches only what is on screen (v1.41.1 review)', () => {
 
     // Reopened: loading, then the fresh rows, never the pre-write raw ones
     const listed = deferred<ReturnType<typeof list>>();
-    const answered = deferred<Array<Route & { domain: string }>>();
+    const answered = deferred<{ routes: Array<Route & { domain: string }>; unreadable: number }>();
     routes.list.mockReturnValue(listed.promise);
     routes.byTarget.mockReturnValue(answered.promise);
     const reopened = await mount(panel, panels);
     expect(reopened.current).toEqual({ search: undefined, byTarget: undefined });
     await act(async () => {
       listed.resolve(list([saved]));
-      answered.resolve([saved]);
+      answered.resolve({ routes: [saved], unreadable: 0 });
       await vi.advanceTimersByTimeAsync(10);
     });
     await vi.waitFor(() =>
@@ -1105,7 +1111,7 @@ describe('expiry touches only what is on screen (v1.41.1 review)', () => {
 
   it('an unwatched query whose fetch would fail never blocks the expiry', async () => {
     routes.list.mockResolvedValue(list([route()]));
-    routes.byTarget.mockResolvedValue([{ ...route(), domain: HC }]);
+    routes.byTarget.mockResolvedValue({ routes: [{ ...route(), domain: HC }], unreadable: 0 });
     const page = await mount(root, () => useRoutes(HC).data?.routes);
     await vi.waitFor(() => expect(page.current).toEqual([route()]));
     await openAndClosePanels();
@@ -1124,7 +1130,7 @@ describe('expiry touches only what is on screen (v1.41.1 review)', () => {
 
   it('a watched by-target answer whose refetch fails keeps the batch until it lands', async () => {
     routes.list.mockResolvedValue(list([route()]));
-    routes.byTarget.mockResolvedValue([{ ...route(), domain: HC }]);
+    routes.byTarget.mockResolvedValue({ routes: [{ ...route(), domain: HC }], unreadable: 0 });
     const page = await mount(root, () => useRoutes(HC).data?.routes);
     const open = await mount(panel, panels);
     await vi.waitFor(() => expect(open.current.byTarget).toEqual([{ ...route(), domain: HC }]));
@@ -1138,7 +1144,10 @@ describe('expiry touches only what is on screen (v1.41.1 review)', () => {
     });
     expect(routes.byTarget).toHaveBeenCalledTimes(2);
     expect(pendingRoutes.size()).toBe(1);
-    routes.byTarget.mockResolvedValue([{ ...route({ updatedAt: 6 }), domain: HC }]);
+    routes.byTarget.mockResolvedValue({
+      routes: [{ ...route({ updatedAt: 6 }), domain: HC }],
+      unreadable: 0,
+    });
     await act(async () => {
       await vi.advanceTimersByTimeAsync(PENDING_ROUTE_EXPIRY_RETRY_MS + 10);
     });

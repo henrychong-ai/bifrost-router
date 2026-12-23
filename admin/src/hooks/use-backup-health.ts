@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api, type BackupHealthResponse } from '@/lib/api-client';
+import { retryReads } from '@/lib/query-retry';
 
 // =============================================================================
 // Query Keys
@@ -25,7 +26,7 @@ export function useBackupHealth() {
     queryFn: () => api.backup.health(),
     refetchInterval: 5 * 60 * 1000, // Refresh every 5 minutes
     staleTime: 60 * 1000, // Consider stale after 1 minute
-    retry: 1, // Only retry once on failure
+    retry: retryReads(1), // Only retry once on failure
   });
 }
 

@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { api } from '@/lib/api-client';
+import { retryReads } from '@/lib/query-retry';
 
 // =============================================================================
 // Query Keys
@@ -27,6 +28,6 @@ export function useChangelog() {
     queryKey: changelogKeys.markdown(),
     queryFn: () => api.changelog.get(),
     staleTime: 5 * 60 * 1000,
-    retry: 1,
+    retry: retryReads(1),
   });
 }

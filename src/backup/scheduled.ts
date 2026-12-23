@@ -1,21 +1,11 @@
 import type { Bindings } from '../types';
 import { errorName } from '../utils/error-name';
 import { BACKUP_BUCKET_NOT_CONFIGURED } from './constants';
+import { dayOf } from './days';
 import { BACKUP_FAILED_GENERIC, fixedBackupFailure } from './integrity';
 import { backupKV } from './kv';
 import { writeManifest } from './manifest';
 import type { BackupResult } from './types';
-
-/**
- * Get current date in YYYYMMDD format (UTC)
- */
-function getDateString(): string {
-  const now = new Date();
-  const year = now.getUTCFullYear();
-  const month = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(now.getUTCDate()).padStart(2, '0');
-  return `${year}${month}${day}`;
-}
 
 /**
  * Handle scheduled backup event
@@ -30,11 +20,17 @@ function getDateString(): string {
  * KV backups are retained indefinitely (~8KB/day, negligible storage).
  *
  * @param env - Worker environment bindings
+ * @param scheduledTime - When the cron was due (ms). It names the backup, so a
+ *   run that starts after midnight UTC still stores the day it belongs to. Now,
+ *   when left out
  * @returns Backup result with manifest or error
  */
-export async function handleScheduled(env: Bindings): Promise<BackupResult> {
+export async function handleScheduled(
+  env: Bindings,
+  scheduledTime?: number,
+): Promise<BackupResult> {
   const startTime = Date.now();
-  const date = getDateString();
+  const date = dayOf(scheduledTime ?? startTime);
 
   try {
     // Verify BACKUP_BUCKET is configured

@@ -3,12 +3,14 @@
  */
 
 import { env } from 'cloudflare:test';
-import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   allocateFeedbackShortId,
   type CreateFeedbackData,
   createFeedback,
   deleteFeedback,
+  FEEDBACK_UNREADABLE_MESSAGE,
+  FeedbackUnreadableError,
   getFeedbackById,
   listFeedback,
   triageFeedback,
@@ -138,16 +140,30 @@ describe('db/feedback', () => {
     expect(await getFeedbackById(env.DB, item.id)).toBeNull();
   });
 
-  it('list degrades gracefully (returns []) before the migration', async () => {
+  it('throws a 503 when the table cannot be read, never an empty list or a missing item', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await env.DB.prepare('DROP TABLE IF EXISTS feedback').run();
-    expect(await listFeedback(env.DB, {})).toEqual([]);
-    await env.DB.prepare(FEEDBACK_DDL).run(); // restore for isolation
+    try {
+      await expect(listFeedback(env.DB, {})).rejects.toThrow(FeedbackUnreadableError);
+      await expect(getFeedbackById(env.DB, 'any')).rejects.toMatchObject({
+        status: 503,
+        code: 'FEEDBACK_UNREADABLE',
+        message: FEEDBACK_UNREADABLE_MESSAGE,
+      });
+      // The class only: a database's text can quote what it was asked
+      expect(error.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+        { level: 'error', message: 'listFeedback failed', errorName: 'Error' },
+        { level: 'error', message: 'getFeedbackById failed', errorName: 'Error' },
+      ]);
+    } finally {
+      error.mockRestore();
+      await env.DB.prepare(FEEDBACK_DDL).run(); // restore for isolation
+    }
   });
 
   // v1.38.0: JSON columns are read as unknown and validated; a bad stored
   // value reads as its fallback with one fixed log line, never the value
   it('reads an invalid context or screenshot-key column as its fallback, quoting nothing', async () => {
-    const { vi } = await import('vitest');
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     try {
       const created = await createFeedback(env.DB, data());

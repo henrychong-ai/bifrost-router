@@ -12,6 +12,7 @@ import {
 import { ExternalLink, Loader2, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { toast } from 'sonner';
+import { ReadFailure } from '@/components/read-failure';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -45,7 +46,7 @@ export function FeedbackDetailDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data: item, isLoading } = useFeedbackItem(open ? id : null);
+  const { data: item, error, refetch, isFetching } = useFeedbackItem(open ? id : null);
   const triage = useTriageFeedback();
   const del = useDeleteFeedback();
 
@@ -143,11 +144,23 @@ export function FeedbackDetailDialog({
             {item ? `${item.shortId} — ${item.title}` : 'Feedback'}
           </DialogTitle>
           <DialogDescription className="font-inter">
-            {item ? `Submitted by ${item.submitterEmail ?? '—'} · ${item.createdAt}` : 'Loading…'}
+            {item
+              ? `Submitted by ${item.submitterEmail ?? '—'} · ${item.createdAt}`
+              : error
+                ? 'Not loaded'
+                : 'Loading…'}
           </DialogDescription>
         </DialogHeader>
 
-        {isLoading || !item ? (
+        {error && (
+          <ReadFailure
+            what="This item"
+            error={error}
+            onRetry={() => void refetch()}
+            retrying={isFetching}
+          />
+        )}
+        {error && !item ? null : !item ? (
           <div className="flex items-center justify-center py-10">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           </div>

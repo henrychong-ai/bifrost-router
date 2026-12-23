@@ -1,9 +1,10 @@
 /**
  * Feedback DB helpers (v1.26.0).
  *
- * Error policy: reads SWALLOW errors (return null/[] so the API degrades
- * gracefully before the 0009 migration is applied), writes THROW so the HTTP
- * handler can surface failure. The `F-<n>` short-id is allocated atomically from
+ * Error policy: a read that fails throws {@link FeedbackUnreadableError} (a
+ * 503), never an empty list or a missing item, which would read as "nothing
+ * was reported"; that includes a database without the 0009 migration. Writes
+ * throw the database's own error. The `F-<n>` short-id is allocated atomically from
  * the `counters` table (D1 serialises writes).
  *
  * Auth model: single ADMIN_API_KEY → one admin sees ALL feedback. There is no
@@ -25,6 +26,7 @@ import {
 } from '@bifrost/shared';
 import { and, asc, desc, eq, gte } from 'drizzle-orm';
 import { logInvalidBoundary, readStoredJson, type Validator } from '../utils/boundary';
+import { CodedHTTPException } from '../utils/coded-http-exception';
 import { errorName } from '../utils/error-name';
 import { createDb } from './index';
 import { type FeedbackRow, feedback } from './schema';
@@ -178,7 +180,28 @@ export interface ListFeedbackFilters {
   sort?: FeedbackSort;
 }
 
-/** List feedback rows (filtered). READ — swallows errors → []. */
+/** The code and the fixed message of {@link FeedbackUnreadableError}. */
+export const FEEDBACK_UNREADABLE = 'FEEDBACK_UNREADABLE';
+export const FEEDBACK_UNREADABLE_MESSAGE =
+  'The feedback could not be read from the database, so nothing is known about it. Try again; if it stays, check that the database migrations are applied.';
+
+/** A feedback read the database failed: a fixed 503, its text never logged or answered. */
+export class FeedbackUnreadableError extends CodedHTTPException {
+  constructor(message: string = FEEDBACK_UNREADABLE_MESSAGE) {
+    super(503, FEEDBACK_UNREADABLE, message);
+    this.name = 'FeedbackUnreadableError';
+  }
+}
+
+/** Log a failed read by its class only and give the error to throw. */
+function unreadable(read: string, error: unknown): FeedbackUnreadableError {
+  console.error(
+    JSON.stringify({ level: 'error', message: `${read} failed`, errorName: errorName(error) }),
+  );
+  return new FeedbackUnreadableError();
+}
+
+/** List feedback rows (filtered). READ — throws FeedbackUnreadableError. */
 export async function listFeedback(
   db: D1Database,
   filters: ListFeedbackFilters = {},
@@ -209,29 +232,26 @@ export async function listFeedback(
       .offset(offset);
     return rows.map(rowToFeedbackItem);
   } catch (error) {
-    console.error(
-      JSON.stringify({
-        level: 'error',
-        message: 'listFeedback failed',
-        errorName: errorName(error),
-      }),
-    );
-    return [];
+    throw unreadable('listFeedback', error);
   }
 }
 
-/** Get a single feedback row by id. READ — swallows errors → null. */
+/** Get a single feedback row by id, null when there is none. READ — throws FeedbackUnreadableError. */
 export async function getFeedbackById(db: D1Database, id: string): Promise<FeedbackItem | null> {
   try {
     const drizzleDb = createDb(db);
     const rows = await drizzleDb.select().from(feedback).where(eq(feedback.id, id)).limit(1);
     return rows[0] ? rowToFeedbackItem(rows[0]) : null;
-  } catch {
-    return null;
+  } catch (error) {
+    throw unreadable('getFeedbackById', error);
   }
 }
 
-/** Apply a triage patch and return the updated row. WRITE — throws on failure. */
+/**
+ * Apply a triage patch and return the updated row. WRITE — throws on failure:
+ * a FeedbackUnreadableError means the patch was applied and only reading the
+ * row back failed.
+ */
 export async function triageFeedback(
   db: D1Database,
   id: string,

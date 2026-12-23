@@ -13,14 +13,14 @@ import {
 } from '@/components/ui/dialog';
 import { type SupportedDomain, useRoutesFilters } from '@/context';
 import {
-  ACTION_COLORS,
+  actionColor,
   computeNavTargets,
   formatDate,
   formatRelativeTime,
   parseDetails,
   prettyPrintDetails,
-  SOURCE_COLORS,
-  SOURCE_LABELS,
+  sourceColor,
+  sourceLabel,
 } from '@/lib/audit-format';
 import { type AuditLog, SUPPORTED_DOMAINS } from '@/lib/schemas';
 import { copyToClipboard } from '@/lib/utils';
@@ -77,13 +77,13 @@ export function AuditDetailDialog({
                 <DialogTitle className="font-inter font-semibold text-blue-950">
                   Audit record
                 </DialogTitle>
-                <Badge variant="outline" className={`${ACTION_COLORS[log.action]} font-inter`}>
+                <Badge variant="outline" className={`${actionColor(log.action)} font-inter`}>
                   <AuditActionIcon action={log.action} />
                   {log.action}
                 </Badge>
                 {log.source !== 'bifrost' && (
-                  <Badge variant="outline" className={`${SOURCE_COLORS[log.source]} font-inter`}>
-                    {SOURCE_LABELS[log.source]}
+                  <Badge variant="outline" className={`${sourceColor(log.source)} font-inter`}>
+                    {sourceLabel(log.source)}
                   </Badge>
                 )}
               </div>
@@ -123,7 +123,7 @@ export function AuditDetailDialog({
                 <span className="font-mono">#{log.id}</span>
               </Field>
               <Field label="Source">
-                <span className="font-inter">{SOURCE_LABELS[log.source]}</span>
+                <span className="font-inter">{sourceLabel(log.source)}</span>
               </Field>
             </div>
 

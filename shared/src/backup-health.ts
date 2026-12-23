@@ -158,6 +158,23 @@ export const HealthChecksSchema = z.object({
 export type HealthChecks = z.infer<typeof HealthChecksSchema>;
 
 /**
+ * A run of days, both ends included, without a usable daily backup:
+ * `missing` (none stored, and a later one was), `late` (due, and none stored
+ * since) or `incomplete` (no manifest, which is written last: the run was cut
+ * short).
+ */
+export const MissedBackupsSchema = z.object({
+  /** First day, YYYYMMDD */
+  from: z.string(),
+  /** Last day, YYYYMMDD */
+  to: z.string(),
+  days: z.number(),
+  state: z.enum(['missing', 'late', 'incomplete']),
+});
+
+export type MissedBackups = z.infer<typeof MissedBackupsSchema>;
+
+/**
  * Complete backup health response
  */
 export const BackupHealthResponseSchema = z.object({
@@ -171,6 +188,22 @@ export const BackupHealthResponseSchema = z.object({
   issues: z.array(HealthIssueSchema),
   /** Individual check results */
   checks: HealthChecksSchema,
+  /**
+   * The days without a usable backup, oldest first, each an issue too. Absent
+   * where no daily backup is scheduled, when no backup was found, and from an
+   * older Worker.
+   */
+  missedBackups: z.array(MissedBackupsSchema).optional(),
+  /**
+   * The day whose backup is being written right now (YYYYMMDD). `lastBackup` is
+   * then the one before it. Absent otherwise.
+   */
+  backupInProgress: z.string().optional(),
+  /**
+   * False where no daily backup is scheduled (development); absent otherwise.
+   * An empty bucket or an old backup is not a fault there.
+   */
+  dailyBackupScheduled: z.boolean().optional(),
 });
 
 export type BackupHealthResponse = z.infer<typeof BackupHealthResponseSchema>;

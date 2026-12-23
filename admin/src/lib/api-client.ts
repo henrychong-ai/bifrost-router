@@ -556,20 +556,27 @@ export const routesApi = {
   },
 
   /**
-   * Find routes by R2 target (bucket + key)
+   * Find routes by R2 target (bucket + key). `unreadable` counts the stored
+   * routes that could not be read, any of which may use the object too (0 from
+   * an older Worker, which does not say).
    * @param bucket - R2 bucket name
    * @param target - R2 object key
    */
-  async byTarget(bucket: string, target: string): Promise<RouteWithDomain[]> {
+  async byTarget(
+    bucket: string,
+    target: string,
+  ): Promise<{ routes: RouteWithDomain[]; unreadable: number }> {
     const query = buildQueryString({ bucket, target });
     const response = await fetchApi(
       `/api/routes/by-target${query}`,
-      ApiResponseSchema(z.object({ routes: z.array(RouteWithDomainSchema) })),
+      ApiResponseSchema(
+        z.object({ routes: z.array(RouteWithDomainSchema), unreadable: z.number().default(0) }),
+      ),
     );
     if (!response.success || !response.data) {
       throw new ApiError(500, response.error || 'Failed to fetch routes by target');
     }
-    return response.data.routes;
+    return response.data;
   },
 };
 

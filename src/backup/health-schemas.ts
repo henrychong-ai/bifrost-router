@@ -24,6 +24,8 @@ export {
   LastBackupInfoSchema,
   type ManifestSummary,
   ManifestSummarySchema,
+  type MissedBackups,
+  MissedBackupsSchema,
   type SkippedRecords,
   SkippedRecordsSchema,
 } from '@bifrost/shared';
@@ -40,6 +42,11 @@ export interface HealthCheckConfig {
   minExpectedRoutes: number;
   /** Maximum allowed route count drop ratio (default: 0.5 = 50%) */
   routeDropThreshold: number;
+  /**
+   * Whether a daily backup is due in this environment (default: true). Without
+   * one, an empty bucket, an old backup and missing days are not faults.
+   */
+  dailyBackupScheduled: boolean;
 }
 
 /**
@@ -50,4 +57,5 @@ export const DEFAULT_HEALTH_CONFIG: HealthCheckConfig = {
   criticalAgeHours: 26,
   minExpectedRoutes: 100,
   routeDropThreshold: 0.5,
+  dailyBackupScheduled: true,
 };

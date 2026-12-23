@@ -149,6 +149,16 @@ export function BackupHealthWidget() {
           ) : (
             <p className="text-sm text-muted-foreground">No backup found</p>
           )}
+          {health.backupInProgress && (
+            <p className="text-xs text-muted-foreground">
+              The backup for {health.backupInProgress} is being written now.
+            </p>
+          )}
+          {health.dailyBackupScheduled === false && (
+            <p className="text-xs text-muted-foreground">
+              No daily backup is scheduled in this environment.
+            </p>
+          )}
 
           {health.issues.length > 0 && (
             <div className="mt-3 pt-3 border-t">

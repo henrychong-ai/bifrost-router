@@ -191,12 +191,13 @@ export function useUpdateObjectMetadata() {
  * saved `updatedAt`), one it deleted or moved away is hidden, and one whose
  * saved answer no longer serves the object (its target, bucket or type
  * changed) is dropped by the Worker's own match (`routeR2ObjectId`). A route
- * that newly serves it shows on the refetch.
+ * that newly serves it shows on the refetch. `unreadable` is how many stored
+ * routes could not be read, so whether they use the object is not known.
  */
 export function useRoutesByTarget(bucket: string, target: string) {
   const view = usePendingRouteView();
   const select = useCallback(
-    (rows: RouteWithDomain[]) => {
+    ({ routes: rows, unreadable }: { routes: RouteWithDomain[]; unreadable: number }) => {
       const object = r2ObjectId(bucket, target);
       // The Worker's two rules (matchRoutesByR2Target, v1.48.0): a route
       // serves the object, or shows it as its link-preview image
@@ -210,7 +211,7 @@ export function useRoutesByTarget(bucket: string, target: string) {
       // A saved route still belongs here when either holds, and its labels
       // are derived again: the store's saved answer is a plain route, with
       // no `usage` or `previewImage`
-      return view
+      const routes = view
         .projectRows(rows, route => serves(route) || namesImage(route))
         .map(route => {
           // A server row neither rule explains here (the bundle's map may
@@ -223,15 +224,24 @@ export function useRoutesByTarget(bucket: string, target: string) {
             ...(namesImage(route) ? { previewImage: true as const } : {}),
           };
         });
+      return { routes, unreadable };
     },
     [view, bucket, target],
   );
-  return useQuery({
+  const { data, isPending, error, refetch, isFetching } = useQuery({
     queryKey: routeKeys.byTarget(bucket, target),
     queryFn: () => api.routes.byTarget(bucket, target),
     select,
     enabled: !!bucket && !!target,
   });
+  return {
+    data: data?.routes,
+    unreadable: data?.unreadable ?? 0,
+    isPending,
+    error,
+    refetch,
+    isFetching,
+  };
 }
 
 export function usePurgeCache() {

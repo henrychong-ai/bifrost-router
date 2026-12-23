@@ -12,6 +12,7 @@ import {
 import { Loader2, MessageSquarePlus } from 'lucide-react';
 import { useState } from 'react';
 import { FeedbackDetailDialog } from '@/components/feedback-detail-dialog';
+import { ReadFailure } from '@/components/read-failure';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -58,7 +59,9 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
   // past the first page.
   const [priority, setPriority] = useState<string>('all');
   const [sort, setSort] = useState<FeedbackSort>('newest');
-  const { data, isLoading } = useFeedbackList(feedbackListParams({ status, type, priority, sort }));
+  const { data, isPending, error, refetch, isFetching } = useFeedbackList(
+    feedbackListParams({ status, type, priority, sort }),
+  );
 
   const items: FeedbackItem[] = data?.feedback ?? [];
   // ONE clock read for the whole table. `formatFeedbackAge` defaults `now` to a
@@ -130,7 +133,16 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
         </Select>
       </div>
 
-      {isLoading ? (
+      {/* Also above a list read before: it may be out of date */}
+      {error && (
+        <ReadFailure
+          what="The feedback"
+          error={error}
+          onRetry={() => void refetch()}
+          retrying={isFetching}
+        />
+      )}
+      {error && !data ? null : isPending ? (
         <div className="flex justify-center py-10">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>

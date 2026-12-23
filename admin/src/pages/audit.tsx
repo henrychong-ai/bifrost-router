@@ -25,12 +25,13 @@ import {
 import { useAuditFilters } from '@/context';
 import { useAuditLogs, useDebounce } from '@/hooks';
 import {
-  ACTION_COLORS,
+  actionColor,
   formatDate,
   formatRelativeTime,
   parseDetails,
-  SOURCE_COLORS,
   SOURCE_LABELS,
+  sourceColor,
+  sourceLabel,
 } from '@/lib/audit-format';
 import type { AuditAction, AuditLog, AuditSource } from '@/lib/schemas';
 import { AuditSourceSchema } from '@/lib/schemas';
@@ -331,7 +332,7 @@ export function AuditPage() {
                           <div className="flex flex-wrap items-center gap-1">
                             <Badge
                               variant="outline"
-                              className={`${ACTION_COLORS[log.action]} flex items-center gap-1 w-fit font-inter font-medium`}
+                              className={`${actionColor(log.action)} flex items-center gap-1 w-fit font-inter font-medium`}
                             >
                               <AuditActionIcon action={log.action} />
                               {log.action}
@@ -339,9 +340,9 @@ export function AuditPage() {
                             {log.source !== 'bifrost' && (
                               <Badge
                                 variant="outline"
-                                className={`${SOURCE_COLORS[log.source]} w-fit font-inter font-medium`}
+                                className={`${sourceColor(log.source)} w-fit font-inter font-medium`}
                               >
-                                {SOURCE_LABELS[log.source]}
+                                {sourceLabel(log.source)}
                               </Badge>
                             )}
                           </div>

@@ -27,6 +27,8 @@ export {
   LastBackupInfoSchema,
   type ManifestSummary,
   ManifestSummarySchema,
+  type MissedBackups,
+  MissedBackupsSchema,
   type SkippedRecords,
   SkippedRecordsSchema,
 } from './backup-health.js';

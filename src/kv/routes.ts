@@ -792,13 +792,30 @@ export interface MigrateOptions {
 }
 
 /**
+ * A move (migrate or transfer) refused before anything is written, with the
+ * answer's status. Its message is fixed text and the path the caller named.
+ * Any other error of a move, a `KVError` above all, may follow the first of
+ * its two writes and names a KV key, so the handlers match this class, never
+ * an error's text.
+ */
+export class RouteMoveRefusedError extends Error {
+  constructor(
+    message: string,
+    readonly status: 400 | 409,
+  ) {
+    super(message);
+    this.name = 'RouteMoveRefusedError';
+  }
+}
+
+/**
  * Migrate a route from one path to another, optionally applying an update in
  * the same single write at the new key ({@link MigrateOptions}).
  * Preserves createdAt timestamp for audit trail continuity
  * Returns the migrated route config, or null if oldPath not found (or the
  * checked `source` has gone)
- * Throws error if newPath already exists or paths are the same (before any
- * read); a source replaced since the caller read it is refused
+ * Throws RouteMoveRefusedError if newPath already exists or paths are the same
+ * (before any read); a source replaced since the caller read it is refused
  * (RouteSourceChangedError), and a patch over its field caps, or a merged
  * record over the key or size limit (RouteWriteRefusedError), before anything
  * is written
@@ -815,7 +832,7 @@ export async function migrateRoute(
 
   // Validate paths are different
   if (normalizedOldPath === normalizedNewPath) {
-    throw new Error('Old path and new path cannot be the same');
+    throw new RouteMoveRefusedError('Old path and new path cannot be the same', 400);
   }
 
   const oldKey = routeKey(domain, normalizedOldPath);
@@ -833,7 +850,7 @@ export async function migrateRoute(
   const atNew = await readStateOrThrow(kv, newKey);
   if (atNew.status === 'invalid') throw new InvalidStoredRouteError();
   if (atNew.status === 'ok') {
-    throw new Error(`Route already exists at path: ${normalizedNewPath}`);
+    throw new RouteMoveRefusedError(`Route already exists at path: ${normalizedNewPath}`, 409);
   }
 
   // The moved record, with the patch merged as an update merges it, preserved
@@ -880,7 +897,7 @@ export async function transferRoute(
   const normalizedPath = normalizePath(path);
 
   if (fromDomain === toDomain) {
-    throw new Error('Source and destination domains cannot be the same');
+    throw new RouteMoveRefusedError('Source and destination domains cannot be the same', 400);
   }
 
   const oldKey = routeKey(fromDomain, normalizedPath);
@@ -895,7 +912,7 @@ export async function transferRoute(
   const atTarget = await readStateOrThrow(kv, newKey);
   if (atTarget.status === 'invalid') throw new InvalidStoredRouteError();
   if (atTarget.status === 'ok') {
-    throw new Error(`Route already exists at ${toDomain}:${normalizedPath}`);
+    throw new RouteMoveRefusedError(`Route already exists at ${toDomain}:${normalizedPath}`, 409);
   }
 
   const transferredRoute: KVRouteConfig = {
@@ -933,7 +950,11 @@ export type R2TargetRoute = KVRouteConfigWithDomain & {
  * failure.
  */
 export async function scanRoutesByKey(kv: KVNamespace): Promise<KVRouteConfigWithDomain[]> {
-  return (await scanRoutes(kv)).routes.map(entry => ({
+  return keyedRoutes((await scanRoutes(kv)).routes);
+}
+
+function keyedRoutes(routes: readonly ScannedRoute[]): KVRouteConfigWithDomain[] {
+  return routes.map(entry => ({
     ...routeAtKeyPath(entry),
     // The all-domains scan keeps supported domains only
     domain: entry.domain as SupportedDomain,
@@ -999,6 +1020,23 @@ export async function findRoutesByR2Target(
   target: string,
 ): Promise<R2TargetRoute[]> {
   return matchRoutesByR2Target(await scanRoutesByKey(kv), bucket, target);
+}
+
+/**
+ * {@link findRoutesByR2Target}, with how many stored records could not be read
+ * (`unreadable`). Any of them may use the object too, so an answer to a person
+ * who is about to move or delete it says that the list may be short.
+ */
+export async function lookUpR2Target(
+  kv: KVNamespace,
+  bucket: string,
+  target: string,
+): Promise<{ routes: R2TargetRoute[]; unreadable: number }> {
+  const scan = await scanRoutes(kv);
+  return {
+    routes: matchRoutesByR2Target(keyedRoutes(scan.routes), bucket, target),
+    unreadable: scan.invalid.length,
+  };
 }
 
 // Re-export parseRouteKey for use by migration scripts

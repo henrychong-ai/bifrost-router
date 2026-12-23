@@ -12,6 +12,7 @@ import {
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
+import { isDailyBackupScheduled } from '../backup/constants';
 import { checkBackupHealth } from '../backup/health';
 import type { AuditAction } from '../db/analytics';
 import { recordAuditLog } from '../db/analytics';
@@ -23,16 +24,17 @@ import {
   assertRouteKeyFits,
   createRoute,
   deleteRoute,
-  findRoutesByR2Target,
   getRoute,
   getRouteAtExactKey,
   InvalidStoredRouteError,
   listAllDomainRoutes,
+  lookUpR2Target,
   mergeRoutePatch,
   migrateRoute,
   type NewRouteRecord,
   presentRoute,
   ROUTE_CHANGED_DURING_EDIT_MESSAGE,
+  RouteMoveRefusedError,
   type RoutePatch,
   RouteSourceChangedError,
   recoverInvalidRoute,
@@ -311,6 +313,17 @@ function readCredentialAcknowledgement(body: unknown): boolean {
 export const adminRoutes = new Hono<AppEnv>();
 
 /**
+ * No cache may keep an answer: this API is behind a key, and what it answers
+ * is for the caller alone. First in the chain, so it sees every answer,
+ * refusals and errors included. A handler that sets its own Cache-Control
+ * (the changelog, a download) keeps it.
+ */
+adminRoutes.use('*', async (c, next) => {
+  await next();
+  if (!c.res.headers.has('Cache-Control')) c.header('Cache-Control', 'private, no-store');
+});
+
+/**
  * Domain restriction middleware (FIRST - hides admin API on non-primary domains)
  * Returns 404 for requests not from ADMIN_API_DOMAIN
  * This reduces attack surface by exposing admin API on only one domain
@@ -425,7 +438,10 @@ adminRoutes.get('/routes', async c => {
     const domain = domainResult.domain;
     // A stored record that cannot be read is not answered as absent
     // (v1.38.0): 409 ROUTE_RECORD_INVALID, as every write but DELETE answers
-    const route = presentRoute(await getRoute(c.env.ROUTES, domain, pathQuery));
+    const stored = presentRoute(await getRoute(c.env.ROUTES, domain, pathQuery));
+    // Named by the path it is served at, as the listings name it, never by the
+    // record's own `path` field
+    const route = stored && { ...stored, path: normalizePath(pathQuery) };
 
     if (!route) {
       throw new HTTPException(404, {
@@ -1480,14 +1496,10 @@ adminRoutes.post('/routes/migrate', routeWriteBodyLimit, async c => {
       message: `Route migrated from ${oldPath} to ${newPath}`,
     });
   } catch (error) {
-    if (error instanceof HTTPException) throw error;
-    if (error instanceof Error && error.message.includes('already exists')) {
-      return c.json({ success: false, error: error.message }, 409);
-    }
-    if (error instanceof Error && error.message.includes('cannot be the same')) {
-      return c.json({ success: false, error: error.message }, 400);
-    }
-    throw error;
+    // Only a refusal's own text is answered: any other error is not one, may
+    // follow the first of the two writes, and names a KV key
+    if (!(error instanceof RouteMoveRefusedError)) throw error;
+    return c.json({ success: false, error: error.message }, error.status);
   }
 });
 
@@ -1546,7 +1558,9 @@ adminRoutes.get('/backups/health', async c => {
     );
   }
 
-  const health = await checkBackupHealth(bucket);
+  const health = await checkBackupHealth(bucket, {
+    dailyBackupScheduled: isDailyBackupScheduled(c.env.ENVIRONMENT),
+  });
 
   // Always return 200 — status conveyed via JSON body field
   // This prevents HTTP error interceptors from hiding the actual health data
@@ -1746,12 +1760,20 @@ adminRoutes.post('/routes/transfer', routeWriteBodyLimit, async c => {
 
     return c.json({ success: true, data: route });
   } catch (error) {
-    if (error instanceof HTTPException) throw error;
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    const status = message.includes('already exists') ? 409 : 400;
-    return c.json({ success: false, error: message }, status);
+    // As for a migrate. A write that failed is a 500, never a 400: the route
+    // may already answer on both domains
+    if (!(error instanceof RouteMoveRefusedError)) throw error;
+    return c.json({ success: false, error: error.message }, error.status);
   }
 });
+
+/**
+ * What normalize-case reports for a route whose read or write failed. The
+ * lower-case copy is written before the old record is deleted, so both may be
+ * stored; a second run then reports the pair and changes neither.
+ */
+export const NORMALIZE_CASE_STORAGE_FAILURE =
+  'storage failed while it was being moved, so it may exist under both paths: check both';
 
 /**
  * POST /api/routes/normalize-case - Normalize all route paths to lowercase
@@ -1831,8 +1853,21 @@ adminRoutes.post('/routes/normalize-case', async c => {
       await c.env.ROUTES.delete(oldKey);
       migrated++;
     } catch (error) {
-      const msg = error instanceof Error ? error.message : String(error);
-      errors.push(`${route.domain}:${route.path}: ${msg}`);
+      // A refusal's own fixed text; for any other failure a fixed line, never
+      // the platform's text, and the class in the log
+      const refused = error instanceof HTTPException;
+      if (!refused) {
+        console.error(
+          JSON.stringify({
+            level: 'error',
+            message: 'normalize-case failed for a route',
+            errorName: errorName(error),
+          }),
+        );
+      }
+      errors.push(
+        `${route.domain}:${route.path}: ${refused ? error.message : NORMALIZE_CASE_STORAGE_FAILURE}`,
+      );
     }
   }
 
@@ -1852,7 +1887,8 @@ function withoutDomainField(value: object): Record<string, unknown> {
  * showing it as their link-preview image (v1.48.0), labelled by `usage`, with
  * `previewImage: true` on every route that shows it as its link-preview
  * image (also one that serves it). Each route is named by the domain and
- * path of its KV key.
+ * path of its KV key. `unreadable` counts the stored routes that could not be
+ * read: any of them may use the object too.
  *
  * Query parameters:
  * - bucket: a storage bucket name (required; any other name is a 400)
@@ -1873,11 +1909,9 @@ adminRoutes.get('/routes/by-target', async c => {
     return c.json({ success: false, error: 'bucket is not a storage bucket' }, 400);
   }
 
-  const routes = await findRoutesByR2Target(c.env.ROUTES, bucket, target);
-
   return c.json({
     success: true,
-    data: { routes },
+    data: await lookUpR2Target(c.env.ROUTES, bucket, target),
   });
 });
 

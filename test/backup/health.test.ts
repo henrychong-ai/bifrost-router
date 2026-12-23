@@ -417,7 +417,7 @@ describe('checkBackupHealth', () => {
       const date = '20260122';
       const bucket = createMockBucket({
         delimitedPrefixes: [`daily/${date}/`],
-        manifest: createTestManifest({ date }),
+        manifest: createTestManifest({ date, timestamp: Date.parse('2026-01-22T20:01:00Z') }),
         files: createCompleteFilesMap(date),
       });
 

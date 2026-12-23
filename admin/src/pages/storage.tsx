@@ -25,6 +25,7 @@ import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
 import { CommentIndicator, CommentTextarea } from '@/components/comment-field';
 import { PaginationControls } from '@/components/pagination-controls';
+import { ReadFailure } from '@/components/read-failure';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -345,6 +346,53 @@ function UploadDialog({
 // Storage Edit Dialog (unified rename + metadata + replace + associated routes)
 // =============================================================================
 
+/** That some stored routes could not be read, so a file's list of routes may be short. */
+function UnreadableRoutesNote({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <p className="font-inter text-tiny text-amber-800">
+      {count === 1
+        ? '1 stored route could not be read, so it may use this file too.'
+        : `${count} stored routes could not be read, so they may use this file too.`}{' '}
+      The Routes page flags them.
+    </p>
+  );
+}
+
+/** Which routes the file about to be deleted leaves without it, as far as they can be read. */
+function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: string }) {
+  const { data: routes, unreadable, isPending } = useRoutesByTarget(bucket, objectKey);
+  if (isPending) {
+    return (
+      <p className="font-inter text-tiny text-muted-foreground">
+        Looking for routes that use it...
+      </p>
+    );
+  }
+  if (!routes) {
+    return (
+      <p className="font-inter text-tiny text-amber-800">
+        The routes that use this file could not be read, so it is not known whether any does.
+      </p>
+    );
+  }
+  return (
+    <div className="space-y-1">
+      {routes.length > 0 && (
+        <p className="font-inter text-tiny text-amber-800">
+          {routes.length === 1 ? '1 route uses' : `${routes.length} routes use`} this file:{' '}
+          {routes
+            .slice(0, 5)
+            .map(route => `${route.domain}${route.path}`)
+            .join(', ')}
+          {routes.length > 5 && ', ...'}
+        </p>
+      )}
+      <UnreadableRoutesNote count={unreadable} />
+    </div>
+  );
+}
+
 function StorageEditDialog({
   open,
   onOpenChange,
@@ -427,10 +475,14 @@ function StorageEditDialog({
   const [moveOpen, setMoveOpen] = useState(false);
 
   // Associated routes
-  const { data: associatedRoutes, isPending: routesLoading } = useRoutesByTarget(
-    bucket,
-    object.key,
-  );
+  const {
+    data: associatedRoutes,
+    unreadable: unreadableRoutes,
+    isPending: routesLoading,
+    error: routesError,
+    refetch: refetchRoutes,
+    isFetching: routesFetching,
+  } = useRoutesByTarget(bucket, object.key);
   // A route shows this object as its link-preview image (v1.48.0), also one
   // that serves it too (`previewImage`, whose usage is 'file')
   const usedAsPreviewImage =
@@ -636,7 +688,15 @@ function StorageEditDialog({
               <h4 className="font-inter text-small font-semibold text-charcoal-700">
                 Associated Routes
               </h4>
-              {routesLoading ? (
+              {routesError && (
+                <ReadFailure
+                  what="The routes that use this file"
+                  error={routesError}
+                  onRetry={() => void refetchRoutes()}
+                  retrying={routesFetching}
+                />
+              )}
+              {routesError && !associatedRoutes ? null : routesLoading ? (
                 <Skeleton className="h-8 w-full" />
               ) : associatedRoutes && associatedRoutes.length > 0 ? (
                 <div className="space-y-1.5">
@@ -664,9 +724,12 @@ function StorageEditDialog({
                 </div>
               ) : (
                 <p className="font-inter text-tiny text-muted-foreground">
-                  No routes use this file
+                  {unreadableRoutes > 0
+                    ? 'No route that could be read uses this file'
+                    : 'No routes use this file'}
                 </p>
               )}
+              <UnreadableRoutesNote count={unreadableRoutes} />
               <Button
                 size="sm"
                 variant="outline"
@@ -1639,6 +1702,9 @@ export function StoragePage() {
               cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {deleteTarget && (
+            <DeletedFileRoutes bucket={deleteTarget.bucket} objectKey={deleteTarget.object.key} />
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel className="font-inter">Cancel</AlertDialogCancel>
             <AlertDialogAction

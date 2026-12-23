@@ -60,6 +60,7 @@ import { recordAuditLog } from '../db/analytics';
 import {
   createFeedback,
   deleteFeedback,
+  FeedbackUnreadableError,
   getFeedbackById,
   type ListFeedbackFilters,
   listFeedback,
@@ -503,6 +504,10 @@ feedbackRoutes.get('/:id/attachment/:key{.+}', async c => {
 // ---------------------------------------------------------------------------
 // PATCH /api/feedback/:id — triage
 // ---------------------------------------------------------------------------
+
+/** The 503 of a triage that was stored but could not be read back. */
+export const FEEDBACK_SAVED_UNREAD_MESSAGE =
+  'The change was saved, but the item could not be read back. Reload it to see it.';
 feedbackRoutes.patch('/:id', async c => {
   const id = c.req.param('id');
 
@@ -519,7 +524,16 @@ feedbackRoutes.patch('/:id', async c => {
     throw new HTTPException(404, { message: 'Feedback not found' });
   }
 
-  const updated = await triageFeedback(c.env.DB, id, parsed.data);
+  let updated: FeedbackItem | null;
+  let unreadBack = false;
+  try {
+    updated = await triageFeedback(c.env.DB, id, parsed.data);
+  } catch (error) {
+    if (!(error instanceof FeedbackUnreadableError)) throw error;
+    // The change is stored: it is recorded below, and the answer says so
+    updated = existing;
+    unreadBack = true;
+  }
   if (!updated) {
     throw new HTTPException(500, { message: 'Triage update failed' });
   }
@@ -536,6 +550,7 @@ feedbackRoutes.patch('/:id', async c => {
       parsed.data.priority === undefined ? undefined : formatFeedbackPriority(parsed.data.priority),
     type: parsed.data.type,
   });
+  if (unreadBack) throw new FeedbackUnreadableError(FEEDBACK_SAVED_UNREAD_MESSAGE);
   return c.json({ success: true, data: updated });
 });
 

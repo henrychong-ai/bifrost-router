@@ -373,7 +373,8 @@ paths:
         preview-image`, v1.48.0), with `previewImage: true` on each route that
         shows it as its link-preview image, also one that serves it. Each
         route is named by the domain and path of its KV key, where it is
-        served.
+        served. `unreadable` counts the stored routes that could not be read:
+        any of them may use the object too.
       tags: [Routes]
       parameters:
         - name: bucket
@@ -414,6 +415,9 @@ paths:
                                 previewImage:
                                   type: boolean
                                   enum: [true]
+                      unreadable:
+                        type: integer
+                        minimum: 0
         '400':
           description: >-
             A missing bucket or target query parameter, or a bucket that is not
@@ -1163,6 +1167,8 @@ paths:
                           $ref: '#/components/schemas/FeedbackItem'
                       total:
                         type: integer
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
 
   /api/feedback/export:
     get:
@@ -1180,6 +1186,8 @@ paths:
       responses:
         '200':
           description: Export (application/json or text/markdown depending on format)
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
 
   /api/feedback/{id}:
     get:
@@ -1201,6 +1209,8 @@ paths:
                     $ref: '#/components/schemas/FeedbackItem'
         '404':
           description: Feedback not found
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
     patch:
       summary: Triage feedback item
       description: Apply a triage patch. All fields optional, but at least one must be provided.
@@ -1229,6 +1239,8 @@ paths:
           description: Invalid or empty triage payload
         '404':
           description: Feedback not found
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
     delete:
       summary: Delete feedback item
       description: Deletes the feedback row and cascades deletion of its R2 artifacts.
@@ -1254,6 +1266,8 @@ paths:
                         type: string
         '404':
           description: Feedback not found
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
 
   /api/feedback/{id}/attachment/{key}:
     get:
@@ -1285,6 +1299,8 @@ paths:
                 format: binary
         '404':
           description: Feedback or attachment not found
+        '503':
+          $ref: '#/components/responses/FeedbackUnreadable'
 
   /api/qr:
     get:
@@ -1501,6 +1517,27 @@ components:
       name: X-Admin-Key
 
   responses:
+    FeedbackUnreadable:
+      description: >-
+        The database could not be read: `{ success: false, error:
+        FEEDBACK_UNREADABLE, message }`. It says nothing about what is stored,
+        so it is never an empty list or a missing item. After a triage, the
+        message says when the change was saved and only reading the item back
+        failed.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [success, error, message]
+            properties:
+              success:
+                type: boolean
+                enum: [false]
+              error:
+                type: string
+                enum: [FEEDBACK_UNREADABLE]
+              message:
+                type: string
     QrNotFound:
       description: >-
         The QR code does not exist: `{ success: false, error: QR_NOT_FOUND,
@@ -2164,6 +2201,38 @@ components:
                 (v1.40.0). False when R2 could not deliver it (a warning) or
                 verification failed (critical).
 
+        missedBackups:
+          type: array
+          description: >-
+            The days without a usable backup before and after the latest one,
+            oldest first, each reported in `issues` too. Absent when no backup
+            was found and where no daily backup is scheduled.
+          items:
+            type: object
+            required: [from, to, days, state]
+            properties:
+              from:
+                type: string
+                description: First day, YYYYMMDD
+              to:
+                type: string
+                description: Last day, YYYYMMDD
+              days:
+                type: integer
+              state:
+                type: string
+                enum: [missing, late, incomplete]
+        backupInProgress:
+          type: string
+          description: >-
+            The day (YYYYMMDD) whose backup is being written now; `lastBackup`
+            is then the one before it. Absent otherwise.
+        dailyBackupScheduled:
+          type: boolean
+          description: >-
+            False in an environment without the daily backup cron
+            (development), where an empty bucket or an old backup is not a
+            fault. Absent otherwise.
     RouteConfig:
       type: object
       properties:

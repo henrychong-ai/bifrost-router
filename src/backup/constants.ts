@@ -14,6 +14,25 @@ export const BACKUP_BUCKET_NAME = 'bifrost-backups';
 export const BACKUP_DAILY_PREFIX = 'daily/';
 
 /**
+ * UTC hour the daily backup cron fires at (`0 20 * * *` in wrangler.toml).
+ * `test/backup/schedule-config.test.ts` keeps the two in step.
+ */
+export const BACKUP_DUE_HOUR_UTC = 20;
+
+/** The daily backup's cron, which `scheduled()` in src/index.ts dispatches on. */
+export const BACKUP_CRON = `0 ${BACKUP_DUE_HOUR_UTC} * * *`;
+
+/**
+ * Whether this environment has the daily backup cron. Development has none
+ * (`[env.dev.triggers]` in wrangler.toml), so health does not report a backup
+ * that was never due there. Any other value, an unset one included, counts as
+ * scheduled: a misread environment then warns rather than staying silent.
+ */
+export function isDailyBackupScheduled(environment: string | undefined): boolean {
+  return environment !== 'development';
+}
+
+/**
  * Manifest schema version (v2.0.0: KV-only backup; D1 is covered by Cloudflare
  * Time Travel). The one spelling the writer and the validator share.
  */

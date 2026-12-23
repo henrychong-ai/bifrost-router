@@ -5,6 +5,7 @@ import { routePath } from 'hono/route';
 import { secureHeaders } from 'hono/secure-headers';
 import { pollCfAuditLogs } from './audit/cf-audit-poll';
 import { handleScheduled, notifyBackupOutcome } from './backup';
+import { BACKUP_CRON } from './backup/constants';
 import { BACKUP_FAILED_GENERIC } from './backup/integrity';
 import {
   pruneUnifiedTrafficEvents,
@@ -624,8 +625,8 @@ app.onError((err, c) => {
  * one Slack alert when BACKUP_ALERT_SLACK_WEBHOOK is set (a silent no-op when
  * it is not). It never throws, so it cannot change the outcome below.
  */
-async function runScheduledBackup(env: Bindings): Promise<void> {
-  const result = await handleScheduled(env);
+async function runScheduledBackup(env: Bindings, scheduledTime: number): Promise<void> {
+  const result = await handleScheduled(env, scheduledTime);
   await notifyBackupOutcome(env, result);
   if (result.success) {
     console.log(
@@ -674,12 +675,12 @@ export default {
       ctx.waitUntil(pollCfAuditLogs(env));
       return;
     }
-    if (event.cron === '0 20 * * *' || !event.cron) {
+    if (event.cron === BACKUP_CRON || !event.cron) {
       const cutoverAt = parseUnifiedTrafficCutoverAt(env.UNIFIED_TRAFFIC_CUTOVER_AT);
       const retentionDays = parseUnifiedTrafficRetentionDays(env.UNIFIED_TRAFFIC_RETENTION_DAYS);
       // Two waitUntil calls, not one Promise.all: a failed backup rejects its
       // own promise, and the prune stays tracked until it finishes.
-      ctx.waitUntil(runScheduledBackup(env));
+      ctx.waitUntil(runScheduledBackup(env, event.scheduledTime));
       if (
         cutoverAt !== null &&
         retentionDays !== null &&

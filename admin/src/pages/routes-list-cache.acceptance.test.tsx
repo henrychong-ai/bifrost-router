@@ -470,7 +470,10 @@ describe('reading the listed row after a write, before and after a stale refetch
   // store, and "View in Routes" opens the editor from its row
   it('Storage "View in Routes" after a save opens on the saved updatedAt', async () => {
     const client = new QueryClient();
-    state.byTarget.mockResolvedValue([route({ type: 'r2', target: 'talk.pdf' })]);
+    state.byTarget.mockResolvedValue({
+      routes: [route({ type: 'r2', target: 'talk.pdf' })],
+      unreadable: 0,
+    });
     state.update.mockResolvedValueOnce(
       route({ type: 'r2', target: 'talk.pdf', forceDownload: true, updatedAt: 3 }),
     );

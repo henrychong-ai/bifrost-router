@@ -1,6 +1,8 @@
+import { ownEntry } from '@bifrost/shared';
 import {
   ArrowRightLeft,
   ArrowUpRight,
+  CircleHelp,
   FileEdit,
   FolderEdit,
   Globe,
@@ -18,6 +20,7 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
+import { createElement } from 'react';
 import type { AuditAction } from '@/lib/schemas';
 
 const ACTION_ICONS: Record<AuditAction, LucideIcon> = {
@@ -51,9 +54,11 @@ export function AuditActionIcon({
   action,
   className,
 }: {
-  action: AuditAction;
+  /** An action this dashboard does not know shows a neutral icon */
+  action: string;
   className?: string;
 }): React.ReactElement {
-  const Icon = ACTION_ICONS[action];
-  return <Icon className={className ?? 'size-3'} />;
+  return createElement(ownEntry(ACTION_ICONS, action) ?? CircleHelp, {
+    className: className ?? 'size-3',
+  });
 }
