@@ -97,6 +97,9 @@ import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/con
 import { purgeCacheMessages } from '@/lib/purge-cache-messages';
 import { copyToClipboard } from '@/lib/utils';
 
+/** Shown in place of a list never read, while the browser is offline (v1.51.7). */
+const OFFLINE_LIST = 'You are offline. The list will load when the connection is back.';
+
 const MAX_UPLOAD_SIZE = 100 * 1024 * 1024; // 100MB
 
 function getBasename(key: string): string {
@@ -154,12 +157,10 @@ function showPurgeCacheToast(result: PurgeCacheResult) {
 // =============================================================================
 
 function UploadDialog({
-  open,
   onOpenChange,
   bucket,
   prefix,
 }: {
-  open: boolean;
   onOpenChange: (open: boolean) => void;
   bucket: string;
   prefix: string;
@@ -220,9 +221,6 @@ function UploadDialog({
       });
       toast.success(`Uploaded ${getBasename(normalizedKey)}`);
       onOpenChange(false);
-      setFile(null);
-      setKey('');
-      setOverwrite(false);
     } catch (err) {
       if (err instanceof MalformedAnswerError) {
         toast.error(UPLOAD_ANSWER_UNREADABLE);
@@ -241,7 +239,7 @@ function UploadDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="font-inter font-semibold text-blue-950">Upload File</DialogTitle>
@@ -429,7 +427,7 @@ function StorageEditDialog({
   const [moveOpen, setMoveOpen] = useState(false);
 
   // Associated routes
-  const { data: associatedRoutes, isLoading: routesLoading } = useRoutesByTarget(
+  const { data: associatedRoutes, isPending: routesLoading } = useRoutesByTarget(
     bucket,
     object.key,
   );
@@ -1024,12 +1022,22 @@ function MoveDialog({
   );
 }
 
+/**
+ * A listed file with the bucket its row was read from (v1.51.7). An open
+ * dialog keeps both, so what it does never follows a later change of the
+ * selected bucket (the browser's Back, a link from another page).
+ */
+interface BucketObject {
+  bucket: string;
+  object: R2ObjectInfo;
+}
+
 // =============================================================================
 // Storage Page
 // =============================================================================
 
 export function StoragePage() {
-  const { data: buckets, isLoading: bucketsLoading } = useStorageBuckets();
+  const { data: buckets, isPending: bucketsPending, isPaused: bucketsPaused } = useStorageBuckets();
   const [selectedBucket, setSelectedBucket] = useState('');
   const [prefix, setPrefix] = useState('');
 
@@ -1047,7 +1055,9 @@ export function StoragePage() {
     setSelectedBucket(buckets[0]!.name);
   }
 
-  const readOnly = buckets?.find(b => b.name === selectedBucket)?.access === 'read-only';
+  const isReadOnly = (bucket: string) =>
+    buckets?.find(b => b.name === bucket)?.access === 'read-only';
+  const readOnly = isReadOnly(selectedBucket);
   const writableBuckets = (buckets || []).filter(b => b.access !== 'read-only').map(b => b.name);
 
   // Offset pagination, mirroring the Routes tab (server materialises the
@@ -1062,7 +1072,9 @@ export function StoragePage() {
     offset,
   };
 
-  const { data, isLoading, error } = useStorageObjects(selectedBucket, params);
+  // Pending, not loading: a read that waits for a connection has no answer yet,
+  // and must not look like an empty folder (v1.51.7)
+  const { data, isPending, isPaused, error } = useStorageObjects(selectedBucket, params);
   const deleteObject = useDeleteObject();
   const meta = data?.meta;
   // The folder holds more direct entries than one listing materialises, so
@@ -1095,9 +1107,14 @@ export function StoragePage() {
     setOffset(Math.max(0, Math.floor((metaTotal - 1) / limit) * limit));
   }
 
-  const [uploadOpen, setUploadOpen] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<R2ObjectInfo | null>(null);
-  const [editTarget, setEditTarget] = useState<R2ObjectInfo | null>(null);
+  // The bucket and folder the upload dialog was opened with (v1.51.7)
+  const [uploadTarget, setUploadTarget] = useState<{ bucket: string; prefix: string } | null>(null);
+  const openUpload = useCallback(
+    () => setUploadTarget({ bucket: selectedBucket, prefix }),
+    [selectedBucket, prefix],
+  );
+  const [deleteTarget, setDeleteTarget] = useState<BucketObject | null>(null);
+  const [editTarget, setEditTarget] = useState<BucketObject | null>(null);
   const [prefixSearch, setPrefixSearch] = useState('');
   const prefixInputRef = useRef<HTMLInputElement>(null);
 
@@ -1113,13 +1130,13 @@ export function StoragePage() {
         target.tagName === 'TEXTAREA' ||
         target.tagName === 'SELECT' ||
         target.isContentEditable;
-      const isDialogOpen = uploadOpen || !!deleteTarget || !!editTarget;
+      const isDialogOpen = !!uploadTarget || !!deleteTarget || !!editTarget;
 
       if (isInputFocused || isDialogOpen) return;
 
       if (e.key === 'u' && !readOnly) {
         e.preventDefault();
-        setUploadOpen(true);
+        openUpload();
       }
 
       if (e.key === '/') {
@@ -1130,7 +1147,7 @@ export function StoragePage() {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [uploadOpen, deleteTarget, editTarget, readOnly]);
+  }, [uploadTarget, openUpload, deleteTarget, editTarget, readOnly]);
 
   const navigateToPrefix = (newPrefix: string) => {
     setPrefix(newPrefix);
@@ -1161,7 +1178,7 @@ export function StoragePage() {
       try {
         const obj = await storageApi.getObjectMeta(selectedBucket, openKey);
         if (cancelled) return;
-        setEditTarget(obj);
+        setEditTarget({ bucket: selectedBucket, object: obj });
         setSearchParams({}, { replace: true });
       } catch {
         if (cancelled) return;
@@ -1203,11 +1220,12 @@ export function StoragePage() {
     if (!deleteTarget) return;
     try {
       await deleteObject.mutateAsync({
-        bucket: selectedBucket,
-        key: deleteTarget.key,
+        bucket: deleteTarget.bucket,
+        key: deleteTarget.object.key,
       });
-      toast.success(`Deleted ${getBasename(deleteTarget.key)}`);
-      setDeleteTarget(null);
+      toast.success(`Deleted ${getBasename(deleteTarget.object.key)}`);
+      // Another file's dialog may have been opened while this one was deleted
+      setDeleteTarget(shown => (shown === deleteTarget ? null : shown));
     } catch (err) {
       toast.error(`Delete failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
@@ -1224,10 +1242,11 @@ export function StoragePage() {
         }))
     : [];
 
-  if (bucketsLoading) {
+  if (bucketsPending) {
     return (
       <div className="space-y-6">
         <h1 className="font-inter text-huge font-bold text-blue-950">Storage</h1>
+        {bucketsPaused && <p className="font-inter text-muted-foreground">{OFFLINE_LIST}</p>}
         <div className="space-y-2">
           {Array.from({ length: 3 }, (_, i) => (
             <Skeleton key={i} className="h-12 w-full" />
@@ -1275,10 +1294,7 @@ export function StoragePage() {
           <div className="gradient-accent-bar h-1 flex-1 rounded-full opacity-30" />
         </div>
         {!readOnly && (
-          <Button
-            onClick={() => setUploadOpen(true)}
-            className="ml-4 bg-blue-950 font-inter hover:bg-blue-900"
-          >
+          <Button onClick={openUpload} className="ml-4 bg-blue-950 font-inter hover:bg-blue-900">
             <Upload className="mr-2 h-4 w-4" />
             Upload
           </Button>
@@ -1375,13 +1391,15 @@ export function StoragePage() {
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">Objects</CardTitle>
           <CardDescription className="font-inter">
-            {isLoading
-              ? 'Loading...'
+            {isPending
+              ? isPaused
+                ? OFFLINE_LIST
+                : 'Loading...'
               : `${meta?.total ?? (data?.delimitedPrefixes.length ?? 0) + (data?.objects.length ?? 0)}${beyondCap ? '+' : ''} items${prefix ? ` in ${prefix}` : ''}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {isLoading ? (
+          {isPending ? (
             <div className="space-y-2">
               {Array.from({ length: 5 }, (_, i) => (
                 <Skeleton key={i} className="h-12 w-full" />
@@ -1429,7 +1447,7 @@ export function StoragePage() {
                   <TableRow
                     key={obj.key}
                     className="cursor-pointer transition-colors hover:bg-gold-50/50"
-                    onClick={() => setEditTarget(obj)}
+                    onClick={() => setEditTarget({ bucket: selectedBucket, object: obj })}
                   >
                     <TableCell className="font-mono text-small font-medium text-charcoal-700">
                       <span className="flex items-center gap-2">
@@ -1492,7 +1510,7 @@ export function StoragePage() {
                             Download
                           </DropdownMenuItem>
                           <DropdownMenuItem
-                            onClick={() => setEditTarget(obj)}
+                            onClick={() => setEditTarget({ bucket: selectedBucket, object: obj })}
                             className="font-inter"
                           >
                             <Pencil className="mr-2 h-4 w-4" />
@@ -1507,7 +1525,9 @@ export function StoragePage() {
                           </DropdownMenuItem>
                           {!readOnly && (
                             <DropdownMenuItem
-                              onClick={() => setDeleteTarget(obj)}
+                              onClick={() =>
+                                setDeleteTarget({ bucket: selectedBucket, object: obj })
+                              }
                               className="font-inter text-destructive"
                             >
                               <Trash2 className="mr-2 h-4 w-4" />
@@ -1531,7 +1551,7 @@ export function StoragePage() {
                           <Button
                             variant="outline"
                             size="sm"
-                            onClick={() => setUploadOpen(true)}
+                            onClick={openUpload}
                             className="font-inter"
                           >
                             <Upload className="mr-2 h-4 w-4" />
@@ -1585,21 +1605,22 @@ export function StoragePage() {
       </Card>
 
       {/* Upload Dialog */}
-      <UploadDialog
-        open={uploadOpen}
-        onOpenChange={setUploadOpen}
-        bucket={selectedBucket}
-        prefix={prefix}
-      />
+      {uploadTarget && (
+        <UploadDialog
+          onOpenChange={() => setUploadTarget(shown => (shown === uploadTarget ? null : shown))}
+          bucket={uploadTarget.bucket}
+          prefix={uploadTarget.prefix}
+        />
+      )}
 
       {/* Storage Edit Dialog */}
       {editTarget && (
         <StorageEditDialog
           open={!!editTarget}
-          onOpenChange={() => setEditTarget(null)}
-          bucket={selectedBucket}
-          object={editTarget}
-          readOnly={readOnly}
+          onOpenChange={() => setEditTarget(shown => (shown === editTarget ? null : shown))}
+          bucket={editTarget.bucket}
+          object={editTarget.object}
+          readOnly={isReadOnly(editTarget.bucket)}
           allowedBuckets={writableBuckets}
         />
       )}
@@ -1613,9 +1634,9 @@ export function StoragePage() {
             </AlertDialogTitle>
             <AlertDialogDescription className="font-inter">
               Are you sure you want to delete{' '}
-              <code className="font-mono text-blue-600">{deleteTarget?.key}</code> from{' '}
-              <code className="font-mono text-blue-600">{selectedBucket}</code>? This action cannot
-              be undone.
+              <code className="font-mono text-blue-600">{deleteTarget?.object.key}</code> from{' '}
+              <code className="font-mono text-blue-600">{deleteTarget?.bucket}</code>? This action
+              cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

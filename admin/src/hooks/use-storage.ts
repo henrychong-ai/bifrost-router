@@ -1,5 +1,5 @@
 import { isPreviewImageBucket, r2ObjectId, routeR2ObjectId } from '@bifrost/shared';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import type { R2MetadataUpdate, StorageListParams } from '@/lib/api-client';
 import { api } from '@/lib/api-client';
@@ -30,11 +30,17 @@ export function useStorageBuckets() {
   });
 }
 
+/**
+ * One page of a bucket's folder. While another page or folder loads, the
+ * previous rows stay, but only rows of the SAME bucket (v1.51.7): the page
+ * acts on the bucket it shows, so a row kept from another one would have its
+ * key deleted, renamed or replaced in the wrong bucket.
+ */
 export function useStorageObjects(bucket: string, params?: StorageListParams) {
   return useQuery({
     queryKey: storageKeys.list(bucket, params),
     queryFn: () => api.storage.listObjects(bucket, params),
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => (query?.queryKey[1] === bucket ? previous : undefined),
     enabled: !!bucket,
   });
 }
