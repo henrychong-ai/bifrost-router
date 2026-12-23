@@ -24,6 +24,12 @@ import { z } from 'zod';
 
 /** Max length of the feedback title. */
 export const FEEDBACK_TITLE_MAX_LENGTH = 200;
+
+/**
+ * The code of a triage that was stored but could not be read back (503): not a
+ * failed change, so a client shows the message as it is.
+ */
+export const FEEDBACK_SAVED_UNREAD = 'FEEDBACK_SAVED_UNREAD';
 /** Max length of the feedback description. */
 export const FEEDBACK_DESCRIPTION_MAX_LENGTH = 5000;
 /** Max length of each optional structured field (steps / expected / actual). */

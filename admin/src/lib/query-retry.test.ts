@@ -33,6 +33,7 @@ describe('a final answer', () => {
   it.each([
     ['no network', new TypeError('Failed to fetch')],
     ['408', new ApiError(408, 'timeout')],
+    ['425', new ApiError(425, 'too early')],
     ['429', new ApiError(429, 'slow down')],
     ['500', new ApiError(500, 'error')],
     ['503', new ApiError(503, 'FEEDBACK_UNREADABLE')],

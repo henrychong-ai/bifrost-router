@@ -18,6 +18,7 @@ vi.mock('@/hooks/use-feedback', () => ({
     mutateAsync: vi.fn<(input: unknown) => Promise<unknown>>(),
     isPending: false,
   }),
+  useForgetFeedbackItem: () => () => undefined,
   useDeleteFeedback: () => ({
     mutateAsync: vi.fn<(input: unknown) => Promise<unknown>>(),
     isPending: false,

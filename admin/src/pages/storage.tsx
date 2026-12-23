@@ -85,6 +85,7 @@ import {
   useUpdateObjectMetadata,
   useUploadObject,
 } from '@/hooks';
+import { useReadError } from '@/hooks/use-read-error';
 import { UPLOAD_ANSWER_UNREADABLE } from '@/hooks/use-storage';
 import type {
   PurgeCacheResult,
@@ -350,45 +351,45 @@ function UploadDialog({
 function UnreadableRoutesNote({ count }: { count: number }) {
   if (count === 0) return null;
   return (
-    <p className="font-inter text-tiny text-amber-800">
+    <span className="block font-inter text-tiny text-amber-800">
       {count === 1
         ? '1 stored route could not be read, so it may use this file too. The Routes page flags it.'
         : `${count} stored routes could not be read, so they may use this file too. The Routes page flags them.`}
-    </p>
+    </span>
   );
 }
 
 /** Which routes the file about to be deleted leaves without it, as far as they can be read. */
 function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: string }) {
-  const { data: routes, unreadable, isPending } = useRoutesByTarget(bucket, objectKey);
-  if (isPending) {
-    return (
-      <p className="font-inter text-tiny text-muted-foreground">
-        Looking for routes that use it...
-      </p>
-    );
-  }
-  if (!routes) {
-    return (
-      <p className="font-inter text-tiny text-amber-800">
-        The routes that use this file could not be read, so it is not known whether any does.
-      </p>
-    );
-  }
+  const { data, unreadable, error, isFetching } = useRoutesByTarget(bucket, objectKey);
+  const routes = data ?? [];
+  // No answer and no error either: the read waits for a network
+  const notRead = error !== null || data === undefined;
+  const names = routes.slice(0, 5).map(route => `${route.domain}${route.path}`);
   return (
-    <div className="space-y-1">
+    // A status, so that what arrives after the dialog opened is read out
+    <output className="block space-y-1 font-inter text-tiny text-amber-800">
+      {/* Also over an earlier answer: a list read before is not proof of now */}
+      {isFetching ? (
+        <span className="block text-muted-foreground">Looking for routes that use it...</span>
+      ) : (
+        notRead && (
+          <span className="block">
+            The routes that use this file could not be read, so it is not known{' '}
+            {routes.length > 0 ? 'which do now.' : 'whether any does.'}
+          </span>
+        )
+      )}
       {routes.length > 0 && (
-        <p className="font-inter text-tiny text-amber-800">
+        <span className="block">
+          {error && 'When last read: '}
           {routes.length === 1 ? '1 route uses' : `${routes.length} routes use`} this file:{' '}
-          {routes
-            .slice(0, 5)
-            .map(route => `${route.domain}${route.path}`)
-            .join(', ')}
-          {routes.length > 5 && ', ...'}
-        </p>
+          {names.join(', ')}
+          {routes.length > names.length && ', ...'}
+        </span>
       )}
       <UnreadableRoutesNote count={unreadable} />
-    </div>
+    </output>
   );
 }
 
@@ -478,10 +479,14 @@ function StorageEditDialog({
     data: associatedRoutes,
     unreadable: unreadableRoutes,
     isPending: routesLoading,
-    error: routesError,
     refetch: refetchRoutes,
     isFetching: routesFetching,
+    error: routesQueryError,
   } = useRoutesByTarget(bucket, object.key);
+  const routesError = useReadError(
+    { error: routesQueryError, isFetching: routesFetching },
+    `${bucket}/${object.key}`,
+  );
   // A route shows this object as its link-preview image (v1.48.0), also one
   // that serves it too (`previewImage`, whose usage is 'file')
   const usedAsPreviewImage =
@@ -695,7 +700,7 @@ function StorageEditDialog({
                   retrying={routesFetching}
                 />
               )}
-              {routesError && !associatedRoutes ? null : routesLoading ? (
+              {routesError && !associatedRoutes?.length ? null : routesLoading ? (
                 <Skeleton className="h-8 w-full" />
               ) : associatedRoutes && associatedRoutes.length > 0 ? (
                 <div className="space-y-1.5">

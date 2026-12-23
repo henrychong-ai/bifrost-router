@@ -33,8 +33,15 @@ import {
   SelectValue,
 } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
-import { useDeleteFeedback, useFeedbackItem, useTriageFeedback } from '@/hooks/use-feedback';
+import {
+  useDeleteFeedback,
+  useFeedbackItem,
+  useForgetFeedbackItem,
+  useTriageFeedback,
+} from '@/hooks/use-feedback';
+import { useReadError } from '@/hooks/use-read-error';
 import { api } from '@/lib/api-client';
+import { isFeedbackSavedUnread, isNotFoundError } from '@/lib/api-error';
 import { parseStoredCapture } from '@/lib/stored-json';
 
 export function FeedbackDetailDialog({
@@ -46,13 +53,20 @@ export function FeedbackDetailDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const { data: item, error, refetch, isFetching } = useFeedbackItem(open ? id : null);
+  const query = useFeedbackItem(open ? id : null);
+  const { refetch, isFetching } = query;
+  const readError = useReadError(query, open && id ? id : '');
+  // The server's own answer that there is no such item: not a failed read
+  const gone = isNotFoundError(readError);
+  const item = gone ? undefined : query.data;
+  const forget = useForgetFeedbackItem();
   const triage = useTriageFeedback();
   const del = useDeleteFeedback();
 
   const [patch, setPatch] = useState<TriageFeedbackInput>({});
   const [shots, setShots] = useState<string[]>([]);
   const [capture, setCapture] = useState<FeedbackCaptureBundle | null>(null);
+  const [notLoaded, setNotLoaded] = useState({ screenshots: 0, capture: false });
 
   // Reset the working patch when a new item loads (or the item unloads on
   // close), during render so no frame shows the previous item's edits.
@@ -71,6 +85,7 @@ export function FeedbackDetailDialog({
     const urls: string[] = [];
     void (async () => {
       const loaded: string[] = [];
+      let failed = 0;
       for (const key of item.screenshotKeys) {
         try {
           const blob = await api.feedback.attachment(item.id, key);
@@ -79,18 +94,22 @@ export function FeedbackDetailDialog({
           urls.push(url);
           loaded.push(url);
         } catch {
-          /* skip a broken attachment */
+          failed += 1;
         }
       }
-      if (!cancelled) setShots(loaded);
+      if (cancelled) return;
+      setShots(loaded);
+      setNotLoaded({ screenshots: failed, capture: false });
       if (item.captureKey) {
         try {
           const blob = await api.feedback.attachment(item.id, item.captureKey);
           // Read as unknown and validated (v1.38.0): not a bundle shows none
           const parsed = parseStoredCapture(await blob.text());
-          if (!cancelled) setCapture(parsed);
+          if (cancelled) return;
+          setCapture(parsed);
+          if (parsed === null) setNotLoaded({ screenshots: failed, capture: true });
         } catch {
-          /* ignore */
+          if (!cancelled) setNotLoaded({ screenshots: failed, capture: true });
         }
       }
     })();
@@ -99,6 +118,7 @@ export function FeedbackDetailDialog({
       urls.forEach(u => URL.revokeObjectURL(u));
       setShots([]);
       setCapture(null);
+      setNotLoaded({ screenshots: 0, capture: false });
     };
   }, [open, item]);
 
@@ -118,6 +138,11 @@ export function FeedbackDetailDialog({
       toast.success(`Feedback ${item.shortId} updated`);
       onOpenChange(false);
     } catch (err) {
+      if (isFeedbackSavedUnread(err)) {
+        toast.warning(err.message);
+        onOpenChange(false);
+        return;
+      }
       toast.error(`Update failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
   };
@@ -131,6 +156,7 @@ export function FeedbackDetailDialog({
       await del.mutateAsync(item.id);
       toast.success(`Feedback ${item.shortId} deleted`);
       onOpenChange(false);
+      forget(item.id);
     } catch (err) {
       toast.error(`Delete failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
@@ -146,21 +172,26 @@ export function FeedbackDetailDialog({
           <DialogDescription className="font-inter">
             {item
               ? `Submitted by ${item.submitterEmail ?? '—'} · ${item.createdAt}`
-              : error
+              : readError
                 ? 'Not loaded'
                 : 'Loading…'}
           </DialogDescription>
         </DialogHeader>
 
-        {error && (
+        {gone && (
+          <p role="alert" className="font-inter text-sm text-muted-foreground">
+            This item no longer exists.
+          </p>
+        )}
+        {readError && !gone && (
           <ReadFailure
             what="This item"
-            error={error}
+            error={readError}
             onRetry={() => void refetch()}
             retrying={isFetching}
           />
         )}
-        {error && !item ? null : !item ? (
+        {readError && !item ? null : !item ? (
           <div className="flex items-center justify-center py-10">
             <Loader2 className="size-5 animate-spin text-muted-foreground" />
           </div>
@@ -199,6 +230,19 @@ export function FeedbackDetailDialog({
                   </a>
                 ))}
               </div>
+            )}
+
+            {notLoaded.screenshots > 0 && (
+              <p className="font-inter text-tiny text-amber-800">
+                {notLoaded.screenshots === 1
+                  ? '1 screenshot could not be loaded.'
+                  : `${notLoaded.screenshots} screenshots could not be loaded.`}
+              </p>
+            )}
+            {notLoaded.capture && (
+              <p className="font-inter text-tiny text-amber-800">
+                The console and network capture could not be loaded.
+              </p>
             )}
 
             {/* Context */}

@@ -245,6 +245,22 @@ describe('feedback that cannot be read', () => {
     });
   });
 
+  it('a triage whose write fails is a 500, never "saved", and leaves no record', async () => {
+    const DB = overriding(env.DB, {
+      prepare: (sql: string) => {
+        if (/^update "feedback"/i.test(sql)) throw new Error('D1 is away');
+        return env.DB.prepare(sql);
+      },
+    });
+    const response = await call('PATCH', `/feedback/${ITEM}`, { status: 'resolved' }, { DB });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ error: 'Internal Server Error' });
+    expect(
+      await env.DB.prepare('SELECT status FROM feedback WHERE id = ?').bind(ITEM).first('status'),
+    ).toBe('new');
+    expect(await auditRows()).toEqual([]);
+  });
+
   it('a triage that was saved but not read back says so, and is on record', async () => {
     let updated = false;
     const DB = overriding(env.DB, {
@@ -257,7 +273,7 @@ describe('feedback that cannot be read', () => {
     const response = await call('PATCH', `/feedback/${ITEM}`, { status: 'resolved' }, { DB });
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({
-      error: 'FEEDBACK_UNREADABLE',
+      error: 'FEEDBACK_SAVED_UNREAD',
       message: FEEDBACK_SAVED_UNREAD_MESSAGE,
     });
     expect(

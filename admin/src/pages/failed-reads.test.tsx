@@ -4,16 +4,19 @@
  * A page that could not read something says so and offers to ask again; it
  * never shows "nothing there". The real pages and hooks, over a stubbed fetch.
  */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, type ReactElement } from 'react';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, type ReactElement, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('@/env', () => ({ env: { API_ORIGIN: 'https://bifrost.example.com' } }));
-vi.mock('sonner', () => ({
-  toast: { success: vi.fn<() => void>(), error: vi.fn<() => void>() },
+const toast = vi.hoisted(() => ({
+  success: vi.fn<(message: string) => void>(),
+  error: vi.fn<(message: string) => void>(),
+  warning: vi.fn<(message: string) => void>(),
 }));
+vi.mock('sonner', () => ({ toast }));
 
 import { BackupHealthWidget } from '@/components/backup-health-widget';
 import { FeedbackDetailDialog } from '@/components/feedback-detail-dialog';
@@ -23,7 +26,11 @@ import { FeedbackPage } from './feedback';
 import { StoragePage } from './storage';
 
 type Answer = { status?: number; body: unknown };
-let answers: Record<string, Answer | (() => Answer)>;
+/** By path, or by method and path; the longest that fits is used. */
+let answers: Record<string, Answer | (() => Answer | Promise<Answer>)>;
+/** Every request, as `METHOD path`. */
+let requests: string[];
+let client: QueryClient;
 let root: Root;
 let container: HTMLDivElement;
 
@@ -32,15 +39,19 @@ beforeEach(() => {
     globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
   ).IS_REACT_ACT_ENVIRONMENT = true;
   answers = {};
+  requests = [];
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   vi.stubGlobal(
     'fetch',
-    vi.fn<(url: string) => Promise<Response>>(async url => {
+    vi.fn<(url: string, init?: RequestInit) => Promise<Response>>(async (url, init) => {
       const { pathname } = new URL(url);
+      const request = `${init?.method ?? 'GET'} ${pathname}`;
+      requests.push(request);
       const key = Object.keys(answers)
-        .filter(prefix => pathname.startsWith(prefix))
+        .filter(prefix => pathname.startsWith(prefix) || request.startsWith(prefix))
         .toSorted((a, b) => b.length - a.length)[0];
       const found = key === undefined ? undefined : answers[key];
-      const answer = typeof found === 'function' ? found() : found;
+      const answer = typeof found === 'function' ? await found() : found;
       return Response.json(answer?.body ?? { success: false, error: 'no answer' }, {
         status: answer?.status ?? (answer ? 200 : 404),
       });
@@ -54,10 +65,10 @@ afterEach(() => {
   act(() => root.unmount());
   container.remove();
   vi.unstubAllGlobals();
+  vi.clearAllMocks();
 });
 
 async function show(page: ReactElement, path = '/') {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
@@ -69,16 +80,55 @@ async function show(page: ReactElement, path = '/') {
   );
 }
 const text = () => document.body.textContent ?? '';
-const shows = (part: string) => vi.waitFor(() => act(async () => expect(text()).toContain(part)));
+const shows = (part: string) =>
+  vi.waitFor(async () => {
+    // First what is pending, then the check: one that fails inside act skips the update
+    await act(async () => {});
+    expect(text()).toContain(part);
+  });
 const button = (label: string) => {
   const found = [...document.querySelectorAll('button')].find(b => b.textContent?.trim() === label);
   if (!found) throw new Error(`no button "${label}"`);
   return found;
 };
 
+/** An answer that comes when the test says so. */
+function held() {
+  const { promise, resolve } = Promise.withResolvers<Answer>();
+  return { answer: () => promise, release: (answer: Answer) => act(async () => resolve(answer)) };
+}
+const refetchAll = () => act(async () => void client.invalidateQueries());
+
 const UNREADABLE: Answer = {
   status: 503,
   body: { success: false, error: 'FEEDBACK_UNREADABLE', message: 'The database is away.' },
+};
+
+const ITEM = {
+  id: 'item-1',
+  shortId: 'F-1',
+  type: 'bug',
+  priority: 3,
+  status: 'new',
+  title: 'A broken link',
+  description: 'It is broken',
+  steps: null,
+  expected: null,
+  actual: null,
+  context: null,
+  screenshotKeys: [] as string[],
+  captureKey: null,
+  labels: null,
+  area: null,
+  assignee: null,
+  triageNotes: null,
+  linkedPr: null,
+  externalRef: null,
+  submitterEmail: null,
+  submitterName: null,
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-01T00:00:00.000Z',
+  resolvedAt: null,
 };
 
 describe('feedback', () => {
@@ -101,6 +151,158 @@ describe('feedback', () => {
     await shows('This item could not be read.');
     expect(text()).toContain('Not loaded');
     expect(document.querySelector('.animate-spin')).toBeNull();
+  });
+
+  it('stays on the page, with the focus, while it tries again', async () => {
+    answers['/api/feedback'] = UNREADABLE;
+    await show(<FeedbackPage />);
+    await shows('The feedback could not be read.');
+    const second = held();
+    answers['/api/feedback'] = second.answer;
+    button('Try again').focus();
+    await act(async () => button('Try again').click());
+    await shows('Trying...');
+    const trying = button('Trying...');
+    expect(document.activeElement).toBe(trying);
+    expect(trying.getAttribute('aria-disabled')).toBe('true');
+    expect(text()).toContain('The feedback could not be read.');
+    // A click meanwhile asks nothing more
+    await act(async () => trying.click());
+    expect(requests).toHaveLength(2);
+    await second.release(UNREADABLE);
+    await shows('Try again');
+    expect(document.activeElement).toBe(button('Try again'));
+  });
+
+  it('says so above a list read before, and never "none" under it', async () => {
+    const item = { ...ITEM, shortId: 'F-7' };
+    answers['/api/feedback'] = { body: { success: true, data: { feedback: [item], total: 1 } } };
+    await show(<FeedbackPage />);
+    await shows('F-7');
+    answers['/api/feedback'] = UNREADABLE;
+    await refetchAll();
+    await shows('The feedback could not be read.');
+    expect(text()).toContain('F-7');
+    // Over older data a second click would cancel the request and send another
+    const again = held();
+    answers['/api/feedback'] = again.answer;
+    const sent = requests.length;
+    await act(async () => button('Try again').click());
+    await shows('Trying...');
+    await act(async () => button('Trying...').click());
+    await again.release(UNREADABLE);
+    await shows('Try again');
+    expect(requests).toHaveLength(sent + 1);
+
+    answers['/api/feedback'] = { body: { success: true, data: { feedback: [], total: 0 } } };
+    await refetchAll();
+    await shows('No feedback matches');
+    expect(text()).not.toContain('could not be read');
+    answers['/api/feedback'] = UNREADABLE;
+    await refetchAll();
+    await shows('The feedback could not be read.');
+    expect(text()).not.toContain('No feedback matches');
+  });
+
+  /** The dialog of `item`, open until it closes itself. */
+  function OpenItem() {
+    const [isOpen, setIsOpen] = useState(true);
+    return <FeedbackDetailDialog id={ITEM.id} open={isOpen} onOpenChange={setIsOpen} />;
+  }
+  const found: Answer = { body: { success: true, data: ITEM } };
+  const missing: Answer = { status: 404, body: { success: false, error: 'Feedback not found' } };
+  const itemReads = () => requests.filter(r => r === `GET /api/feedback/${ITEM.id}`);
+
+  it('an item that is gone is said to be gone, also over an earlier copy', async () => {
+    answers['/api/feedback/item-1'] = missing;
+    await show(<OpenItem />);
+    await shows('This item no longer exists.');
+    expect(text()).not.toContain('could not be read');
+    expect(text()).not.toContain('Try again');
+
+    client.clear();
+    act(() => root.unmount());
+    root = createRoot(container);
+    answers['/api/feedback/item-1'] = found;
+    await show(<OpenItem />);
+    await shows('A broken link');
+    answers['/api/feedback/item-1'] = missing;
+    await refetchAll();
+    await shows('This item no longer exists.');
+    expect(text()).not.toContain('A broken link');
+    expect(button('Save').disabled).toBe(true);
+  });
+
+  it('a change that was saved but not read back is shown as saved, and read again', async () => {
+    answers['/api/feedback/item-1'] = found;
+    answers['PATCH /api/feedback/item-1'] = {
+      status: 503,
+      body: {
+        success: false,
+        error: 'FEEDBACK_SAVED_UNREAD',
+        message: 'The change was saved, but the item could not be read back.',
+      },
+    };
+    await show(<OpenItem />);
+    await shows('A broken link');
+    await act(async () => button('Save').click());
+    await vi.waitFor(() =>
+      expect(toast.warning).toHaveBeenCalledWith(
+        'The change was saved, but the item could not be read back.',
+      ),
+    );
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    await vi.waitFor(() => expect(itemReads()).toHaveLength(2));
+  });
+
+  it('a change that failed is still an error', async () => {
+    answers['/api/feedback/item-1'] = found;
+    answers['PATCH /api/feedback/item-1'] = { status: 500, body: { error: 'Internal Error' } };
+    await show(<OpenItem />);
+    await shows('A broken link');
+    await act(async () => button('Save').click());
+    await vi.waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith('Update failed: Internal Error'),
+    );
+    expect(toast.warning).not.toHaveBeenCalled();
+    // It may have been stored all the same, so it is read again
+    await vi.waitFor(() => expect(itemReads()).toHaveLength(2));
+  });
+
+  it('a deleted item is dropped and not asked for again; the lists are', async () => {
+    answers['/api/feedback'] = { body: { success: true, data: { feedback: [ITEM], total: 1 } } };
+    answers['/api/feedback/item-1'] = found;
+    answers['DELETE /api/feedback/item-1'] = () => {
+      answers['/api/feedback'] = { body: { success: true, data: { feedback: [], total: 0 } } };
+      answers['/api/feedback/item-1'] = missing;
+      return { body: { success: true, data: { id: ITEM.id } } };
+    };
+    vi.stubGlobal('confirm', () => true);
+    await show(<FeedbackPage />);
+    await shows('F-1');
+    await act(async () => button('F-1, open feedback item').click());
+    await vi.waitFor(() => expect(itemReads()).toHaveLength(1));
+    await shows('Submitted by');
+    await act(async () => button('Delete').click());
+    await shows('No feedback matches');
+    expect(itemReads()).toHaveLength(1);
+    expect(client.getQueryState(['feedback', 'detail', ITEM.id])).toBeUndefined();
+    expect(text()).not.toContain('no longer exists');
+  });
+
+  it('says how many screenshots, and that the capture, could not be loaded', async () => {
+    answers['/api/feedback/item-1'] = {
+      body: {
+        success: true,
+        data: { ...ITEM, screenshotKeys: ['a.png', 'b.png'], captureKey: 'capture.json' },
+      },
+    };
+    answers['/api/feedback/item-1/attachment'] = { status: 404, body: { error: 'gone' } };
+    await show(<OpenItem />);
+    await shows('2 screenshots could not be loaded.');
+    await shows('The console and network capture');
+    expect(text()).toContain('The console and network capture could not be loaded.');
   });
 });
 
@@ -151,7 +353,7 @@ const byTarget = (routes: unknown[], unreadable?: number): Answer => ({
 });
 
 /** The Storage page with the file's dialog, or its Delete confirmation, open. */
-async function open(what: 'edit' | 'delete', answer: Answer) {
+async function open(what: 'edit' | 'delete', answer: Answer | (() => Promise<Answer>)) {
   answers['/api/routes/by-target'] = answer;
   await show(<StoragePage />, '/storage?bucket=files');
   await shows('report.pdf');
@@ -243,6 +445,71 @@ describe('the routes that use a file', () => {
     );
   });
 
+  it('Delete names five routes at most, and says that there are more', async () => {
+    const routes = [1, 2, 3, 4, 5, 6].map(n => ({ ...route, path: `/r${n}` }));
+    await open('delete', byTarget(routes, 0));
+    await shows('6 routes use this file:');
+    expect(text()).toContain('links.example.com/r5, ...');
+    expect(text()).not.toContain('/r6');
+    await act(async () => button('Cancel').click());
+
+    await open('delete', byTarget(routes.slice(0, 5), 0));
+    await shows('5 routes use this file:');
+    expect(text()).not.toContain(', ...');
+  });
+
+  it.each([
+    ['none', [], 'so it is not known whether any does.', 'uses this file'],
+    [
+      'one',
+      [route],
+      'When last read: 1 route uses this file: links.example.com/report',
+      'any does',
+    ],
+  ])(
+    'Delete says that the list could not be read again, over an earlier answer of %s',
+    async (_name, earlier, says, never) => {
+      client.setQueryData(['routes', 'by-target', 'files', 'report.pdf'], {
+        routes: earlier,
+        unreadable: 0,
+      });
+      await client.invalidateQueries();
+      const again = held();
+      await open('delete', again.answer);
+      // Not a word that there is none while it asks
+      const status = document.querySelector('[role="alertdialog"] output');
+      expect(status?.textContent).toContain('Looking for routes that use it...');
+      await again.release({ status: 500, body: { error: 'Internal Server Error' } });
+      await shows('could not be read, so it is not known');
+      expect(status?.textContent).toContain(says);
+      expect(status?.textContent).not.toContain(never);
+    },
+  );
+
+  it('Delete says so too while the browser is offline and nothing is asked', async () => {
+    onlineManager.setOnline(true);
+    await open('edit', byTarget([], 0));
+    await act(async () => button('Close').click());
+    client.removeQueries({ queryKey: ['routes', 'by-target'] });
+    onlineManager.setOnline(false);
+    try {
+      await open('delete', byTarget([], 0));
+      await shows('could not be read');
+      expect(text()).toContain('so it is not known whether any does.');
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it('the file dialog does not say "none" under an earlier empty answer either', async () => {
+    await open('edit', byTarget([], 0));
+    await shows('No routes use this file');
+    answers['/api/routes/by-target'] = { status: 500, body: { error: 'Internal Server Error' } };
+    await refetchAll();
+    await shows('The routes that use this file could not be read.');
+    expect(text()).not.toContain('No routes use this file');
+  });
+
   it('Delete says when the list could not be read at all', async () => {
     await open('delete', { status: 500, body: { error: 'Internal Server Error' } });
     await shows('could not be read');
@@ -251,6 +518,15 @@ describe('the routes that use a file', () => {
 });
 
 describe('the backup card', () => {
+  const lastBackup = {
+    date: '20260310',
+    timestamp: '2026-03-10T20:00:00.000Z',
+    ageHours: 1,
+    manifest: null,
+    files: [],
+    archive: null,
+  };
+
   const report = {
     status: 'healthy',
     timestamp: '2026-03-10T20:01:00.000Z',
@@ -273,5 +549,18 @@ describe('the backup card', () => {
     await show(<BackupHealthWidget />);
     await shows('Backup Status');
     await vi.waitFor(() => expect(text()).toContain(line));
+  });
+
+  it.each([
+    [
+      'the listing failed',
+      { issues: [{ severity: 'critical', message: 'Backup listing failed' }] },
+    ],
+    ['the manifest was not read', { lastBackup }],
+  ])('does not make up a number or an empty bucket: %s', async (_name, state) => {
+    answers['/api/backups/health'] = { body: { ...report, ...state } };
+    await show(<BackupHealthWidget />);
+    await shows('lastBackup' in state ? 'Number of routes not known' : 'No backup to show');
+    expect(text()).not.toMatch(/No backup found|\b0 routes/);
   });
 });

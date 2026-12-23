@@ -1521,9 +1521,9 @@ components:
       description: >-
         The database could not be read: `{ success: false, error:
         FEEDBACK_UNREADABLE, message }`. It says nothing about what is stored,
-        so it is never an empty list or a missing item. After a triage, the
-        message says when the change was saved and only reading the item back
-        failed.
+        so it is never an empty list or a missing item. A triage that was saved
+        but could not be read back answers `FEEDBACK_SAVED_UNREAD` instead: do
+        not send it again.
       content:
         application/json:
           schema:
@@ -1535,7 +1535,7 @@ components:
                 enum: [false]
               error:
                 type: string
-                enum: [FEEDBACK_UNREADABLE]
+                enum: [FEEDBACK_UNREADABLE, FEEDBACK_SAVED_UNREAD]
               message:
                 type: string
     QrNotFound:

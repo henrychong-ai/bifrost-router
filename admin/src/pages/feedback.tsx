@@ -31,6 +31,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { useFeedbackList } from '@/hooks/use-feedback';
+import { useReadError } from '@/hooks/use-read-error';
 import { openFeedbackDialog } from '@/lib/feedback-dialog';
 import { feedbackListParams } from '@/lib/feedback-list';
 
@@ -59,9 +60,10 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
   // past the first page.
   const [priority, setPriority] = useState<string>('all');
   const [sort, setSort] = useState<FeedbackSort>('newest');
-  const { data, isPending, error, refetch, isFetching } = useFeedbackList(
-    feedbackListParams({ status, type, priority, sort }),
-  );
+  const params = feedbackListParams({ status, type, priority, sort });
+  const list = useFeedbackList(params);
+  const { data, isPending, refetch, isFetching } = list;
+  const error = useReadError(list, JSON.stringify(params));
 
   const items: FeedbackItem[] = data?.feedback ?? [];
   // ONE clock read for the whole table. `formatFeedbackAge` defaults `now` to a
@@ -142,7 +144,7 @@ function TriageQueue({ onOpen }: { onOpen: (id: string) => void }) {
           retrying={isFetching}
         />
       )}
-      {error && !data ? null : isPending ? (
+      {error && items.length === 0 ? null : isPending ? (
         <div className="flex justify-center py-10">
           <Loader2 className="size-5 animate-spin text-muted-foreground" />
         </div>

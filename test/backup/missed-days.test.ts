@@ -30,6 +30,7 @@ const due = (date: string): number =>
 const MINUTE = 60_000;
 
 interface Day {
+  manifestSize?: number;
   /** When the manifest was written; `null`: none was (a run cut short). */
   manifestAt?: number | null;
   /** When the archive was stored; `null`: none was. */
@@ -49,7 +50,10 @@ function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolea
     if (!day) return null;
     const stored = at(date, file === 'manifest.json' ? day.manifestAt : day.archiveAt);
     if (stored === null) return null;
-    const size = file === 'manifest.json' ? 300 : (day.archiveSize ?? archive.byteLength);
+    const size =
+      file === 'manifest.json'
+        ? (day.manifestSize ?? 300)
+        : (day.archiveSize ?? archive.byteLength);
     return { key, size, uploaded: new Date(stored), etag: `${date}-${file}` };
   };
   return {
@@ -188,6 +192,39 @@ describe('days without a usable backup', () => {
     );
     expect(health.lastBackup?.date).toBe('20260310');
     expect(health).toMatchObject({ status: 'healthy', missedBackups: [] });
+  });
+
+  it('ignores a folder that is no day, also between two backups', async () => {
+    vi.setSystemTime(new Date('2026-03-01T21:00:00Z'));
+    // 20260230 sorts between them, and read as a date it would be 2 March
+    const bucket = bucketOf({ 20260301: {}, 20260230: { manifestAt: null }, 20260228: {} });
+    const health = await checkBackupHealth(bucket);
+    expect(health).toMatchObject({ status: 'healthy', missedBackups: [] });
+    expect(vi.mocked(bucket.head).mock.calls).toEqual([['daily/20260228/manifest.json']]);
+  });
+
+  it('an earlier day whose manifest is empty is incomplete', async () => {
+    const health = await checkBackupHealth(
+      bucketOf({ 20260310: {}, 20260309: { manifestSize: 0 }, 20260308: {} }),
+    );
+    expect(health.missedBackups).toEqual([
+      { from: '20260309', to: '20260309', days: 1, state: 'incomplete' },
+    ]);
+  });
+
+  it.each([
+    // Late from 24 hours + the grace: what the warning age allows beyond a day
+    [27, '2026-03-10T23:00:00Z', 0],
+    [27, '2026-03-10T23:00:01Z', 1],
+    // A warning age under a day gives no negative grace
+    [20, '2026-03-10T20:00:00Z', 0],
+    [20, '2026-03-10T20:00:01Z', 1],
+  ])('with a warning age of %i hours, %s finds %i late day(s)', async (hours, now, late) => {
+    vi.setSystemTime(new Date(now));
+    const health = await checkBackupHealth(bucketOf({ 20260309: {}, 20260308: {} }), {
+      warningAgeHours: hours,
+    });
+    expect(health.missedBackups).toHaveLength(late);
   });
 
   it('stops after a week of cut-short runs and says so', async () => {

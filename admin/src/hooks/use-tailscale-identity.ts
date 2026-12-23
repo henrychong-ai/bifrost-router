@@ -1,5 +1,4 @@
 import { useQuery } from '@tanstack/react-query';
-import { retryReads } from '@/lib/query-retry';
 import {
   parseTailscaleIdentity,
   SIGNED_OUT_IDENTITY,
@@ -94,7 +93,7 @@ export function useTailscaleIdentity() {
     // Cache for 5 minutes - identity doesn't change often
     staleTime: 5 * 60 * 1000,
     // Retry once on failure
-    retry: retryReads(1),
+    retry: 1,
     // Don't refetch on window focus
     refetchOnWindowFocus: false,
   });

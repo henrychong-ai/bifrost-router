@@ -1,3 +1,4 @@
+import { FEEDBACK_SAVED_UNREAD } from '@bifrost/shared';
 import type { Route } from './schemas';
 
 /**
@@ -185,6 +186,14 @@ export function isRouteSourceChanged(error: unknown): boolean {
     error.status === 409 &&
     (error.code === 'ROUTE_SOURCE_CHANGED' || error.message === 'ROUTE_SOURCE_CHANGED')
   );
+}
+
+/**
+ * Whether an error is the server's answer that a feedback change was saved and
+ * only reading the item back failed: the change is not to be sent again.
+ */
+export function isFeedbackSavedUnread(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.code === FEEDBACK_SAVED_UNREAD;
 }
 
 /**

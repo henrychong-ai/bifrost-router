@@ -35,6 +35,7 @@ import {
   FEEDBACK_PRIORITY_MAX,
   FEEDBACK_PRIORITY_MIN,
   FEEDBACK_PRIORITY_SCALE_DESCRIPTION,
+  FEEDBACK_SAVED_UNREAD,
   FEEDBACK_SCREENSHOT_MAX_BYTES,
   FEEDBACK_SUBMITTER_FIELD_MAX_LENGTH,
   FEEDBACK_TITLE_MAX_LENGTH,
@@ -68,6 +69,7 @@ import {
 } from '../db/feedback';
 import type { AppEnv } from '../types';
 import { guard, isRecord, logInvalidBoundary, readStoredJson } from '../utils/boundary';
+import { CodedHTTPException } from '../utils/coded-http-exception';
 import { scheduleFeedbackSlackNotice } from '../utils/feedback-slack-notice';
 import { fenceMarkdownText, markdownCodeSpan } from '../utils/markdown-literal';
 
@@ -550,7 +552,9 @@ feedbackRoutes.patch('/:id', async c => {
       parsed.data.priority === undefined ? undefined : formatFeedbackPriority(parsed.data.priority),
     type: parsed.data.type,
   });
-  if (unreadBack) throw new FeedbackUnreadableError(FEEDBACK_SAVED_UNREAD_MESSAGE);
+  if (unreadBack) {
+    throw new CodedHTTPException(503, FEEDBACK_SAVED_UNREAD, FEEDBACK_SAVED_UNREAD_MESSAGE);
+  }
   return c.json({ success: true, data: updated });
 });
 

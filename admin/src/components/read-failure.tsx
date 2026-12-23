@@ -3,7 +3,8 @@ import { Button } from '@/components/ui/button';
 
 /**
  * What a page shows in place of a list or an item it could not read: that it
- * could not, never that there is nothing, and a way to ask again.
+ * could not, never that there is nothing, and a way to ask again. Give it the
+ * error of `useReadError`, which keeps it on the page while it tries again.
  */
 export function ReadFailure({
   what,
@@ -33,9 +34,12 @@ export function ReadFailure({
         type="button"
         variant="outline"
         size="sm"
-        className="font-inter"
-        disabled={retrying}
-        onClick={onRetry}
+        className="font-inter aria-disabled:opacity-50"
+        // Not `disabled`, which would take the keyboard focus away from it
+        aria-disabled={retrying}
+        onClick={() => {
+          if (!retrying) onRetry();
+        }}
       >
         {retrying ? 'Trying...' : 'Try again'}
       </Button>

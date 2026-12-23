@@ -187,8 +187,8 @@ export const FEEDBACK_UNREADABLE_MESSAGE =
 
 /** A feedback read the database failed: a fixed 503, its text never logged or answered. */
 export class FeedbackUnreadableError extends CodedHTTPException {
-  constructor(message: string = FEEDBACK_UNREADABLE_MESSAGE) {
-    super(503, FEEDBACK_UNREADABLE, message);
+  constructor() {
+    super(503, FEEDBACK_UNREADABLE, FEEDBACK_UNREADABLE_MESSAGE);
     this.name = 'FeedbackUnreadableError';
   }
 }

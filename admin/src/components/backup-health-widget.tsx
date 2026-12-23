@@ -138,16 +138,21 @@ export function BackupHealthWidget() {
               </div>
               <div className="flex items-center text-sm">
                 <HardDrive className="h-4 w-4 mr-2 text-muted-foreground" />
-                <span>
-                  <span className="font-medium">
-                    {health.lastBackup.manifest?.kv.totalRoutes ?? 0}
-                  </span>{' '}
-                  routes
-                </span>
+                {health.lastBackup.manifest ? (
+                  <span>
+                    <span className="font-medium">{health.lastBackup.manifest.kv.totalRoutes}</span>{' '}
+                    routes
+                  </span>
+                ) : (
+                  <span>Number of routes not known</span>
+                )}
               </div>
             </>
           ) : (
-            <p className="text-sm text-muted-foreground">No backup found</p>
+            // The issue below says why: there is none, or R2 could not list them
+            <p className="text-sm text-muted-foreground">
+              {health.issues.length > 0 ? 'No backup to show' : 'No backup found'}
+            </p>
           )}
           {health.backupInProgress && (
             <p className="text-xs text-muted-foreground">

@@ -4,6 +4,7 @@ import { api } from '@/lib/api-client';
 
 export const feedbackKeys = {
   all: ['feedback'] as const,
+  lists: ['feedback', 'list'] as const,
   list: (params?: FeedbackListParams) => ['feedback', 'list', { ...params }] as const,
   detail: (id: string) => ['feedback', 'detail', id] as const,
 };
@@ -39,14 +40,27 @@ export function useTriageFeedback() {
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: TriageFeedbackInput }) =>
       api.feedback.triage(id, patch),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: feedbackKeys.all }),
+    // Also after an error: the change may be stored. Not waited for, so the
+    // answer is shown at once
+    onSettled: () => void queryClient.invalidateQueries({ queryKey: feedbackKeys.all }),
   });
 }
 
+/**
+ * Delete an item. Only the lists are read again: the item itself is gone, and
+ * reading it would answer 404. Its caller drops it once nothing shows it
+ * ({@link useForgetFeedbackItem}).
+ */
 export function useDeleteFeedback() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) => api.feedback.remove(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: feedbackKeys.all }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: feedbackKeys.lists }),
   });
+}
+
+/** Drop a deleted item from the cache, after the view that showed it was closed. */
+export function useForgetFeedbackItem() {
+  const queryClient = useQueryClient();
+  return (id: string) => queryClient.removeQueries({ queryKey: feedbackKeys.detail(id) });
 }
