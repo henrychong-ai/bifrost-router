@@ -67,9 +67,10 @@
  */
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript/ast';
 import { API } from 'typescript/sync';
+import { startedDirectly } from './started-directly.mjs';
 
 /** Production source roots, relative to the repository. */
 export const ROOTS = ['src', 'shared/src', 'mcp/src', 'admin/src'];
@@ -527,7 +528,7 @@ export function checkBoundaryReads(repoRoot, roots = ROOTS) {
   return lines;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (startedDirectly(import.meta.url)) {
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   const findings = checkBoundaryReads(repoRoot);
   if (findings.length > 0) {

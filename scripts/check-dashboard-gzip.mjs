@@ -50,6 +50,7 @@ import { dirname, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { CHANGELOG_CHUNK_PATTERN } from './check-changelog-chunk-size.mjs';
+import { startedDirectly } from './started-directly.mjs';
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -409,7 +410,7 @@ export function main(env = process.env, options = {}) {
   return report;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   try {
     main();
   } catch (error) {

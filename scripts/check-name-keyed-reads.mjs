@@ -42,11 +42,12 @@
  *
  *   node scripts/check-name-keyed-reads.mjs   # exits 1 and lists file:line pattern
  */
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as ts from 'typescript/ast';
 import { parseSource, productionFiles, ROOTS } from './check-boundary-reads.mjs';
+import { startedDirectly } from './started-directly.mjs';
 
 /** Tables keyed by a name that arrives at run time (see the file comment). */
 export const NAME_KEYED_TABLES = [
@@ -244,22 +245,7 @@ export function checkNameKeyedReads(repoRoot, roots = ROOTS, tables = NAME_KEYED
   return lines;
 }
 
-/**
- * Whether this file is the script Node was started with, compared by real
- * path: Node resolves the main module's symlinks, so a comparison with the
- * path as typed is false when the script is started through a symlinked
- * directory, and the gate would pass without running.
- */
-function startedDirectly() {
-  if (!process.argv[1]) return false;
-  try {
-    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
-  } catch {
-    return false;
-  }
-}
-
-if (startedDirectly()) {
+if (startedDirectly(import.meta.url)) {
   const repoRoot = fileURLToPath(new URL('..', import.meta.url));
   const findings = checkNameKeyedReads(repoRoot);
   if (findings.length > 0) {

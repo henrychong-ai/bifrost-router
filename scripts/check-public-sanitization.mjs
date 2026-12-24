@@ -99,6 +99,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readFileSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { startedDirectly } from './started-directly.mjs';
 
 const FORBIDDEN_PATHS = [
   /(^|\/)\.claude\//,
@@ -558,16 +559,30 @@ function sha256(buffer) {
 }
 
 /**
+ * A file's bytes, or `null` when nothing is at its path: a tracked file that
+ * is deleted and not yet staged. A link that leads nowhere is an error still.
+ */
+function bytesOnDisk(path) {
+  try {
+    lstatSync(path);
+  } catch (error) {
+    if (error?.code === 'ENOENT' || error?.code === 'ENOTDIR') return null;
+    throw error;
+  }
+  return readFileSync(path);
+}
+
+/**
  * The findings of `files` (paths) and their paths. `read(file)` gives a
- * file's bytes, from the disk under `root` by default, and `unnamed` is what
- * a file is called whose path has a finding.
+ * file's bytes, or `null` for one that is gone, from the disk under `root` by
+ * default, and `unnamed` is what a file is called whose path has a finding.
  */
 export function sanitizationFindings(
   files,
   root = '.',
   {
     extraTerms = [],
-    read = file => readFileSync(resolve(root, file)),
+    read = file => bytesOnDisk(resolve(root, file)),
     unnamed = 'candidate file',
   } = {},
 ) {
@@ -586,6 +601,7 @@ export function sanitizationFindings(
       return;
     }
     const buffer = read(file);
+    if (buffer === null) return;
     if (buffer.includes(0)) {
       const pinned = PINNED_BINARY_FILES.get(file);
       if (pinned === undefined) findings.push(`${label}: binary file that is not pinned`);
@@ -914,7 +930,7 @@ function treeFindings(terms) {
   const files = publicCandidateFiles();
   const findings = [
     ...sanitizationFindings(files, '.', { extraTerms: terms }),
-    ...wranglerIdentifierFindings(readFileSync('wrangler.toml', 'utf8')),
+    ...wranglerIdentifierFindings(bytesOnDisk('wrangler.toml')?.toString('utf8') ?? ''),
   ];
   return { files, findings };
 }
@@ -1001,6 +1017,6 @@ function run(argv) {
   return 1;
 }
 
-if (process.argv[1] && import.meta.url === new URL(`file://${process.argv[1]}`).href) {
+if (startedDirectly(import.meta.url)) {
   process.exitCode = main(process.argv.slice(2));
 }

@@ -10,7 +10,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedDirectly } from './started-directly.mjs';
 
 const repoRoot = resolve(import.meta.dirname, '..');
 
@@ -187,7 +187,7 @@ export function main(args) {
   console.log('\nAffected: passed. Not the gate: run pnpm run check before a push.');
 }
 
-if (process.argv[1] && realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   try {
     main(process.argv.slice(2));
   } catch (error) {

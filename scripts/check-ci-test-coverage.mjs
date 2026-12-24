@@ -12,8 +12,8 @@
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
+import { startedDirectly } from './started-directly.mjs';
 
 const WORKFLOW = '.github/workflows/ci.yml';
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -204,7 +204,7 @@ export function untestedPackages(root) {
   return leftOut !== null && !runsLeftOut ? [...missing, leftOut] : missing;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedDirectly(import.meta.url)) {
   const root = resolve(process.argv[2] ?? '.');
   let missing;
   try {

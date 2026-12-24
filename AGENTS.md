@@ -2227,6 +2227,8 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Compiler:** `typescript@~7.1.2` in all four packages. It is a native program: it checks types, and builds `shared` and the MCP server; Wrangler and Vite build what the Worker and the dashboard run. Keep the range `~7.1`: a minor version can change what is an error.
 
+**A script that a test imports** starts its work under `if (startedDirectly(import.meta.url))` (`scripts/started-directly.mjs`), the one start guard: a comparison with the path as typed makes a gate pass without running in a symlinked directory.
+
 **A script that reads source code** calls `parseSource(fileName, text)` (`scripts/check-boundary-reads.mjs`) and takes node kinds and tests from `typescript/ast`. `import ts from 'typescript'` with `ts.createSourceFile` is gone in version 7. Walk a tree with `node.forEachChild(visit)`.
 
 | Project | `exactOptionalPropertyTypes` | `noPropertyAccessFromIndexSignature` | `verbatimModuleSyntax` | `noUncheckedIndexedAccess` |

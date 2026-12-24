@@ -853,6 +853,21 @@ test('TODO.md is read like the code: in the tree, as staged, and in each commit'
   assert.ok(ci.stderr.includes(finding), ci.stderr);
 });
 
+test('a file that is deleted and not yet staged is passed over, the others are checked', () => {
+  const { dir } = scratchRepo({ 'a.md': 'a\n', 'b.md': 'b\n', 'wrangler.toml': 'name = "x"\n' });
+  rmSync(join(dir, 'a.md'));
+  rmSync(join(dir, 'wrangler.toml'));
+  const clean = runScanner(dir);
+  assert.equal(clean.status, 0, clean.stderr);
+  writeFileSync(join(dir, 'b.md'), glue(MAC_HOME, '\n'));
+  const found = runScanner(dir);
+  assert.equal(found.status, 1);
+  assert.match(found.stderr, /- b\.md: line 1: home-directory path/);
+  // A link that leads nowhere is no deleted file
+  symlinkSync('nowhere', join(dir, 'a.md'));
+  assert.throws(() => sanitizationFindings(['a.md'], dir), { code: 'ENOENT' });
+});
+
 test('a commit is checked for its paths, its Wrangler ids and its merge conflicts too', () => {
   const { dir, run } = scratchRepo({ 'wrangler.toml': 'name = "x"\n', 'a.md': 'a\n' });
   const base = run('rev-parse', 'HEAD').trim();

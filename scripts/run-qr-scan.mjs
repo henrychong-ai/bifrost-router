@@ -14,7 +14,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { startedDirectly } from './started-directly.mjs';
 
 /** The tests of each file under shared/test/. A new file or test changes this list. */
 export const SCAN_TESTS = {
@@ -93,4 +93,4 @@ function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedDirectly(import.meta.url)) main();
