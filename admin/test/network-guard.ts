@@ -52,7 +52,12 @@ export interface BlockedRequest {
   reason: BlockReason;
 }
 
-const blocked: BlockedRequest[] = [];
+// One list for the whole test file: after `vi.resetModules()` a second copy of this
+// module can refuse a request, and the hooks still read the first copy's list
+const BLOCKED = Symbol.for('bifrost.test.blockedRequests');
+const shared = globalThis as { [BLOCKED]?: BlockedRequest[] };
+shared[BLOCKED] ??= [];
+const blocked = shared[BLOCKED];
 
 function baseHref(): string {
   const href = (globalThis as { location?: { href?: unknown } }).location?.href;

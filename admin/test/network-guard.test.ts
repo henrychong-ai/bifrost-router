@@ -18,6 +18,14 @@ afterEach(() => {
   takeBlockedRequests();
 });
 
+it('a second copy of the guard writes to the list the hooks read', async () => {
+  vi.resetModules();
+  const copy = await import('./network-guard');
+  expect(copy.takeBlockedRequests).not.toBe(takeBlockedRequests);
+  copy.refuse('fetch');
+  expect(takeBlockedRequests()).toEqual([{ api: 'fetch', reason: 'non-local host' }]);
+});
+
 describe('isNonLocalUrl', () => {
   it.each([
     'https://api.example.net/sdk/v1/projects/bootstrap/',

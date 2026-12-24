@@ -19,7 +19,8 @@
 // `dns.lookup` and `dns.promises.lookup` answer a loopback name or address
 // themselves, never asking the system resolver, and refuse any other name.
 // NOT patched: `dns.resolve*` and `dns.Resolver`, which query DNS servers
-// directly (c-ares); no dashboard code uses them. Synchronous XHR runs in a
+// directly (c-ares), UDP (`node:dgram`), and what runs in a worker thread or a
+// child process; no tested code uses them to reach a host. Synchronous XHR runs in a
 // child process this guard cannot see, so the network guard refuses it
 // before the child starts (./network-guard.ts), and `child_process.
 // execFileSync` refuses to launch a Node child (happy-dom's SyncFetch
@@ -32,6 +33,7 @@
 
 import childProcess from 'node:child_process';
 import dns from 'node:dns';
+import { syncBuiltinESMExports } from 'node:module';
 import net from 'node:net';
 import { refuse } from './network-guard.ts';
 
@@ -233,4 +235,6 @@ export function installTransportGuard({ refuseNodeChildren = false } = {}): void
     const all = (options as { all?: unknown } | undefined)?.all === true;
     return Promise.resolve(all ? answer : answer[0]);
   };
+  // For `import { lookup } from 'node:dns'`, which would keep the original
+  syncBuiltinESMExports();
 }

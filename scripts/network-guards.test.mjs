@@ -59,6 +59,32 @@ describe('a live request fails its test, even when the code swallows the refusal
     });
   }
 
+  test('also for a DNS name looked up through a named import', async () => {
+    const { code, output } = await vitest('shared', 'lookup.fixture.ts');
+    assert.equal(code, 1, output);
+    assert.ok(output.includes('2 blocked request(s) were attempted:'), output);
+    assert.ok(output.includes('  dns: non-loopback name'), output);
+    // Its own checks held: only the hook after the test failed it
+    assert.doesNotMatch(output, /AssertionError/);
+  });
+
+  test('also for a WebSocket and an EventSource in the Workers runtime', async () => {
+    const { code, output } = await vitest('.', 'streams.fixture.ts');
+    assert.equal(code, 1, output);
+    assert.ok(output.includes('  WebSocket: out of the Worker'), output);
+    assert.ok(output.includes('  EventSource: out of the Worker'), output);
+    assert.doesNotMatch(output, /AssertionError/);
+  });
+
+  test('and fails the file for a request made after its last test', async () => {
+    for (const suite of ['.', 'shared']) {
+      const { code, output } = await vitest(suite, 'late.fixture.ts');
+      assert.equal(code, 1, output);
+      assert.match(output, /1 passed/);
+      assert.match(output, /1 blocked request\(s\) were attempted/);
+    }
+  });
+
   test('in a Node test under scripts/', async () => {
     const directory = await mkdtemp(join(tmpdir(), 'network-guard-'));
     try {
