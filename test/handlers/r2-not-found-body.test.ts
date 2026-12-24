@@ -146,7 +146,7 @@ describe('file route error answers', () => {
     },
   );
 
-  describe('a read that throws (development deployment, which adds error text to other 500s)', () => {
+  describe('a read that throws, on a development deployment', () => {
     let channels: { mock: { calls: unknown[][] } }[] = [];
     const logged = () => JSON.stringify(channels.map(channel => channel.mock.calls));
 

@@ -16,10 +16,13 @@ function throwingRoutes(message: string): KVNamespace {
   return { get: fail, getWithMetadata: fail, list: fail } as unknown as KVNamespace;
 }
 
-async function serveThrowingRoute(message: string): Promise<{ lines: string[]; body: string }> {
+async function serveThrowingRoute(
+  message: string,
+  environment: Bindings['ENVIRONMENT'] = 'development',
+): Promise<{ lines: string[]; body: string }> {
   const bindings = {
     ...env,
-    ENVIRONMENT: 'development',
+    ENVIRONMENT: environment,
     ROUTES: throwingRoutes(message),
   } as Bindings;
 
@@ -47,8 +50,8 @@ async function serveThrowingRoute(message: string): Promise<{ lines: string[]; b
  * carry whatever the failing call was holding: a credential (an Authorization
  * header echoed back by a fetch failure, a token in a URL) or the visitor's
  * path and query (a KV read names the `domain:path` key it read). The log line
- * names the error's class only (v1.39.0); the development-only diagnostic
- * echoed in the response body passes through the shared redactor.
+ * names the error's class only (v1.39.0), and the answer is one fixed body in
+ * every environment.
  */
 describe('unhandled-error logs', () => {
   afterEach(() => {
@@ -79,37 +82,12 @@ describe('unhandled-error logs', () => {
     }
   });
 
-  it('redacts the development-only diagnostic echoed in the RESPONSE body', async () => {
-    // The body is where a developer actually reads the error, and it is
-    // rendered by the dashboard and pasted into tickets. A credential is no
-    // less exposed there than in a log line.
-    const { body } = await serveThrowingRoute(
-      'upstream rejected Authorization: Bearer sk-live-abcdef123456',
-    );
-
-    expect(body).not.toContain('sk-live-abcdef123456');
-    expect(body).toContain('[REDACTED]');
-    expect(body).toContain('upstream rejected');
-  });
-
-  it('omits the diagnostic entirely outside development', async () => {
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-    const response = await worker.fetch(
-      new Request(`https://${TEST_DOMAIN}/boom-prod`),
-      {
-        ...env,
-        ENVIRONMENT: 'production',
-        ROUTES: throwingRoutes('Bearer sk-live-abcdef123456'),
-      } as Bindings,
-      {
-        waitUntil: () => {},
-        passThroughOnException: () => {},
-      } as unknown as ExecutionContext,
-    );
-
-    expect(response.status).toBe(500);
-    const body = await response.text();
-    expect(body).not.toContain('sk-live-abcdef123456');
-    expect(body).not.toContain('[REDACTED]');
-  });
+  it.each(['development', 'production'] as const)(
+    'the answer in %s is the fixed body, with nothing of the error',
+    async environment => {
+      const message = 'KV GET failed: example.com:/boom/secret-token-123?code=abc';
+      const { body } = await serveThrowingRoute(message, environment);
+      expect(JSON.parse(body)).toEqual({ error: 'Internal Server Error' });
+    },
+  );
 });
