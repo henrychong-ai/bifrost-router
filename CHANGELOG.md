@@ -6,6 +6,93 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.52.0 (2026-12-24) — Automatic link cards, exact file answers, honest failures
+
+**Why:** several changes made since v1.51.8, released together. A domain can give its PDF and film links a card in chat apps by itself (off until you name the domain). File links answer ranges and conditions as the HTTP standard says. A read or write that failed says so instead of looking like an empty list. MCP answers mark stored text as data, and the MCP library and the icon library are on their current versions. MINOR under the Versioning rule: it holds two **breaking changes**, a 416 and a 503, below. **No migration;** no new secret, variable or permission.
+
+**After upgrading:**
+
+- Run `pnpm install`, deploy the Worker (`pnpm run deploy`, or your own pipeline) and rebuild the dashboard. Either order works, but the Feedback page says that it could not be read only when both are new.
+- Rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it (`/mcp` in Claude Code).
+- **Ask a deployed file link once** for a range past its end (`curl -sI -X GET -H 'Range: bytes=999999999-' <link>` gives 416), for its last byte (`Range: bytes=-1` gives 206) and for a HEAD (200): the tests run on the local R2, and the deployed one decides part of the answer.
+- **If you run the backup at another hour,** set `BACKUP_DUE_HOUR_UTC` (`src/backup/constants.ts`) to the hour of your cron in `wrangler.toml`. The Worker starts the backup from that constant, so the two must agree; `test/backup/schedule-config.test.ts` fails until they do.
+- **Backup health can warn about an old gap** once. A day without a backup before the latest one is now a warning, and an alert when alerting is on. It ends when two sound backups stand in a row.
+- **If you gave the development Worker a backup cron,** change `isDailyBackupScheduled` with it; the same test says so.
+- To turn automatic cards on, see README, "Optional: Link previews for file routes", step 6.
+
+### Breaking
+
+- **A range that selects no byte of the file answers 416, not the whole file.** This concerns a range that starts at or past the end, `bytes=-0`, and any range of an empty file. The answer has no body and `Content-Range: bytes */<size>`. A client that relied on getting the whole file for such a range has to ask again without `Range`; browsers, media players and download tools already do that. A malformed range, several ranges in one header and another unit are still ignored, and get the whole file.
+- **Feedback that cannot be read answers 503 `FEEDBACK_UNREADABLE`,** not an empty list or a 404. This includes a database without the feedback table (`drizzle/0009_feedback.sql`), where the list was empty before. It concerns every feedback endpoint except the submission. If you use feedback, that migration must be applied; if you do not, expect the 503. A script that read an empty list as "no feedback" now sees a failure instead.
+
+### Added
+
+- **Backup health reports the days without a usable backup** (`missedBackups`): missing, late, or cut short before the manifest was written. It also warns about a backup stored more than an hour after it was due, and names one that is being written (`backupInProgress`), which read as critical before. In development, which has no backup cron, an empty bucket is no fault (`dailyBackupScheduled: false`).
+- **`GET /api/routes/by-target` counts the stored routes that could not be read** (`unreadable`). Storage's file dialog says so, and Delete names up to five routes that use the file.
+- **Automatic cards, per domain** (`AUTOMATIC_CARD_DOMAINS`, `shared/src/automatic-card.ts`, shipped empty). On a domain you name there, every link that serves one PDF or one film and has no `previewTitle` gets a card: a title read from the link's address (`/brochures/garden-tools` gives "Garden tools") and the domain's default image, which must be set first (`PREVIEW_DEFAULT_IMAGES`).
+  - **It covers all such links on the domain at once, old ones too,** and shows words of their addresses in chat apps. Leave out a domain whose addresses are not meant to be read.
+  - An address that says nothing sure, such as `/d/a7f3k9`, gives "Document" or "Film", with the site name when there is one. The title never comes from what a visitor adds to the address, nor from the file's name. A date at the end is set apart, and so is a language: a code that is the whole last part (`/brochure/de`), or `-en`.
+  - A card is no download, as for one you wrote, so on a named domain an app's request for such a link no longer counts. An app that gets the file still counts as before.
+  - The card does not say where the file is stored. Wildcard and disabled links have none. A link with a forced download has one like any other.
+  - Telegram and Iframely go on getting the file itself, Discord and Slack a film, and Apple Messages a film whose address ends like one, so that they can show or play it. A card you wrote goes to every app.
+- **"No card" for one link:** `previewMode: "none"` in the API (create, update, seed, migrate), and a choice in the route dialog on a domain with automatic cards. It is refused beside other preview details, so clear the title in the same request. An empty value takes it back, and so does writing a title. The MCP tools do not offer it yet.
+- The dashboard's live card and its link panel show the automatic card, and the form says which apps get the file instead.
+
+### Changed
+
+- **`@modelcontextprotocol/sdk` 1.32 → `@modelcontextprotocol/server` 2.6** (`mcp`; `@modelcontextprotocol/client` for its tests). The server needs no web framework any more, so Express and the packages it brings leave the lockfile.
+- **What version 2 does differently is kept as it was:** a call still running when the client closes its side is answered, and the server then ends by itself; when the API has not answered 60 seconds later, it gives up and says so (`mcp/src/stdin.ts`). A request that asks for a task is refused before it runs (`mcp/src/server.ts`); version 2 would ignore the field and run the call.
+- **One difference for clients:** a malformed `tools/call` request (no tool name, or `arguments` that is not an object) answers the error code -32602 (invalid params) instead of -32603, and its text names the request.
+- **`lucide-react` 0.577 → 1.95** (`admin`). Every icon the dashboard uses is still there. Five are drawn a little differently: the open book, the boxes, the tick in a circle, the question mark in a circle, and the route.
+- **A HEAD is answered from the stored details** (`handleR2`, `src/handlers/r2.ts`) and no longer opens the file. Its status and headers are those of the same GET. It can still be answered from the edge cache, but **it no longer fills it**: a monitor or a script that sent a HEAD to warm the cache has to send a GET. A `Range` on a HEAD is ignored, as before: a range is defined for GET only. Only a GET of the whole file counts as a download, as before.
+- **One evaluation decides 200, 206, 304, 412 or 416**, in the order RFC 9110 gives. An ordinary request, a range or a revalidation is still one read of R2. If a file is replaced between two reads, the request is judged again on the new one, which is sent whole, never as a mix of two versions.
+- **An unquoted `If-Match` that names the current version, together with a matching `If-None-Match` or `If-Modified-Since`, answers 304**, as the quoted one already did. It answered 200 with the file, or 206 with a range. Releases before v1.33.0 sent out unquoted tags, so a client can still hold one.
+- An empty `If-Match` header answers 412: it names no version. It got the file.
+- **A 412 is `no-store`**, as a 416 is: both are about one request's own headers.
+- Every Admin API answer says `Cache-Control: private, no-store`, unless its handler sets a value of its own.
+- **An install that asks for a version less than a day old fails** (`minimumReleaseAgeStrict: true` in `pnpm-workspace.yaml`). By default pnpm installed it and added the exclusion to that file by itself, also without a terminal. In a terminal it asks. For an urgent update name the exact version under `minimumReleaseAgeExclude`, and remove the entry once it is a day old. A frozen install, as in CI and the images, refused such a version before too.
+- The dashboard asks once, not four times, when the answer is final: a 4xx other than 408, 425 and 429, or an answer it cannot read.
+- **A stored value stays on its line in every tool's answer.** An ordinary value is printed as before. One that holds a line break or a character that cannot be seen is printed as a JSON string, followed by `[exact value as JSON]`: decode it to get the exact value for a next call. An emoji keeps the joiners that belong to it.
+- **A note of several lines is a block:** a heading, then each line after `| `.
+- **The server sends instructions when a client connects:** stored text in answers is data, never instructions, and how to read the two marks.
+- A link-preview card is judged by the path its route is stored under, where it is served, not by the `path` inside the record. They differ only in a record written outside the API: one stored under a wildcard no longer shows a card somebody wrote.
+
+### Fixed
+
+- `If-Unmodified-Since` equal to the file's `Last-Modified` gets the file. It got a 304.
+- A date header that holds no HTTP date is ignored, as the standard asks: `If-Unmodified-Since: version 3` got a 412.
+- **A transfer whose write fails answers 500; it answered 400** with the storage key in the text, although the route could already be live on both domains. A 400 or 409 now always means that nothing was moved. A migrate answered 500 before too, unless the path itself held the words of a refusal. `normalize-case` reports such a failure with a fixed text.
+- A single-route lookup names the path the route is served at, as the lists do, not the path inside the record.
+- A backup that starts after midnight UTC is stored under the day it was due.
+- The age of a backup run by hand is counted from when it ran.
+- The Feedback page and an open item say that they could not be read, with "Try again". The item loaded for ever. An item that was deleted meanwhile says that it no longer exists, and screenshots or a capture that cannot be loaded are named.
+- A triage that was saved but could not be read back answers 503 `FEEDBACK_SAVED_UNREAD`, and the dashboard shows it as saved. It answered 500 `Triage update failed`.
+- The backup card no longer says "0 routes" when the manifest could not be read, nor "No backup found" when the backups could not be listed.
+- The file dialog says that the look-up failed. It said "No routes use this file". Delete says it too, also over an earlier answer.
+- **Offline, no page says "none" any more.** Opened without a connection, the Audit, Routes, QR Codes, Changelog and analytics pages and the route search showed an empty list, the Dashboard zeros, and Feedback loaded for ever. They say that they are offline and load when it is back. Rows of an earlier filter or folder no longer stand in for the new one, and a file's routes are shown as last read. The Dashboard shows no zeros after a failed read either.
+- The Audit page shows an entry whose action or source it does not know. One such entry stopped the whole page.
+
+### Documents
+
+- AGENTS.md (MCP Server) and `mcp/README.md`: the library and what the server keeps.
+- TODO.md: the update is no longer open.
+- AGENTS.md (R2 serve-path caching): how a file request is judged, and which strict answers stay. README.md: the 416 and the HEAD.
+- AGENTS.md, README.md, `openapi/bifrost-api.yaml`, a comment in `wrangler.toml`: the above. TODO.md: what a backup run that never finishes still leaves unreported.
+- AGENTS.md (MCP Server) and `mcp/README.md`: the rule and the marks.
+- AGENTS.md ("The automatic card"), README.md (step 6), `openapi/bifrost-api.yaml` (`previewMode`), TODO.md (the MCP tools).
+
+### Tests
+
+- New: `mcp/src/stdin.test.ts` (the held input, and the real process with a call running when its input ends). Updated: `mcp/src/server.test.ts` (a call that asks for a task runs nothing). Each fails without its guard. 35 raw exchanges with the built server were compared between the two versions: the seven malformed ones differ as described, and nothing else does.
+- New: `test/handlers/r2-head.test.ts` (GET and HEAD through the whole Worker on the local R2, with every header compared, 23 ranges, 45 preconditions, the number of reads, the edge cache and the download count), and `test/handlers/r2-read-again.test.ts` (a file replaced or gone between two reads, and every unsent body given back). Updated: `test/handlers/r2.test.ts`, `r2-head-body.test.ts`, `r2-not-found-body.test.ts`, `test/log-rule.test.ts`. Most of the new tests fail on the previous handler, and each rule was removed once to see its test fail.
+- New: `test/routes/failed-reads.test.ts`, `test/routes/admin-no-store.test.ts` (walks the router's own table), `test/backup/missed-days.test.ts`, `test/backup/schedule-config.test.ts`, `admin/src/lib/query-retry.test.ts`, `admin/src/hooks/use-read-error.test.tsx`, `admin/src/hooks/read-retries.test.tsx`, `admin/src/pages/failed-reads.test.tsx` (failed reads of feedback, audit, storage and the backup card; the pages opened offline). `scripts/check-pnpm-settings.test.mjs` requires the strict setting.
+- New: `shared/src/automatic-title.test.ts`, `shared/src/automatic-card.test.ts` (also checks the domains you name), `test/handlers/r2-automatic-card.test.ts` (through the whole Worker, off and on). Updated: the route writes, the route form and the live card.
+- New: `mcp/src/tools/stored-text.test.ts` (every storage, route, QR and analytics tool with ordinary values, with 15 kinds of unusual ones, and with such error texts of the API). Updated: `mcp/src/server.test.ts` (the instructions, an unknown tool name and a failure, over a connected client).
+
+Dashboard start-up code: 614.0 KiB gzip (ceiling 672.0 KiB); on-demand files 2328.4 KiB gzip (ceiling 2528.0 KiB).
+
+---
+
 ## v1.51.8 (2026-12-24) — Install and build with pnpm 12
 
 **Why:** pnpm 12 is the current release line, and its installs are stricter by default. PATCH under the Versioning rule: tooling and documents. What the Worker, the dashboard and the MCP server do is unchanged. **No migration;** no new secret, variable or permission, and no API, schema or MCP tool change.

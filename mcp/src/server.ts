@@ -76,7 +76,7 @@ export function createServer(client: EdgeRouterClient): Server {
 
   // This server declares no task support, so a request that asks for a task is
   // refused before it runs. Version 1 of the library did this itself; version
-  // 2 ignores the field and would run the call (v1.51.9).
+  // 2 ignores the field and would run the call (v1.52.0).
   for (const method of ['initialize', 'ping', 'tools/list', 'tools/call'] as const) {
     server.use(method, async (request, ctx, next) => {
       const { params } = request;

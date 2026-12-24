@@ -1,5 +1,5 @@
 /**
- * The stdio server's held input (v1.51.9), and the whole process: a call
+ * The stdio server's held input (v1.52.0), and the whole process: a call
  * still running when the client closes stdin is answered, and the process
  * then ends by itself.
  */

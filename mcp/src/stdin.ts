@@ -1,5 +1,5 @@
 /**
- * The stdio server's input, kept open after the client closes stdin (v1.51.9).
+ * The stdio server's input, kept open after the client closes stdin (v1.52.0).
  *
  * A client may close stdin while a call is still running. Version 1 of the MCP
  * library answered that call, and the process then ended by itself. Version 2
