@@ -28,8 +28,10 @@ export const STORE_OBJECT_CHANGED = 'STORE_OBJECT_CHANGED';
 export const STORE_NOTE_CHANGED = 'STORE_NOTE_CHANGED';
 
 /**
- * 500: storage reported an upload, a delete or a details update as failed, but
- * may have carried it out. Look at what is stored before repeating it.
+ * 500: an upload, a delete or a details update that storage reported as failed,
+ * but may have carried out; or an edit of a note that the database did not answer,
+ * or whose file is gone or could not be looked at afterwards. Look at what is
+ * stored before repeating it.
  */
 export const STORE_WRITE_UNCONFIRMED = 'STORE_WRITE_UNCONFIRMED';
 
