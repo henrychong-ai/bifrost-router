@@ -987,18 +987,39 @@ paths:
                   description: No control or text-direction characters (400)
       responses:
         '200':
-          description: Renamed
+          description: >-
+            Renamed. `data.noteWarning` says so when the note was not carried to
+            the new file, with its text.
+        '400':
+          description: >-
+            Nothing changes. An invalid key, or a field that is not known
+            (`expectedVersion` among them, which a rename does not take).
         '409':
           description: >-
             Nothing changes. The destination key already exists, also when
             another writer creates it during the rename (the write is
             create-only, v1.48.0); or a route, or a domain's default card
             image, shows the source object as its link-preview image (`error:
-            STORE_PREVIEW_IMAGE_IN_USE`).
+            STORE_PREVIEW_IMAGE_IN_USE`); or the source was
+            changed after it was checked (`error: STORE_OBJECT_CHANGED`).
         '413':
           description: >-
             Object too large for copy operation, or a request body over 16 KB
             (`error: PAYLOAD_TOO_LARGE`); nothing changes
+        '500':
+          description: >-
+            With `error: STORE_MOVE_INCOMPLETE` the call did not finish. The
+            message names both places and says what a check found: both files are
+            there (check the copy, then delete the original); the original
+            changed since it was copied, or the copy was changed or deleted (the
+            original is then never deleted; look at both); storage reported the
+            copy as failed (the original was not touched); or it could not be
+            confirmed. It holds the note's text when the copy did not get it.
+            Look at both places before you repeat the call.
+        '503':
+          description: >-
+            Nothing changes: the file's note could not be read, and it would be
+            lost (`error: STORE_NOTE_UNREADABLE`). Try again.
 
   /api/storage/{bucket}/move:
     post:
@@ -1023,18 +1044,39 @@ paths:
                   description: No control or text-direction characters (400)
       responses:
         '200':
-          description: Moved
+          description: >-
+            Moved. `data.noteWarning` says so when the note was not carried to
+            the new file, with its text.
+        '400':
+          description: >-
+            Nothing changes. An invalid key, or a field that is not known
+            (`expectedVersion` among them, which a move does not take).
         '409':
           description: >-
             Nothing changes. The destination key already exists in the
             destination bucket, also when another writer creates it during the
             move (the write is create-only, v1.48.0); or a route, or a domain's
             default card image, shows the source object as its link-preview
-            image (`error: STORE_PREVIEW_IMAGE_IN_USE`).
+            image (`error: STORE_PREVIEW_IMAGE_IN_USE`); or the source was changed
+            after it was checked (`error: STORE_OBJECT_CHANGED`).
         '413':
           description: >-
             Object too large for copy operation, or a request body over 16 KB
             (`error: PAYLOAD_TOO_LARGE`); nothing changes
+        '500':
+          description: >-
+            With `error: STORE_MOVE_INCOMPLETE` the call did not finish. The
+            message names both places and says what a check found: both files are
+            there (check the copy, then delete the original); the original
+            changed since it was copied, or the copy was changed or deleted (the
+            original is then never deleted; look at both); storage reported the
+            copy as failed (the original was not touched); or it could not be
+            confirmed. It holds the note's text when the copy did not get it.
+            Look at both places before you repeat the call.
+        '503':
+          description: >-
+            Nothing changes: the file's note could not be read, and it would be
+            lost (`error: STORE_NOTE_UNREADABLE`). Try again.
 
   /api/storage/{bucket}/metadata/{key}:
     put:

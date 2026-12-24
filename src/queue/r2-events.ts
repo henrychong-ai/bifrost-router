@@ -112,8 +112,35 @@ interface CandidateRow {
  *  - rename rows: details.newKey explains the create, details.oldKey the delete
  *  - move rows: details.destinationBucket/destinationKey explain the create,
  *    details.sourceBucket/key the delete
+ *  - a rename or move whose own delete failed (`details.incomplete`) explains
+ *    no delete: `incomplete-move` for a delete of its source. The failed delete
+ *    may have been applied late, or someone else deleted the object; nothing
+ *    here can tell, so the event is recorded, naming the row
+ *  - one that found its original already gone (`details.originalAlreadyGone`)
+ *    deleted nothing, so it explains no delete at all
+ *  - a write or copy without a known outcome (`details.unconfirmed`,
+ *    `copy-unconfirmed`) explains nothing for certain: `unconfirmed`, and the
+ *    event is recorded, naming the row
  */
-function rowExplainsEvent(row: CandidateRow, event: R2EventMessage, kind: EventKind): boolean {
+function matchRow(
+  row: CandidateRow,
+  event: R2EventMessage,
+  kind: EventKind,
+): 'explains' | 'incomplete-move' | 'unconfirmed' | null {
+  if (!rowNamesObject(row, event, kind)) return null;
+  const read = readStoredJson(row.details || null, guard(isRecord));
+  if (read.status !== 'ok') return 'explains';
+  if (read.value['unconfirmed'] === true) return 'unconfirmed';
+  if (row.action !== 'r2_rename' && row.action !== 'r2_move') return 'explains';
+  if (kind === 'create') {
+    return read.value['incomplete'] === 'copy-unconfirmed' ? 'unconfirmed' : 'explains';
+  }
+  if (read.value['originalAlreadyGone'] === true) return null;
+  return read.value['incomplete'] !== undefined ? 'incomplete-move' : 'explains';
+}
+
+/** Whether the row names the event's object on the event's side (created or deleted). */
+function rowNamesObject(row: CandidateRow, event: R2EventMessage, kind: EventKind): boolean {
   const key = event.object.key;
   const exactPath = `${event.bucket}/${key}`;
   const pathMatches = row.path === exactPath;
@@ -217,7 +244,8 @@ async function recordEventRow(
  * redelivery cannot re-surface a correlated event as a false external row.
  *
  * @returns 'claimed' (event explained — drop), 'duplicate' (redelivery — ack),
- *          or 'unmatched' (record as external)
+ *          or 'unmatched' (record as external), with the id of the nearest
+ *          incomplete rename or move of the deleted object, if any
  */
 async function claimCorrelation(
   db: ReturnType<typeof createDb>,
@@ -225,7 +253,11 @@ async function claimCorrelation(
   kind: EventKind,
   eventTimeSecs: number,
   fingerprint: string,
-): Promise<'claimed' | 'duplicate' | 'unmatched'> {
+): Promise<{
+  outcome: 'claimed' | 'duplicate' | 'unmatched';
+  incompleteMoveAuditId?: number;
+  unconfirmedAuditId?: number;
+}> {
   const compatible = kind === 'create' ? CREATE_COMPATIBLE_ACTIONS : DELETE_COMPATIBLE_ACTIONS;
 
   // Slots already claimed for this kind within the relevant window (bounded —
@@ -265,14 +297,15 @@ async function claimCorrelation(
     .orderBy(sql`abs(${auditLogs.createdAt} - ${eventTimeSecs})`)
     .limit(200);
 
-  const matches = candidates
-    .filter(row => rowExplainsEvent(row, event, kind))
+  const named = candidates
+    .map(row => ({ row, match: matchRow(row, event, kind) }))
     // Nearest-in-time first — under bulk load the true match is the closest one.
     .toSorted(
-      (a, b) => Math.abs(a.createdAt - eventTimeSecs) - Math.abs(b.createdAt - eventTimeSecs),
+      (a, b) =>
+        Math.abs(a.row.createdAt - eventTimeSecs) - Math.abs(b.row.createdAt - eventTimeSecs),
     );
 
-  for (const match of matches) {
+  for (const { row: match } of named.filter(candidate => candidate.match === 'explains')) {
     try {
       await db.batch([
         db.insert(r2EventSeen).values({ fingerprint }),
@@ -290,14 +323,20 @@ async function claimCorrelation(
           auditId: match.id,
         }),
       );
-      return 'claimed';
+      return { outcome: 'claimed' };
     } catch (error) {
-      if (isUniqueViolation(error, 'r2_event_seen')) return 'duplicate';
+      if (isUniqueViolation(error, 'r2_event_seen')) return { outcome: 'duplicate' };
       if (isUniqueViolation(error, 'r2_event_correlations')) continue; // slot taken — next candidate
       throw error; // transient D1 failure — retry the message, do NOT mislabel as external
     }
   }
-  return 'unmatched';
+  const incomplete = named.find(candidate => candidate.match === 'incomplete-move');
+  const unconfirmed = named.find(candidate => candidate.match === 'unconfirmed');
+  return {
+    outcome: 'unmatched',
+    ...(incomplete && { incompleteMoveAuditId: incomplete.row.id }),
+    ...(unconfirmed && { unconfirmedAuditId: unconfirmed.row.id }),
+  };
 }
 
 /**
@@ -557,7 +596,13 @@ async function processEvent(
     return;
   }
 
-  const outcome = await claimCorrelation(db, event, kind, eventTimeSecs, fingerprint);
+  const { outcome, incompleteMoveAuditId, unconfirmedAuditId } = await claimCorrelation(
+    db,
+    event,
+    kind,
+    eventTimeSecs,
+    fingerprint,
+  );
   if (outcome !== 'unmatched') {
     if (outcome === 'duplicate') logOutcome(event, 'r2-event-duplicate', { recorded: false });
     return;
@@ -576,7 +621,11 @@ async function processEvent(
   const row = await recordEventRow(
     db,
     fingerprint,
-    eventAuditValues(event, kind, EXTERNAL_ACTOR, previewImage && { previewImage }),
+    eventAuditValues(event, kind, EXTERNAL_ACTOR, {
+      ...(incompleteMoveAuditId !== undefined && { incompleteMoveAuditId }),
+      ...(unconfirmedAuditId !== undefined && { unconfirmedAuditId }),
+      ...(previewImage && { previewImage }),
+    }),
   );
   logOutcome(event, 'r2-event-external', row);
 }
@@ -714,7 +763,7 @@ export async function handleR2EventBatch(
 export const _internal = {
   eventKindOf,
   eventFingerprint,
-  rowExplainsEvent,
+  matchRow,
   claimCorrelation,
   processEvent,
   externalPreviewImageCheck,

@@ -25,7 +25,6 @@ import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { recordAuditLog } from '../db/analytics';
 import {
-  copyFileComment,
   deleteFileCommentAsRead,
   type FileCommentRecord,
   getFileComment,
@@ -55,6 +54,7 @@ import {
   objectChanged,
   onlyOver,
   purgeObjectCache,
+  relocateObject,
   saveUploadNote,
   settingsToStore,
   stillThere,
@@ -104,20 +104,6 @@ function attachComment(
     info.commentUpdatedAt = fc.updatedAt;
   }
   return info;
-}
-
-/** Give the file at `to` the note of the file it was copied from, and take it from there. */
-async function carryNote(
-  db: D1Database,
-  from: { bucket: string; key: string },
-  to: { bucket: string; key: string },
-): Promise<void> {
-  const note = await getFileCommentOrUnreadable(db, from.bucket, from.key);
-  const leftover = await getFileCommentOrUnreadable(db, to.bucket, to.key);
-  if (note === 'unreadable' || leftover === 'unreadable') return;
-  if (await copyFileComment(db, to, note, leftover)) {
-    await deleteFileCommentAsRead(db, from.bucket, from.key, note);
-  }
 }
 
 /**
@@ -1024,82 +1010,13 @@ storageRoutes.post('/:bucket/rename', knownRequest(), jsonWriteLimit, async c =>
     );
   }
 
-  // v1.48.0: the SOURCE of a rename is deleted, so an object a route (or a
-  // domain default) shows as its link-preview image is never renamed (the
-  // destination side keeps its own 409 above). Its scan also gives the purge
-  // of the old key below
-  const check = await checkPreviewImageNotInUse(
-    c.env,
+  return relocateObject(
+    c,
     'rename',
-    bucketName,
-    oldValidation.sanitizedKey,
+    { bucket: bucketName, binding: bucket, key: oldValidation.sanitizedKey },
+    { bucket: bucketName, binding: bucket, key: newValidation.sanitizedKey },
+    headResult,
   );
-  if (check.refusal) return c.json(check.refusal, 409);
-
-  const original = await bucket.get(oldValidation.sanitizedKey);
-  if (!original) {
-    throw new HTTPException(404, {
-      message: `Object not found: ${oldValidation.sanitizedKey}`,
-    });
-  }
-
-  // Create-only (v1.48.0): a destination created since the check above is
-  // never replaced, and the source is then left in place
-  const copied = await bucket.put(newValidation.sanitizedKey, original.body, {
-    ...(original.httpMetadata !== undefined && { httpMetadata: original.httpMetadata }),
-    ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
-    onlyIf: createOnly(),
-  });
-  if (!copied) {
-    // The source's read is released (a put whose condition failed may leave
-    // the stream unread); a stream the put already locked cannot be
-    // cancelled, which is harmless
-    await original.body.cancel().catch(() => {});
-    return c.json(
-      { success: false, error: `Destination already exists: ${newValidation.sanitizedKey}` },
-      409,
-    );
-  }
-
-  await bucket.delete(oldValidation.sanitizedKey);
-
-  // Carry the comment to the new key (best-effort).
-  await carryNote(
-    c.env.DB,
-    { bucket: bucketName, key: oldValidation.sanitizedKey },
-    { bucket: bucketName, key: newValidation.sanitizedKey },
-  );
-
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: 'r2_rename',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${bucketName}/${newValidation.sanitizedKey}`,
-        details: JSON.stringify({
-          bucket: bucketName,
-          oldKey: oldValidation.sanitizedKey,
-          newKey: newValidation.sanitizedKey,
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
-    );
-  } catch {
-    // executionCtx not available in tests - skip audit logging
-  }
-
-  // BOTH keys: the old one no longer exists (stale bytes at the edge) and the
-  // new one may hold a cached 404 or a previous object at that key.
-  purgeObjectCache(c, bucketName, oldValidation.sanitizedKey, check.serving);
-  purgeObjectCache(c, bucketName, newValidation.sanitizedKey);
-
-  return c.json({
-    success: true,
-    data: toR2ObjectInfo(copied),
-  });
 });
 
 // POST /:bucket/move - Move object to a different bucket
@@ -1194,84 +1111,13 @@ storageRoutes.post('/:bucket/move', knownRequest(), jsonWriteLimit, async c => {
     );
   }
 
-  // v1.48.0: the SOURCE of a move is deleted, so an object a route (or a
-  // domain default) shows as its link-preview image is never moved (the
-  // destination side keeps its own 409 above). Its scan also gives the purge
-  // of the source below
-  const check = await checkPreviewImageNotInUse(
-    c.env,
+  return relocateObject(
+    c,
     'move',
-    sourceBucketName,
-    keyValidation.sanitizedKey,
+    { bucket: sourceBucketName, binding: sourceBucket, key: keyValidation.sanitizedKey },
+    { bucket: destBucketName, binding: destBucket, key: destKeyValidation.sanitizedKey },
+    headResult,
   );
-  if (check.refusal) return c.json(check.refusal, 409);
-
-  const original = await sourceBucket.get(keyValidation.sanitizedKey);
-  if (!original) {
-    throw new HTTPException(404, {
-      message: `Object not found: ${keyValidation.sanitizedKey}`,
-    });
-  }
-
-  // Create-only (v1.48.0): a destination created since the check above is
-  // never replaced, and the source is then left in place
-  const copied = await destBucket.put(destKeyValidation.sanitizedKey, original.body, {
-    ...(original.httpMetadata !== undefined && { httpMetadata: original.httpMetadata }),
-    ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
-    onlyIf: createOnly(),
-  });
-  if (!copied) {
-    await original.body.cancel().catch(() => {});
-    return c.json(
-      {
-        success: false,
-        error: `Destination already exists: ${destBucketName}/${destKeyValidation.sanitizedKey}`,
-      },
-      409,
-    );
-  }
-
-  await sourceBucket.delete(keyValidation.sanitizedKey);
-
-  // Carry the comment to the destination bucket/key (best-effort).
-  await carryNote(
-    c.env.DB,
-    { bucket: sourceBucketName, key: keyValidation.sanitizedKey },
-    { bucket: destBucketName, key: destKeyValidation.sanitizedKey },
-  );
-
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: 'r2_move',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${destBucketName}/${destKeyValidation.sanitizedKey}`,
-        details: JSON.stringify({
-          sourceBucket: sourceBucketName,
-          destinationBucket: destBucketName,
-          key: keyValidation.sanitizedKey,
-          destinationKey: destKeyValidation.sanitizedKey,
-          size: headResult.size,
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
-    );
-  } catch {
-    // executionCtx not available in tests - skip audit logging
-  }
-
-  // Both sides of the move: the source URLs now serve deleted bytes, and the
-  // destination may hold a cached 404 or a previous object at that key.
-  purgeObjectCache(c, sourceBucketName, keyValidation.sanitizedKey, check.serving);
-  purgeObjectCache(c, destBucketName, destKeyValidation.sanitizedKey);
-
-  return c.json({
-    success: true,
-    data: toR2ObjectInfo(copied),
-  });
 });
 
 // PUT /:bucket/metadata/:key{.+} - Update metadata

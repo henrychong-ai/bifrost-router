@@ -387,6 +387,111 @@ describe('handleR2EventBatch', () => {
       expect(await allAudit()).toHaveLength(1);
     });
 
+    // The move's own delete failed, so a delete of the original may be
+    // that one applied late or somebody else's. Never dropped: recorded as
+    // external, naming the move's row
+    it.each(['source-present', 'source-changed', 'copy-changed', 'unconfirmed'])(
+      'a move left %s explains its copy, and never a delete of its original',
+      async incomplete => {
+        const moveId = await insertBifrostAudit('r2_move', 'assets/new.txt', {
+          sourceBucket: 'files',
+          destinationBucket: 'assets',
+          key: 'old.txt',
+          destinationKey: 'new.txt',
+          incomplete,
+        });
+        const deleted = makeEvent({
+          action: 'DeleteObject',
+          bucket: 'files',
+          object: { key: 'old.txt' },
+        });
+        const { batch, messages } = makeBatch([
+          makeEvent({ action: 'CopyObject', bucket: 'assets', object: { key: 'new.txt' } }),
+          deleted,
+        ]);
+        await handleR2EventBatch(batch, envWith('on'));
+        expect(messages.map(({ acked, retried }) => [acked, retried])).toEqual([
+          [true, false],
+          [true, false],
+        ]);
+        const [, row, ...more] = await allAudit();
+        expect(more).toEqual([]);
+        expect(row).toMatchObject({
+          domain: 'storage',
+          action: 'r2_object_delete',
+          actor_login: 'external-unattributed',
+          path: 'files/old.txt',
+          source: 'r2_event',
+        });
+        expect(JSON.parse(row?.details ?? '{}')).toMatchObject({
+          r2Action: 'DeleteObject',
+          bucket: 'files',
+          key: 'old.txt',
+          eventTime: deleted.eventTime,
+          incompleteMoveAuditId: moveId,
+        });
+      },
+    );
+
+    it.each([
+      ['r2_upload', 'PutObject', { bucket: 'files', key: 'a.txt', unconfirmed: true }],
+      ['r2_delete', 'DeleteObject', { bucket: 'files', key: 'a.txt', unconfirmed: true }],
+      [
+        'r2_rename',
+        'PutObject',
+        { bucket: 'files', oldKey: 'b.txt', newKey: 'a.txt', incomplete: 'copy-unconfirmed' },
+      ],
+    ] as const)(
+      'an %s without a known outcome never explains a %s for certain',
+      async (action, r2Action, details) => {
+        const writeId = await insertBifrostAudit(action, 'files/a.txt', details);
+        const { batch } = makeBatch([
+          makeEvent({ action: r2Action, bucket: 'files', object: { key: 'a.txt' } }),
+        ]);
+        await handleR2EventBatch(batch, envWith('on'));
+        const [, row] = await allAudit();
+        expect(row).toMatchObject({ actor_login: 'external-unattributed', path: 'files/a.txt' });
+        expect(JSON.parse(row?.details ?? '{}')).toMatchObject({ unconfirmedAuditId: writeId });
+      },
+    );
+
+    it("a move that found its original already gone explains nobody else's delete", async () => {
+      await insertBifrostAudit('r2_move', 'assets/new.txt', {
+        sourceBucket: 'files',
+        destinationBucket: 'assets',
+        key: 'old.txt',
+        destinationKey: 'new.txt',
+        originalAlreadyGone: true,
+      });
+      const { batch } = makeBatch([
+        makeEvent({ action: 'DeleteObject', bucket: 'files', object: { key: 'old.txt' } }),
+      ]);
+      await handleR2EventBatch(batch, envWith('on'));
+      const [, row] = await allAudit();
+      expect(row).toMatchObject({
+        action: 'r2_object_delete',
+        actor_login: 'external-unattributed',
+        path: 'files/old.txt',
+      });
+      expect(JSON.parse(row?.details ?? '{}')).not.toHaveProperty('incompleteMoveAuditId');
+    });
+
+    it("the caller's own later delete of the original is still explained by its row", async () => {
+      await insertBifrostAudit('r2_rename', 'files/new.txt', {
+        bucket: 'files',
+        oldKey: 'old.txt',
+        newKey: 'new.txt',
+        incomplete: 'source-present',
+      });
+      await insertBifrostAudit('r2_delete', 'files/old.txt', { bucket: 'files', key: 'old.txt' });
+      const { batch, messages } = makeBatch([
+        makeEvent({ action: 'DeleteObject', bucket: 'files', object: { key: 'old.txt' } }),
+      ]);
+      await handleR2EventBatch(batch, envWith('on'));
+      expect(messages.map(({ acked, retried }) => [acked, retried])).toEqual([[true, false]]);
+      expect(await allAudit()).toHaveLength(2);
+    });
+
     it('does NOT match a cross-pair coincidence (substring containment removed)', async () => {
       // Move row mentions both 'assets' and 'old.txt' in its details JSON, but
       // the move never touched assets/old.txt — an external delete of that
@@ -497,7 +602,7 @@ describe('handleR2EventBatch', () => {
 
 // v1.38.0: stored audit details are read as unknown; anything but a JSON
 // object matches nothing, and never throws (a throw would retry the batch)
-describe('rowExplainsEvent with stored details that are not an object', () => {
+describe('matchRow with stored details that are not an object', () => {
   const event = {
     account: 'a',
     action: 'PutObject',
@@ -508,12 +613,12 @@ describe('rowExplainsEvent with stored details that are not an object', () => {
   it.each(['null', '5', '"text"', '[1]', '{"bucket":', ''])('details %j', details => {
     for (const action of ['r2_rename', 'r2_move']) {
       expect(
-        _internal.rowExplainsEvent(
+        _internal.matchRow(
           { id: 1, action, path: 'files/a.txt', details, createdAt: 0 },
           event,
           'create',
         ),
-      ).toBe(false);
+      ).toBeNull();
     }
   });
 });
