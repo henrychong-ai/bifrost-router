@@ -210,6 +210,7 @@ export function writeUnconfirmed(
   key: string,
   write: string,
   cause: unknown,
+  more = '',
 ): Response {
   console.error(
     JSON.stringify({
@@ -225,7 +226,7 @@ export function writeUnconfirmed(
     c,
     500,
     STORE_WRITE_UNCONFIRMED,
-    `Storage reported a failure for the ${write} of ${key}, but it may have been carried out. Look at what is stored there before you repeat it.`,
+    `Storage reported a failure for the ${write} of ${key}, but it may have been carried out. Look at what is stored there before you repeat it.${more}`,
   );
 }
 
@@ -346,9 +347,9 @@ function moveIncomplete(
   const text: Record<IncompleteMove, string> = {
     'copy-unconfirmed': `Storage reported a failure while the file was copied to ${to}, and ${move.seen}. The original ${from} was not touched. Look at ${to} before you repeat the ${write}.`,
     'copy-changed': `The file was copied to ${to}, but that copy was changed or deleted meanwhile, so the original ${from} was kept. Look at both places before you repeat the ${write}.`,
-    'source-present': `The file was copied to ${to}, but the original ${from} could not be deleted, so both exist. Do not repeat the ${write}: check the new file, then delete the original.`,
+    'source-present': `The file was copied to ${to}, but the original ${from} could not be deleted, so both exist. Do not repeat the ${write}: look at both files, then decide which to keep.`,
     'source-changed': `The file was copied to ${to}, but the original ${from} has changed since it was copied and was not deleted. Do not repeat the ${write} and do not delete anything: keep what is at both places, and look at it.`,
-    unconfirmed: `The file was copied to ${to}, but what is there and at the original ${from} now could not be confirmed. Do not repeat the ${write}: look at both places, and delete the original only if it is still there, has not changed, and the new file is right.`,
+    unconfirmed: `The file was copied to ${to}, but what is there and at the original ${from} now could not be confirmed. Do not repeat the ${write}: look at both places first, and keep the original until you have seen that the new file is right.`,
   };
   console.error(
     JSON.stringify({
@@ -424,12 +425,21 @@ async function finishMove(
   }
   // Neither place is certain, so the note is given back as well
   if (outcome.state === 'unconfirmed' && carried) {
-    return { outcome, noteWarning: unsavedNote(carried.comment) };
+    return {
+      outcome,
+      noteWarning: `The new place may show the note of the original, also on another file: check it. ${unsavedNote(carried.comment)}`,
+    };
   }
   if (outcome.state !== 'deleted') return { outcome };
 
   const last = await getFileCommentOrUnreadable(db, source.bucket, source.key);
-  if (last === 'unreadable') return { outcome };
+  if (last === 'unreadable') {
+    return {
+      outcome,
+      noteWarning:
+        'Whether the note was changed at the old place in the last moment could not be read: check the note of the new file.',
+    };
+  }
   if (!sameNote(last, carried)) {
     // Changed since the copy got it: by an edit in the last moment, or by a new
     // file at the old place. Which one cannot be told, so nothing is moved
@@ -448,9 +458,13 @@ async function finishMove(
  * from its file, which may have been deleted, renamed or replaced while the note was
  * on its way.
  */
-export async function stillThere(file: StoredVersion): Promise<'yes' | 'no' | 'unknown'> {
+export async function stillThere(
+  file: StoredVersion,
+): Promise<'yes' | 'replaced' | 'gone' | 'unknown'> {
   try {
-    return (await file.binding.head(file.key))?.version === file.version ? 'yes' : 'no';
+    const now = await file.binding.head(file.key);
+    if (!now) return 'gone';
+    return now.version === file.version ? 'yes' : 'replaced';
   } catch {
     return 'unknown';
   }
@@ -478,12 +492,14 @@ export async function saveUploadNote(
     if (stored === null && read === null) return { stored };
     const there = await stillThere(file);
     if (there === 'yes') return { stored };
-    if (there === 'no') {
-      const undone = await restoreFileComment(db, { bucket, key }, saved.stored, read);
-      if (undone === 'restored') return { stored: null, noteWarning: notSaved };
-    }
+    const undone =
+      there !== 'unknown' &&
+      (await restoreFileComment(db, { bucket, key }, saved.stored, read)) === 'restored';
+    if (undone && there === 'replaced') return { stored: null, noteWarning: notSaved };
+    // Gone: a rename may have read the note, and given it to the file's new place,
+    // before it was taken back here
     return {
-      stored,
+      stored: undone ? null : stored,
       noteWarning: `The file was stored, but it may have been changed, renamed or deleted since: look where its note is. ${unsavedNote(comment)}`,
     };
   } catch (error) {
@@ -517,7 +533,19 @@ interface MoveSide {
  * after the copy was sent to storage is recorded and purged before the caller is
  * told.
  */
-export async function relocateObject(
+export async function relocateObject(...args: Parameters<typeof relocate>): Promise<Response> {
+  const work = relocate(...args);
+  try {
+    // Not only for the answer: when the caller goes away, the runtime may stop what
+    // no `waitUntil` holds, between the copy and the audit row
+    args[0].executionCtx.waitUntil(work.catch(() => {}));
+  } catch {
+    // executionCtx not available (e.g., in tests)
+  }
+  return work;
+}
+
+async function relocate(
   c: Context<AppEnv>,
   write: 'rename' | 'move',
   source: MoveSide,
@@ -587,8 +615,21 @@ export async function relocateObject(
       now => (now ? 'there is a file at that place now' : 'nothing is there at the moment'),
       () => 'what is there now could not be read',
     );
-    recordMove({ incomplete: 'copy-unconfirmed' });
-    return moveIncomplete(c, { ...answer, buckets, incomplete: 'copy-unconfirmed', cause, seen });
+    const noteWarning = [
+      note && `Its note is still at the old place only. ${unsavedNote(note.comment)}`,
+      leftover && 'The new place may show the note of an earlier file: check it.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    recordMove({ incomplete: 'copy-unconfirmed', ...(note && { noteNotCarried: true }) });
+    return moveIncomplete(c, {
+      ...answer,
+      buckets,
+      incomplete: 'copy-unconfirmed',
+      cause,
+      seen,
+      noteWarning,
+    });
   }
   if (!copied) {
     // The source's read is released; a stream the put already locked cannot be

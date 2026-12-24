@@ -515,9 +515,16 @@ describe('a file that came without a version', () => {
     api.getObjectMeta.mockResolvedValue(unversioned);
     await openFile(unversioned);
     await type('edit-cache-control', 'no-cache');
+    await type('edit-comment', 'mine');
     await choose(new File(['x'], 'a.css'));
     expect(notice()).toContain('The server did not say which version of this file it is');
-    for (const write of ['Save Metadata', 'Replace', 'Rename', 'Move to another bucket']) {
+    for (const write of [
+      'Save Comment',
+      'Save Metadata',
+      'Replace',
+      'Rename',
+      'Move to another bucket',
+    ]) {
       expect([write, button(write)?.disabled]).toEqual([write, true]);
     }
     // Still none after another look

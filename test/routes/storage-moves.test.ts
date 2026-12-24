@@ -5,6 +5,8 @@
  */
 import { env } from 'cloudflare:test';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import worker from '../../src/index';
+import type { Bindings } from '../../src/types';
 import { clearAllRoutes, clearR2, createAuditLogsTable, createFileCommentsTable } from '../helpers';
 import {
   afterDelete,
@@ -124,7 +126,7 @@ describe.each(copies)('a $write', ({ path, body, target, names: [from, to] }) =>
     const answer = await run({ delete: failingDelete(false) });
     expect(answer).toMatchObject({ status: 500, code: 'STORE_MOVE_INCOMPLETE' });
     expect(answer.error).toBe(
-      `The file was copied to ${to}, but the original ${from} could not be deleted, so both exist. Do not repeat the ${path}: check the new file, then delete the original.`,
+      `The file was copied to ${to}, but the original ${from} could not be deleted, so both exist. Do not repeat the ${path}: look at both files, then decide which to keep.`,
     );
     expect([await textAt('a.txt'), await copied()]).toEqual(['one', 'one']);
     expect(await recorded()).toMatchObject({ incomplete: 'source-present' });
@@ -369,6 +371,7 @@ describe.each(copies)('a $write beside another writer', ({ write, path, body, ta
     [false, 'nothing is there at the moment'],
   ])('touches nothing after a copy without an answer (stored: %s)', async (applied, seen) => {
     await oldNote('a.txt', 'mine');
+    await oldNote('b.txt', 'a leftover', target === files ? 'files' : 'assets');
     const answer = await runTo({
       put: (async (...args: Parameters<R2Bucket['put']>) => {
         if (applied) await target.put(...args);
@@ -377,12 +380,99 @@ describe.each(copies)('a $write beside another writer', ({ write, path, body, ta
     });
     expect(answer).toMatchObject({ status: 500, code: 'STORE_MOVE_INCOMPLETE' });
     expect(answer.error).toBe(
-      `Storage reported a failure while the file was copied to ${to}, and ${seen}. The original ${from} was not touched. Look at ${to} before you repeat the ${write}.`,
+      `Storage reported a failure while the file was copied to ${to}, and ${seen}. The original ${from} was not touched. Look at ${to} before you repeat the ${write}. Its note is still at the old place only. The note was: "mine" The new place may show the note of an earlier file: check it.`,
     );
     expect([await textAt('a.txt'), await copied()]).toEqual(['one', applied ? 'one' : null]);
-    expect(await notes()).toEqual({ 'files/a.txt': 'mine' });
-    expect(await recorded()).toMatchObject({ incomplete: 'copy-unconfirmed' });
+    expect(await notes()).toEqual({ 'files/a.txt': 'mine', [place]: 'a leftover' });
+    expect(await recorded()).toMatchObject({
+      incomplete: 'copy-unconfirmed',
+      noteNotCarried: true,
+    });
     expect(purges.mock.calls).toEqual([['files/a.txt'], [place]]);
+  });
+
+  it('says nothing of a note after such a copy when there is none', async () => {
+    const answer = await runTo({ put: down as unknown as R2Bucket['put'] });
+    expect(answer.error).toMatch(/before you repeat the \w+\.$/);
+    expect(await recorded()).not.toHaveProperty('noteNotCarried');
+  });
+
+  it('says so when the last read of the note failed, with an edit it did not carry', async () => {
+    await oldNote('a.txt', 'first');
+    let gone = false;
+    const DB = new Proxy(env.DB, {
+      get(db, property) {
+        if (property === 'prepare') {
+          return (query: string) => {
+            if (gone && /^select .*file_comments/i.test(query)) throw new Error('D1_ERROR: down');
+            return db.prepare(query);
+          };
+        }
+        const value: unknown = Reflect.get(db, property);
+        return typeof value === 'function' ? value.bind(db) : value;
+      },
+    });
+    const answer = await run(
+      afterDelete(async () => {
+        await env.DB.exec("UPDATE file_comments SET comment = 'second' WHERE key = 'a.txt'");
+        gone = true;
+      }),
+      DB,
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.data?.noteWarning).toContain('check the note of the new file');
+    expect(await notes()).toEqual({ 'files/a.txt': 'second', [place]: 'first' });
+  });
+
+  it('names a note that may show on another file when nothing is certain', async () => {
+    await oldNote('a.txt', 'mine');
+    const answer = await run({
+      delete: (async () => {
+        await target.put('b.txt', 'another file');
+        return down();
+      }) as R2Bucket['delete'],
+    });
+    expect(answer.error).toContain(
+      'The new place may show the note of the original, also on another',
+    );
+  });
+
+  it('is held by the runtime from before its copy until its audit row is written', async () => {
+    const held: Promise<unknown>[] = [];
+    let heldAtCopy = 0;
+    const bucket = bucketWith(
+      {
+        put: (async (...args: Parameters<R2Bucket['put']>) => {
+          heldAtCopy = held.length;
+          return target.put(...args);
+        }) as R2Bucket['put'],
+      },
+      target,
+    );
+    // The answer is never waited for, as when the caller has gone away
+    void worker.fetch(
+      new Request(`https://bifrost.example.com/api/storage/files/${path}`, {
+        method: 'POST',
+        headers: { 'X-Admin-Key': 'test-api-key-12345', 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+      {
+        ...env,
+        ADMIN_API_DOMAIN: 'bifrost.example.com',
+        [write === 'move' ? 'ASSETS_BUCKET' : 'FILES_BUCKET']: bucket,
+      } as unknown as Bindings,
+      {
+        waitUntil: (task: Promise<unknown>) => void held.push(task),
+        passThroughOnException: () => {},
+        props: {},
+      } as unknown as ExecutionContext,
+    );
+    await vi.waitFor(() => expect(heldAtCopy).toBe(1));
+    await held[0];
+    // What the move itself handed over: its audit row and two purges
+    await Promise.all(held);
+    expect(held).toHaveLength(4);
+    expect(await recorded()).not.toBeNull();
   });
 
   it('purges both places, also when the original stays', async () => {

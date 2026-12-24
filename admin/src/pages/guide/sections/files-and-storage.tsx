@@ -90,7 +90,8 @@ export function FilesAndStorageSection() {
       <Warn>
         Deleting, renaming, or moving a file does not change the routes that point at it — those
         routes will start returning errors. Before each of the three, the dialog names the first
-        five routes that lose the file: point them at another file first.
+        five routes that lose the file: point them at another file first. Routes that end in{' '}
+        <code>{'/*'}</code> are not among them, though one may serve the file.
       </Warn>
     </GuideSection>
   );

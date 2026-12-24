@@ -452,6 +452,11 @@ function RoutesLosingFile({
         </span>
       )}
       <UnreadableRoutesNote count={unreadable} />
+      {!isFetching && (
+        <span className="block text-muted-foreground">
+          Routes that end in /* are not listed, though one may serve this file.
+        </span>
+      )}
     </output>
   );
 }
@@ -986,7 +991,9 @@ function StorageEditDialog({
                       <Button
                         size="sm"
                         onClick={() => void handleCommentSave()}
-                        disabled={!commentChanged || writing || checking}
+                        disabled={
+                          !commentChanged || writing || checking || notice === 'unversioned'
+                        }
                         className="bg-blue-950 font-inter hover:bg-blue-900"
                       >
                         {setNote.isPending ? 'Saving...' : 'Save Comment'}

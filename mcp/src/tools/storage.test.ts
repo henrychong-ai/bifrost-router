@@ -847,6 +847,27 @@ describe('what the API says of a write that did not end well', () => {
     expect(result).toContain(message);
   });
 
+  it('a half-finished rename or move ends with one instruction: delete nothing', async () => {
+    const steps =
+      'Delete nothing. Call get_object_meta for the old and the new key, report what exists at each to the user, and let them decide.';
+    const answered = [500, 'STORE_MOVE_INCOMPLETE', 'So both exist.'] as const;
+    for (const result of [
+      await renameObject(clientAnswered(...answered), {
+        bucket: 'files',
+        old_key: 'a.txt',
+        new_key: 'b.txt',
+      }),
+      await moveObject(clientAnswered(...answered), {
+        bucket: 'files',
+        key: 'a.txt',
+        destination_bucket: 'assets',
+      }),
+    ]) {
+      expect(isFailure(result)).toBe(true);
+      expect(result.endsWith(`So both exist.\n${steps}`)).toBe(true);
+    }
+  });
+
   const writes: [string, (client: EdgeRouterClient) => Promise<string>][] = [
     ['an upload', c => uploadObject(c, { bucket: 'files', key: 'a.txt', content_base64: 'eA==' })],
     ['a delete', c => deleteObject(c, { bucket: 'files', key: 'a.txt' })],

@@ -796,7 +796,22 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   } catch (cause) {
     recordUpload({ size: file.size, unconfirmed: true });
     purge();
-    return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'upload', cause);
+    const about = [
+      commentProvided &&
+        commentsRaw.trim() &&
+        `Its note was not saved. ${unsavedNote(commentsRaw)}`,
+      !existing &&
+        noteBefore !== null &&
+        'If the file is there, it may show the note of an earlier file: check it.',
+    ].filter(Boolean);
+    return writeUnconfirmed(
+      c,
+      bucketName,
+      validation.sanitizedKey,
+      'upload',
+      cause,
+      about.map(sentence => ` ${sentence}`).join(''),
+    );
   }
   if (!uploaded) {
     if (existing) return objectChanged(c, validation.sanitizedKey, 'your file was not stored');
@@ -1303,22 +1318,27 @@ storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteL
     return (before?.comment ?? null) === wanted ? answerNote(before) : noteChanged();
   }
   const updatedBy = getActorInfo(c).login;
-  // Throws on a D1 failure → a 500, so the caller knows the note did not save
+  const recordNote = (after: string | null, outcome: Record<string, unknown> = {}) =>
+    auditWrite(c, 'r2_comment_update', `${bucketName}/${validation.sanitizedKey}`, {
+      bucket: bucketName,
+      key: validation.sanitizedKey,
+      comment: { before: before?.comment ?? null, after },
+      ...outcome,
+    });
+  const unsaved = wanted === null ? '' : ` ${unsavedNote(wanted)}`;
   const saved = await setFileComment(c.env.DB, {
     bucket: bucketName,
     key: validation.sanitizedKey,
     comment,
     updatedBy,
     read: before,
-  });
+  }).catch((cause: unknown) => ({ cause }));
+  if (saved !== 'changed' && 'cause' in saved) {
+    // The database gave no answer: the note can have been written all the same
+    recordNote(wanted, { unconfirmed: true });
+    return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'note', saved.cause, unsaved);
+  }
   if (saved === 'changed') return noteChanged();
-  const recordNote = (outcome: Record<string, unknown> = {}) =>
-    auditWrite(c, 'r2_comment_update', `${bucketName}/${validation.sanitizedKey}`, {
-      bucket: bucketName,
-      key: validation.sanitizedKey,
-      comment: { before: before?.comment ?? null, after: saved.stored?.comment ?? null },
-      ...outcome,
-    });
 
   // The note was written for the file seen above. One that was renamed, replaced
   // or deleted since does not have it: the place gets back what it had
@@ -1329,29 +1349,29 @@ storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteL
     version: head.version,
   });
   if (there !== 'yes') {
-    const text = wanted === null ? '' : ` ${unsavedNote(wanted)}`;
     const undone =
-      there === 'no' &&
+      there !== 'unknown' &&
       (await restoreFileComment(
         c.env.DB,
         { bucket: bucketName, key: validation.sanitizedKey },
         saved.stored,
         before,
       ));
-    if (undone === 'restored') {
-      return objectChanged(c, validation.sanitizedKey, 'the note was not saved', text);
+    if (undone === 'restored' && there === 'replaced') {
+      return objectChanged(c, validation.sanitizedKey, 'the note was not saved', unsaved);
     }
-    // A rename or a delete may have taken it along, or it is still here
-    recordNote({ unconfirmed: true });
+    // Gone: a rename may have read the note, and given it to the file's new place,
+    // before it was taken back here. Otherwise it may still be here
+    recordNote(saved.stored?.comment ?? null, { unconfirmed: true });
     return storageRefusal(
       c,
       500,
       STORE_WRITE_UNCONFIRMED,
-      `${validation.sanitizedKey} may have been changed, renamed or deleted while its note was saved. Look where the note is before you save it again.${text}`,
+      `${validation.sanitizedKey} may have been changed, renamed or deleted while its note was saved. Look where the note is before you save it again.${unsaved}`,
     );
   }
 
-  recordNote();
+  recordNote(saved.stored?.comment ?? null);
   return answerNote(saved.stored);
 });
 

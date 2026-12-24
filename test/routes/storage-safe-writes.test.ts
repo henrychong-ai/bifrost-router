@@ -418,17 +418,23 @@ describe('an upload beside another writer', () => {
   });
 
   it.each([
-    ['deleted', async () => files.delete('a.txt'), {}],
-    ['replaced', async () => files.put('a.txt', 'another file'), {}],
-  ])('takes its note back when the file is %s before it is written', async (_how, act, left) => {
+    [
+      'deleted',
+      async () => files.delete('a.txt'),
+      'The file was stored, but it may have been changed, renamed or deleted since: look where its note is.',
+    ],
+    [
+      'replaced',
+      async () => files.put('a.txt', 'another file'),
+      'The file was stored, but its note was not saved.',
+    ],
+  ])('takes its note back when the file is %s before it is written', async (_how, act, said) => {
     const answer = await call('upload', uploadOf('a.txt', 'one', { comments: 'typed' }), {
       DB: beforeNote(/^INSERT/, act),
     });
     expect(answer.status).toBe(201);
-    expect(answer.data?.noteWarning).toBe(
-      'The file was stored, but its note was not saved. The note was: "typed"',
-    );
-    expect(await notes()).toEqual(left);
+    expect(answer.data?.noteWarning).toBe(`${said} The note was: "typed"`);
+    expect(await notes()).toEqual({});
   });
 
   it('gives a replaced file its earlier note back when it is replaced again', async () => {
@@ -535,6 +541,17 @@ describe('a write that storage reports as failed', () => {
     expect(await notes()).toEqual({ 'files/a.txt': 'mine' });
     expect(await recorded()).toMatchObject({ unconfirmed: true });
     expect(purges).toHaveBeenCalledOnce();
+  });
+
+  it('says what that means for a note: one sent with a new file, and one of an earlier file', async () => {
+    const lost = { FILES_BUCKET: bucketWith({ put: down as unknown as R2Bucket['put'] }) };
+    await oldNote('new.txt', 'a leftover');
+    const sent = await call('upload', uploadOf('new.txt', 'two', { comments: 'typed' }), lost);
+    expect(sent.error).toMatch(
+      /before you repeat it\. Its note was not saved\. The note was: "typed" If the file is there, it may show the note of an earlier file: check it\.$/,
+    );
+    const plain = await call('upload', uploadOf('other.txt', 'two'), lost);
+    expect(plain.error).toMatch(/before you repeat it\.$/);
   });
 
   it('purges a new key too', async () => {

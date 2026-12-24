@@ -28,6 +28,10 @@ const TELLING_CODES: readonly (string | undefined)[] = [
  * write may have been carried out, and the caller is told so.
  */
 function writeFailure(action: string, error: unknown): string {
+  // Also in the description of the two tools: the result is what is read last
+  if (error instanceof EdgeRouterError && error.code === STORE_MOVE_INCOMPLETE) {
+    return `Error ${action}: ${errorText(error)}\nDelete nothing. Call get_object_meta for the old and the new key, report what exists at each to the user, and let them decide.`;
+  }
   const known =
     error instanceof EdgeRouterError &&
     ((error.status >= 400 && error.status < 500) || TELLING_CODES.includes(error.code));

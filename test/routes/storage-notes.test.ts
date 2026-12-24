@@ -69,15 +69,71 @@ describe('an edit of a note beside another', () => {
   });
 
   it.each([
-    ['gone', async () => files.delete('a.txt')],
-    ['another', async () => files.put('a.txt', 'another file')],
-  ])('is taken back when its file is %s by the time it is written', async (_what, act) => {
+    ['gone', async () => files.delete('a.txt'), 500, 'STORE_WRITE_UNCONFIRMED'],
+    ['another', async () => files.put('a.txt', 'another file'), 409, 'STORE_OBJECT_CHANGED'],
+  ])('is taken back when its file is %s by then', async (_what, act, status, code) => {
     const DB = beforeNote(/^INSERT/, act);
     expect(await call('comment/a.txt', putJson({ comment: 'mine' }), { DB })).toMatchObject({
-      status: 409,
-      code: 'STORE_OBJECT_CHANGED',
+      status,
+      code,
     });
     expect(await notes()).toEqual({});
+  });
+
+  it('is not called unsaved when a rename has taken it along already', async () => {
+    await oldNote('a.txt', 'first');
+    const { bindings, reached, release } = heldDelete();
+    let other: ReturnType<typeof call> | undefined;
+    let looks = 0;
+    const answer = await call('comment/a.txt', putJson({ comment: 'mine' }), {
+      FILES_BUCKET: bucketWith({
+        head: async key => {
+          looks += 1;
+          if (looks === 2) {
+            // The rename reads the new note, copies it and the file, and deletes the original
+            other = call(
+              'rename',
+              { method: 'POST', body: JSON.stringify({ oldKey: 'a.txt', newKey: 'b.txt' }) },
+              bindings,
+            );
+            await reached;
+          }
+          return files.head(key);
+        },
+      }),
+    });
+    release();
+    expect((await other)?.status).toBe(200);
+    expect(answer).toMatchObject({ status: 500, code: 'STORE_WRITE_UNCONFIRMED' });
+    expect(answer.error).toContain('Look where the note is before you save it again.');
+    expect((await notes())['files/b.txt']).toBe('mine');
+  });
+
+  it('that the database did not answer is said to be unknown, and recorded', async () => {
+    await oldNote('a.txt', 'first');
+    let failed = false;
+    const lost = answerLost(/^UPDATE/);
+    const DB = new Proxy(lost, {
+      get(db, property) {
+        if (property === 'prepare') {
+          return (query: string) => {
+            if (failed && /^select .*file_comments/i.test(query)) throw new Error('D1_ERROR: down');
+            if (query.startsWith('UPDATE')) failed = true;
+            return db.prepare(query);
+          };
+        }
+        const value: unknown = Reflect.get(db, property);
+        return typeof value === 'function' ? value.bind(db) : value;
+      },
+    });
+    const answer = await call('comment/a.txt', putJson({ comment: 'mine' }), { DB });
+    expect(answer).toMatchObject({ status: 500, code: 'STORE_WRITE_UNCONFIRMED' });
+    expect(answer.error).toContain('The note was: "mine"');
+    expect(await notes()).toEqual({ 'files/a.txt': 'mine' });
+    expect(await recorded()).toMatchObject({
+      unconfirmed: true,
+      comment: { before: 'first', after: 'mine' },
+    });
   });
 
   it.each([
@@ -161,7 +217,7 @@ describe('an edit of a note beside another', () => {
         }),
       );
       release();
-      expect(answer).toMatchObject(refused);
+      expect(answer).toMatchObject({ status: 500, code: 'STORE_WRITE_UNCONFIRMED' });
       expect(answer.error?.includes('The note was: "mine"')).toBe(comment !== null);
       expect((await other)?.status).toBe(200);
       // The other writer finds the note it read, and nothing stays at the empty key

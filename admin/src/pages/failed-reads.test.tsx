@@ -498,6 +498,8 @@ describe('the routes that use a file', () => {
     expect(dialog()).toContain(
       '2 routes use this file: links.example.com/report, links.example.com/copy. They lose the file when you rename it.',
     );
+    // Found by the exact target only, so an empty place is not proof of none
+    expect(dialog()).toContain('Routes that end in /* are not listed');
   });
 
   it('Move names the routes, and is not refused for them', async () => {

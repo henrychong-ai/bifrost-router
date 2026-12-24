@@ -1010,7 +1010,7 @@ paths:
           description: >-
             With `error: STORE_MOVE_INCOMPLETE` the call did not finish. The
             message names both places and says what a check found: both files are
-            there (check the copy, then delete the original); the original
+            there (look at both, then decide which to keep); the original
             changed since it was copied, or the copy was changed or deleted (the
             original is then never deleted; look at both); storage reported the
             copy as failed (the original was not touched); or it could not be
@@ -1067,7 +1067,7 @@ paths:
           description: >-
             With `error: STORE_MOVE_INCOMPLETE` the call did not finish. The
             message names both places and says what a check found: both files are
-            there (check the copy, then delete the original); the original
+            there (look at both, then decide which to keep); the original
             changed since it was copied, or the copy was changed or deleted (the
             original is then never deleted; look at both); storage reported the
             copy as failed (the original was not touched); or it could not be
@@ -1178,16 +1178,17 @@ paths:
           description: >-
             Nothing is saved. The note is not the one `expectedComment` names,
             or was changed while this call ran (`error: STORE_NOTE_CHANGED`); or
-            the file was renamed, replaced or deleted meanwhile, and the place
-            has the note it had before (`error: STORE_OBJECT_CHANGED`). A note
-            that already says what was asked for is a 200.
+            the file was replaced meanwhile, and the place has the note it had
+            before (`error: STORE_OBJECT_CHANGED`). A note that already says
+            what was asked for when the call reads it is a 200.
         '413':
           description: 'A request body over 16 KB (`error: PAYLOAD_TOO_LARGE`)'
         '500':
           description: >-
             With `error: STORE_WRITE_UNCONFIRMED`, the file may have been
-            renamed, replaced or deleted while its note was saved, so where the
-            note is now is not known.
+            renamed, replaced or deleted while its note was saved, or the
+            database gave no answer, so where the note is now is not known. The
+            message holds its text.
         '503':
           description: >-
             Nothing changes: the note as it is could not be read (`error:
