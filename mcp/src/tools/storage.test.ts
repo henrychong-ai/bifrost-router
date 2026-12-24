@@ -225,10 +225,7 @@ describe('Storage tool handlers', () => {
   describe('getObject', () => {
     it('returns base64 content for small files', async () => {
       vi.mocked(mockClient.getObjectMeta).mockResolvedValue(mockObject);
-      vi.mocked(mockClient.downloadObject).mockResolvedValue({
-        meta: mockObject,
-        body: new ArrayBuffer(1024),
-      });
+      vi.mocked(mockClient.downloadObject).mockResolvedValue(new ArrayBuffer(1024));
 
       const result = await getObject(mockClient, {
         bucket: 'files',
@@ -237,6 +234,12 @@ describe('Storage tool handlers', () => {
 
       expect(result).toContain('Object: documents/report.pdf');
       expect(result).toContain('Content (base64)');
+      // The very file the details describe
+      const { size, etag } = mockObject;
+      expect(mockClient.downloadObject).toHaveBeenCalledWith(
+        'files',
+        expect.objectContaining({ key: 'documents/report.pdf', size, etag }),
+      );
     });
 
     it('returns size warning for large files', async () => {

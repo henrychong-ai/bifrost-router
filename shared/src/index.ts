@@ -74,6 +74,7 @@ export {
   AuditLogPageError,
   AuditLogRequestError,
   createClientFromEnv,
+  DownloadMismatchError,
   EdgeRouterClient,
   EdgeRouterError,
   MAX_JSON_ANSWER_BYTES,

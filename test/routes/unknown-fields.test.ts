@@ -377,6 +377,9 @@ it('the shared client sends nothing a write does not know', async () => {
   const bytes = new Blob(['abc']);
   await client.uploadObject('files', 'a.txt', bytes, 'text/plain');
   await client.uploadObject('files', 'a.txt', bytes, 'text/plain', { overwrite: true });
+  const described = await client.getObjectMeta('files', 'a.txt');
+  const whole = await client.downloadObject('files', described);
+  expect(new TextDecoder().decode(whole)).toBe('abc');
   await client.updateObjectMetadata('files', 'a.txt', { cacheControl: 'no-store' });
   await client.renameObject('files', 'a.txt', 'b.txt');
   await client.moveObject('files', 'b.txt', 'assets');

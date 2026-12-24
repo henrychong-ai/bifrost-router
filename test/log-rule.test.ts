@@ -307,7 +307,7 @@ describe('the backup jobs', () => {
     const result = await handleScheduled({ ...env, ROUTES: failingKv } as unknown as Bindings);
     expect(result.success).toBe(false);
     expect(output.filter(line => line.includes('error'))).toEqual([
-      '[Backup] Platform error: RangeError',
+      '[Backup] Platform error at step list: RangeError',
     ]);
     expect(leaks(MARKER)).toEqual([]);
   });

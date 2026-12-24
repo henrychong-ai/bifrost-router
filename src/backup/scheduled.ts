@@ -5,7 +5,7 @@ import { dayOf } from './days';
 import { BACKUP_FAILED_GENERIC, fixedBackupFailure } from './integrity';
 import { backupKV } from './kv';
 import { writeManifest } from './manifest';
-import type { BackupResult } from './types';
+import type { BackupResult, BackupStep } from './types';
 
 /**
  * Handle scheduled backup event
@@ -31,6 +31,8 @@ export async function handleScheduled(
 ): Promise<BackupResult> {
   const startTime = Date.now();
   const date = dayOf(scheduledTime ?? startTime);
+  // The step under way: with the error's class, all that a failure logs
+  let step: BackupStep = 'list';
 
   try {
     // Verify BACKUP_BUCKET is configured
@@ -46,7 +48,9 @@ export async function handleScheduled(
     // writes it once with its SHA-256 and record count. A failure throws
     // here having written nothing, so the previous backup stays in place.
     console.log(`[Backup] Starting KV backup for ${date}`);
-    const kvResult = await backupKV(env.ROUTES, env.BACKUP_BUCKET, date);
+    const kvResult = await backupKV(env.ROUTES, env.BACKUP_BUCKET, date, undefined, next => {
+      step = next;
+    });
     console.log(`[Backup] KV backup complete: ${kvResult.totalRoutes} routes`);
 
     // Step 2: Write the manifest that certifies the verified archive. If this
@@ -58,6 +62,7 @@ export async function handleScheduled(
     // not one that wrote nothing. A re-run is still safe: it verifies its own
     // archive before its single write, overwrites the archive, then writes the
     // manifest.
+    step = 'manifest';
     const manifest = await writeManifest(env.BACKUP_BUCKET, date, kvResult);
     // The date, never the object key (v1.47.0)
     console.log(`[Backup] Manifest written for ${date}`);
@@ -76,7 +81,7 @@ export async function handleScheduled(
     // parser failed on.
     const failure = fixedBackupFailure(error);
     if (failure === BACKUP_FAILED_GENERIC) {
-      console.error(`[Backup] Platform error: ${errorName(error)}`);
+      console.error(`[Backup] Platform error at step ${step}: ${errorName(error)}`);
     }
     return {
       success: false,

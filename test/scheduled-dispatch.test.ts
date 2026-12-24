@@ -145,7 +145,7 @@ describe('scheduled backup cron', () => {
     // The platform error is logged once, by its class only (v1.39.0): a
     // message can quote a key or a stored value
     expect(errorLog.mock.calls).toEqual([
-      ['[Backup] Platform error: Error'],
+      ['[Backup] Platform error at step list: Error'],
       ['[Scheduled] Backup failed: Storage or platform error'],
     ]);
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain('internal detail');
@@ -170,7 +170,7 @@ describe('scheduled backup cron', () => {
       'Backup failed: Storage or platform error',
     );
     expect(errorLog.mock.calls).toEqual([
-      ['[Backup] Platform error: SyntaxError'],
+      ['[Backup] Platform error at step list: SyntaxError'],
       ['[Scheduled] Backup failed: Storage or platform error'],
     ]);
   });

@@ -353,7 +353,10 @@ describe('EdgeRouterClient', () => {
     // A leading slash used to be dropped, so `/report.pdf` deleted `report.pdf`
     it.each([
       ['getObjectMeta', (key: string) => client.getObjectMeta('files', key)],
-      ['downloadObject', (key: string) => client.downloadObject('files', key)],
+      [
+        'downloadObject',
+        (key: string) => client.downloadObject('files', { key, size: 1, etag: 'e' }),
+      ],
       ['deleteObject', (key: string) => client.deleteObject('files', key)],
       [
         'updateObjectMetadata',
@@ -369,18 +372,10 @@ describe('EdgeRouterClient', () => {
       expect(mockFetch).not.toHaveBeenCalled();
     });
 
-    it('downloadObject sends a normal key exactly to meta and to the download', async () => {
-      mockFetch
-        .mockResolvedValueOnce(okJson({ key: 'docs/report.pdf' }))
-        .mockResolvedValueOnce({ ok: true, arrayBuffer: async () => new ArrayBuffer(0) });
-      await client.downloadObject('files', 'docs/report.pdf');
-      const paths = mockFetch.mock.calls.map(
-        ([input]) => new URL(input instanceof Request ? input.url : String(input)).pathname,
-      );
-      expect(paths).toEqual([
-        '/api/storage/files/meta/docs/report.pdf',
-        '/api/storage/files/objects/docs/report.pdf',
-      ]);
+    it('downloadObject sends a normal key exactly', async () => {
+      mockFetch.mockResolvedValueOnce(new Response(null));
+      await client.downloadObject('files', { key: 'docs/report.pdf', size: 0, etag: 'e' });
+      expect(pathOf()).toBe('/api/storage/files/objects/docs/report.pdf');
     });
 
     it('getSlugStats sends a multi-segment slug as segments, the root as empty', async () => {
@@ -1224,6 +1219,11 @@ describe('EdgeRouterClient credential-target acknowledgement and changelog', () 
   });
 });
 
+const mismatch = (status: number) => ({
+  name: 'DownloadMismatchError',
+  message: 'The file changed while it was read, or did not arrive whole. Try again',
+  status,
+});
 const failureOf = (call: Promise<unknown>) => call.catch((error: unknown) => error);
 
 describe('the size limit on JSON answers', () => {
@@ -1317,6 +1317,54 @@ describe('the size limit on JSON answers', () => {
   it('does not count a text answer', async () => {
     fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(MAX_JSON_ANSWER_BYTES + 1)));
     expect(await client.getChangelogMarkdown()).toHaveLength(MAX_JSON_ANSWER_BYTES + 1);
+  });
+
+  describe('a file download is the file its details describe', () => {
+    const SIZE = 3 * MIB;
+    const bytes = Uint8Array.from({ length: SIZE }, (_, index) => index % 251);
+    const download = (response: Response, etag = 'abc') => {
+      fetchMock.mockResolvedValueOnce(response);
+      return client.downloadObject('files', { key: 'a', size: SIZE, etag });
+    };
+
+    it.each<[string, Record<string, string>]>([
+      ['no ETag', {}],
+      ['the quoted ETag', { ETag: '"abc"' }],
+      ['one a proxy marked weak', { ETag: 'W/"abc"' }],
+    ])('returns every byte, in order, with %s', async (_name, headers) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(bytes.slice(0, 5));
+          controller.enqueue(bytes.slice(5));
+          controller.close();
+        },
+      });
+      const read = await download(new Response(body, { headers }));
+      // Compared as one value: an array of 3 MiB is slow to compare
+      expect(Buffer.from(read).equals(Buffer.from(bytes))).toBe(true);
+    });
+
+    it('stops reading a longer one', async () => {
+      const { response, state } = answerOf(20 * MIB);
+      expect(await failureOf(download(response))).toMatchObject(mismatch(200));
+      expect(state.cancelled).toBe(true);
+      expect(state.sent).toBeLessThan(6 * MIB);
+    });
+
+    it.each([
+      ['a shorter one', () => new Response(bytes.slice(1)), 200],
+      ['another ETag', () => new Response(bytes, { headers: { ETag: '"def"' } }), 200],
+      ['a part (206)', () => new Response(bytes, { status: 206 }), 206],
+      ['no content (204)', () => new Response(null, { status: 204 }), 204],
+    ])('refuses %s', async (_name, answer, status) => {
+      expect(await failureOf(download(answer()))).toMatchObject(mismatch(status));
+    });
+
+    it('returns an empty file as no bytes', async () => {
+      fetchMock.mockResolvedValueOnce(new Response(null));
+      const body = await client.downloadObject('files', { key: 'a', size: 0, etag: 'e' });
+      expect(body.byteLength).toBe(0);
+    });
   });
 
   it('reads text split inside a character, and a byte-order mark', async () => {

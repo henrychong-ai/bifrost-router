@@ -95,6 +95,34 @@ function envelopeError(
  */
 export const MAX_JSON_ANSWER_BYTES = 32 * 1024 * 1024;
 
+/** An entity tag's own value: without the quotes, or the weak mark a proxy may add. */
+const tagValue = (tag: string): string => tag.replace(/^W\//, '').replace(/^"|"$/g, '');
+
+/**
+ * Hand each chunk of `body` to `take` as it arrives. False once more than `limit` bytes
+ * came: reading stops there, and the rest is given up.
+ */
+async function readUpTo(
+  body: ReadableStream<Uint8Array<ArrayBuffer>> | null,
+  limit: number,
+  take: (chunk: Uint8Array<ArrayBuffer>) => void,
+): Promise<boolean> {
+  if (body === null) return true;
+  const reader = body.getReader();
+  let received = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return true;
+    received += value.byteLength;
+    if (received > limit) {
+      // Not awaited: a cancel that fails or hangs must not hide the verdict
+      void reader.cancel().catch(() => {});
+      return false;
+    }
+    take(value);
+  }
+}
+
 /**
  * The text of a body, read as it arrives and given up with an
  * {@link AnswerTooLargeError} once it passes {@link MAX_JSON_ANSWER_BYTES}. One that
@@ -102,23 +130,15 @@ export const MAX_JSON_ANSWER_BYTES = 32 * 1024 * 1024;
  */
 async function readBodyText(response: Response): Promise<string> {
   if (!response.body) return response.text().catch(() => '');
-  const reader = response.body.getReader();
   // As `text()` decodes: UTF-8, invalid bytes replaced, a byte-order mark dropped
   const decoder = new TextDecoder();
-  let received = 0;
   let text = '';
-  for (;;) {
-    const chunk = await reader.read().catch(() => null);
-    if (chunk === null) return '';
-    if (chunk.done) return text + decoder.decode();
-    received += chunk.value.byteLength;
-    if (received > MAX_JSON_ANSWER_BYTES) {
-      // Not awaited: a cancel that fails or hangs must not hide the verdict
-      void reader.cancel().catch(() => {});
-      throw new AnswerTooLargeError(response.status);
-    }
-    text += decoder.decode(chunk.value, { stream: true });
-  }
+  const isWhole = await readUpTo(response.body, MAX_JSON_ANSWER_BYTES, chunk => {
+    text += decoder.decode(chunk, { stream: true });
+  }).catch(() => null);
+  if (isWhole === null) return '';
+  if (!isWhole) throw new AnswerTooLargeError(response.status);
+  return text + decoder.decode();
 }
 
 /**
@@ -221,6 +241,18 @@ export class AnswerTooLargeError extends EdgeRouterError {
       status,
     );
     this.name = 'AnswerTooLargeError';
+  }
+}
+
+/**
+ * A download that is not the whole file its details describe: not a 200, another ETag, or
+ * more or fewer bytes. The file was replaced meanwhile, or the answer broke off. A read,
+ * so nothing changed and it can be repeated.
+ */
+export class DownloadMismatchError extends EdgeRouterError {
+  constructor(status: number) {
+    super('The file changed while it was read, or did not arrive whole. Try again', status);
+    this.name = 'DownloadMismatchError';
   }
 }
 
@@ -715,19 +747,32 @@ export class EdgeRouterClient {
   }
 
   /**
-   * Download an R2 object with its metadata
+   * The bytes of the R2 object that `expected` describes, whole, or a
+   * {@link DownloadMismatchError}. Never more than `expected.size` bytes are read, so
+   * the caller limits a download by looking at the size first. They are counted as they
+   * arrive, because the object can be replaced after its metadata was read.
    */
   async downloadObject(
     bucket: string,
-    key: string,
-  ): Promise<{ meta: R2ObjectInfo; body: ArrayBuffer }> {
-    const meta = await this.getObjectMeta(bucket, key);
+    expected: Pick<R2ObjectInfo, 'key' | 'size' | 'etag'>,
+  ): Promise<ArrayBuffer> {
     const response = await this.requestRaw(
       'GET',
-      `/api/storage/${encodeURIComponent(bucket)}/objects/${objectKeySegments(key)}`,
+      `/api/storage/${encodeURIComponent(bucket)}/objects/${objectKeySegments(expected.key)}`,
     );
-    const body = await response.arrayBuffer();
-    return { meta, body };
+    const etag = response.headers.get('etag');
+    if (response.status !== 200 || (etag !== null && tagValue(etag) !== tagValue(expected.etag))) {
+      void response.body?.cancel().catch(() => {});
+      throw new DownloadMismatchError(response.status);
+    }
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let received = 0;
+    const isWhole = await readUpTo(response.body, expected.size, chunk => {
+      received += chunk.byteLength;
+      chunks.push(chunk);
+    });
+    if (!isWhole || received !== expected.size) throw new DownloadMismatchError(response.status);
+    return new Blob(chunks).arrayBuffer();
   }
 
   /**

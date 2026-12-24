@@ -212,7 +212,7 @@ function answers(
               const answer = await (c(object) as unknown as Record<string, () => Promise<unknown>>)[
                 'getObjectMeta'
               ]?.();
-              return method === 'downloadObject' ? { body: new Uint8Array([1]) } : answer;
+              return method === 'downloadObject' ? new Uint8Array([1]) : answer;
             },
           },
         ) as unknown as EdgeRouterClient,

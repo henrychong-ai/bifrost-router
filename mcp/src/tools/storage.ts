@@ -208,7 +208,8 @@ export async function getObject(
     }
 
     // Download and return as base64
-    const { body } = await client.downloadObject(args.bucket, args.key);
+    // Whole, and the very file described above: never more than its size is read
+    const body = await client.downloadObject(args.bucket, { ...meta, key: args.key });
     const base64 = Buffer.from(body).toString('base64');
 
     return [formatObjectInfo(meta, args.bucket), '', `Content (base64):`, base64].join('\n');

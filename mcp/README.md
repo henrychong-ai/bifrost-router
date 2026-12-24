@@ -166,7 +166,7 @@ with an error and the route is left untouched.
 |------|-------------|
 | `list_buckets` | List available R2 buckets |
 | `list_objects` | List objects in a bucket (prefix, cursor, limit) |
-| `get_object` | Download an object |
+| `get_object` | Download an object, whole: one that changed while it was read is an error |
 | `get_object_meta` | Get object metadata |
 | `upload_object` | Upload a file (optional route creation) |
 | `rename_object` | Rename an object within a bucket |

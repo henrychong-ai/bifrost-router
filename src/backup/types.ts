@@ -35,6 +35,9 @@ export interface BackupManifest {
   };
 }
 
+/** The steps of a backup run, in their order: a failed one is named in the log. */
+export type BackupStep = 'list' | 'read' | 'archive' | 'manifest';
+
 /**
  * Result of a backup operation
  */

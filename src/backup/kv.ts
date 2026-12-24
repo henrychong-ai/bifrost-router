@@ -11,7 +11,7 @@ import {
   MAX_RECORD_LINE_BYTES,
   verifyArchiveBytes,
 } from './integrity';
-import type { KVBackupResult } from './types';
+import type { BackupStep, KVBackupResult } from './types';
 
 /**
  * Keys per KV bulk read: the platform's maximum. Each bulk read is ONE of the
@@ -76,6 +76,7 @@ export const BACKUP_SKIPPED_OVER_LINE_LIMIT =
  * @param bucket - R2 bucket for backup storage
  * @param date - Backup date in YYYYMMDD format
  * @param maxBytes - Size cap for the serialised records (tests lower it)
+ * @param onStep - Told of each step as it begins
  * @returns Backup result with route count and file path
  */
 export async function backupKV(
@@ -83,6 +84,7 @@ export async function backupKV(
   bucket: R2Bucket,
   date: string,
   maxBytes = MAX_BACKUP_BYTES,
+  onStep: (step: BackupStep) => void = () => {},
 ): Promise<KVBackupResult> {
   // One serialised NDJSON line per record, in listing order
   const lines: string[] = [];
@@ -109,6 +111,7 @@ export async function backupKV(
       let cursor: string | undefined;
       const seenCursors = new Set<string>();
       do {
+        onStep('list');
         const result = await kv.list({
           prefix,
           ...(cursor !== undefined && { cursor }),
@@ -119,6 +122,7 @@ export async function backupKV(
         // invocation and counts a bulk read as one, so one get per key failed
         // the job above about 1,000 records. Records keep the listing order.
         const names = result.keys.map(key => key.name);
+        onStep('read');
         for (let start = 0; start < names.length; start += KV_BULK_GET_MAX_KEYS) {
           const chunk = names.slice(start, start + KV_BULK_GET_MAX_KEYS);
           // Read as text and parsed here (v1.37.1): the runtime's JSON parse
@@ -174,6 +178,7 @@ export async function backupKV(
   // released as soon as they are joined, and the joined text once it is
   // compressed (v1.40.0), so at the cap the job never holds the lines, the
   // NDJSON and its gzip at once.
+  onStep('archive');
   const recordCount = lines.length;
   let ndjson = lines.join('\n');
   lines.length = 0;
