@@ -1605,7 +1605,16 @@ between is a fixed 409 `ROUTE_SOURCE_CHANGED` (`RouteSourceChangedError`),
 unreadable is 409 `ROUTE_RECORD_INVALID`. Nothing is re-read and moved in
 its place: KV has no compare-and-set, so refusing a replaced source is safer
 than overwriting it. A move to the same path (after normalisation), or a
-transfer to the same domain, answers 400 before any read. A credential refusal asks for the
+transfer to the same domain, answers 400 before any read. **A move that stops
+half-way never loses the link** (`writeMove`, `src/kv/routes.ts`): it is written
+at the new address first, and what was written there is never deleted again, because
+KV can report a delete as failed that it carried out. The answer is 500
+`ROUTE_MOVE_INCOMPLETE` and says what was found at each address; the audit row
+holds it as `incomplete` (`source-present`, `source-changed`, `unconfirmed`,
+`copy-unconfirmed`). An old address that is seen to be gone means the move is done.
+Pictures and the gallery entry are left as they are; the half-hourly comparison puts
+the gallery right. A Worker stopped between the two writes leaves both, and no row.
+A credential refusal asks for the
 confirmation before anything has moved; cancelling leaves the route where it
 was. "Moved, but its other changes were not saved" is reported only when the
 server moved the route and its answer does not show the changes

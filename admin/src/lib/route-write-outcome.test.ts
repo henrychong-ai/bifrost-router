@@ -24,6 +24,12 @@ describe('routeWriteFailureText', () => {
     }
   });
 
+  it('says what is where after a move that stopped half-way', () => {
+    const says = 'Storage reported a failure. The link is at its new address, and ...';
+    const error = new ApiError(500, says, undefined, { code: 'ROUTE_MOVE_INCOMPLETE' });
+    expect(routeWriteFailureText(error, 'migration', 'Failed to migrate route')).toBe(says);
+  });
+
   it('keeps the definite text and reason for a refusal', () => {
     let domainError: unknown;
     try {

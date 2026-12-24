@@ -127,7 +127,7 @@ take an optional `domain`, where omitting it means all domains.
 | `update_route` | Update an existing route |
 | `delete_route` | Delete a route permanently |
 | `toggle_route` | Enable or disable a route |
-| `migrate_route` | Migrate a route to a new path (preserves createdAt) |
+| `migrate_route` | Migrate a route to a new path (preserves createdAt). `ROUTE_MOVE_INCOMPLETE`, here and for a transfer: storage failed half-way; the message says what is at each address |
 | `transfer_route` | Transfer a route to a different domain |
 
 **Credential-bearing targets (v1.36.0).** A route TARGET is stored in KV, copied

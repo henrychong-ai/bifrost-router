@@ -305,8 +305,10 @@ paths:
             (`error: ROUTE_SOURCE_CHANGED`; nothing moved)
         '500':
           description: >-
-            A write failed. The route may already stand in both places: look at both
-            before trying again
+            Storage reported a failure at one of the two writes
+            (`error: ROUTE_MOVE_INCOMPLETE`). The route is never lost, and may stand in
+            both places: `message` says what was found where. Look at both before
+            trying again. The audit log has a row with the same, as `incomplete`
 
   /api/routes/transfer:
     post:
@@ -367,8 +369,10 @@ paths:
             moved)
         '500':
           description: >-
-            A write failed. The route may already stand in both places: look at both
-            before trying again
+            Storage reported a failure at one of the two writes
+            (`error: ROUTE_MOVE_INCOMPLETE`). The route is never lost, and may stand in
+            both places: `message` says what was found where. Look at both before
+            trying again. The audit log has a row with the same, as `incomplete`
 
   /api/routes/normalize-case:
     post:

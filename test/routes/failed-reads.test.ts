@@ -103,10 +103,15 @@ describe('a move whose write fails', () => {
       ROUTES: overriding(env.ROUTES, { [method]: fails }),
     });
     expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({ error: 'Internal Server Error' });
-    expect(logged.join('\n')).toContain('"errorName":"KVWriteError"');
-    expect(logged.join('\n')).not.toContain(PATH);
-    expect(await auditRows()).toEqual([]);
+    // What is where, and the audit row: test/routes/unfinished-moves.test.ts
+    const text = await response.text();
+    expect(JSON.parse(text)).toMatchObject({ success: false, error: 'ROUTE_MOVE_INCOMPLETE' });
+    expect(logged.join('\n')).toContain('"message":"A move of a link stopped half-way"');
+    for (const said of [text, logged.join('\n')]) {
+      expect(said).not.toContain(PATH);
+      expect(said).not.toMatch(/KV|platform/i);
+    }
+    expect(await auditRows()).toHaveLength(1);
   });
 
   it.each<[string, string, unknown, number, string]>([

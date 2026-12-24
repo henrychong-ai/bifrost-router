@@ -92,6 +92,8 @@ interface AuditDetailFields {
   failed?: boolean;
   oldPath?: string;
   newPath?: string;
+  fromDomain?: string;
+  toDomain?: string;
   sourceBucket?: string;
   destinationBucket?: string;
   destinationKey?: string;
@@ -136,6 +138,8 @@ function readDetailFields(value: Record<string, unknown>): AuditDetailFields {
     failed: value['failed'] === true ? true : undefined,
     oldPath: text(value['oldPath']),
     newPath: text(value['newPath']),
+    fromDomain: text(value['fromDomain']),
+    toDomain: text(value['toDomain']),
     sourceBucket: text(value['sourceBucket']),
     destinationBucket: text(value['destinationBucket']),
     destinationKey: text(value['destinationKey']),
@@ -225,7 +229,11 @@ export function parseDetails(details: string | null): string {
   }
   // For migrate actions, show old -> new path
   if (has('oldPath') && has('newPath')) {
-    return `${parsed.oldPath} -> ${parsed.newPath}`;
+    return `${parsed.oldPath} -> ${parsed.newPath}${incompleteNote(parsed.incomplete)}`;
+  }
+  // A link that moved to another domain; `path` is the row's own
+  if (has('fromDomain') && has('toDomain')) {
+    return `${parsed.fromDomain} -> ${parsed.toDomain}${incompleteNote(parsed.incomplete)}`;
   }
   // For R2 move actions, show source -> destination
   if (has('sourceBucket') && has('destinationBucket')) {

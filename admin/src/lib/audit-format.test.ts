@@ -65,6 +65,18 @@ describe('parseDetails', () => {
     expect(parseDetails(JSON.stringify({ count: 12 }))).toBe('12 routes');
   });
 
+  it('says both addresses of a move that stopped half-way, and what is where', () => {
+    const migrate = { oldPath: '/old', newPath: '/new', incomplete: 'source-present' };
+    expect(parseDetails(JSON.stringify(migrate))).toBe(
+      '/old -> /new (copied; the original was not deleted)',
+    );
+    const transfer = { fromDomain: 'a.example.com', toDomain: 'b.example.com', path: '/p' };
+    expect(parseDetails(JSON.stringify(transfer))).toBe('a.example.com -> b.example.com');
+    expect(parseDetails(JSON.stringify({ ...transfer, incomplete: 'copy-unconfirmed' }))).toBe(
+      'a.example.com -> b.example.com (the original was kept; the copy may be missing)',
+    );
+  });
+
   it('formats migrate oldPath/newPath as "old -> new"', () => {
     expect(parseDetails(JSON.stringify({ oldPath: '/old', newPath: '/new' }))).toBe('/old -> /new');
   });

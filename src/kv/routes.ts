@@ -17,6 +17,7 @@ import type { BoundaryRead } from '../utils/boundary';
 import { CodedHTTPException } from '../utils/coded-http-exception';
 import { KVDeleteError, KVReadError, KVWriteError } from '../utils/kv-errors';
 import { kvListingPage, nextCursor } from '../utils/list-cursor';
+import { withinTime } from '../utils/time-limit';
 import { normalizePath } from './lookup';
 import { applyGalleryPatch, normalizeNewGallery } from './route-gallery';
 import {
@@ -841,6 +842,72 @@ export class RouteMoveRefusedError extends Error {
 }
 
 /**
+ * What is where after a move whose two writes did not both succeed, in the words of a
+ * file's unfinished move:
+ * - `source-present`: the link is at the new address, and still at the old one;
+ * - `source-changed`: the same, and somebody changed the old one meanwhile;
+ * - `unconfirmed`: the link is at the new address; the old one could not be read;
+ * - `copy-unconfirmed`: writing the new one failed, so whether it is there is not known.
+ *   The old one was not touched.
+ *
+ * As far as KV says: it can answer with a copy up to a minute old, so an old address that
+ * was just removed can still be seen, and a new one not yet.
+ */
+export type IncompleteRouteMove =
+  'source-present' | 'source-changed' | 'unconfirmed' | 'copy-unconfirmed';
+
+/** A move that stopped at one of its two writes. The link may stand at both addresses. */
+export class UnfinishedRouteMoveError extends KVWriteError {
+  constructor(
+    key: string,
+    cause: unknown,
+    /** The link as it is, or was to be, at the new address. */
+    readonly route: KVRouteConfig,
+    readonly incomplete: IncompleteRouteMove,
+  ) {
+    super(key, cause instanceof Error ? cause : new Error(String(cause)));
+    this.name = 'UnfinishedRouteMoveError';
+  }
+}
+
+/** How long the look at an address may take; the caller waits for it. */
+const MOVE_LOOK_MS = 3000;
+
+/**
+ * The two writes of a move: the link at its new key, then the old key removed.
+ *
+ * What was written at the new key is NEVER deleted again. KV can report a delete as
+ * failed that it carried out, and the link would then be gone from both. So a failure
+ * leaves what is there, says so ({@link UnfinishedRouteMoveError}), and a person decides.
+ * When the old key is seen to be gone, the move is done after all.
+ */
+async function writeMove(
+  kv: KVNamespace,
+  move: { oldKey: string; newKey: string; source: KVRouteConfig; route: KVRouteConfig },
+  serialized: string,
+): Promise<KVRouteConfig> {
+  const { oldKey, newKey, source, route } = move;
+  try {
+    await kv.put(newKey, serialized);
+  } catch (error) {
+    // Written after all? A link that is not seen says nothing
+    const seen = await withinTime(MOVE_LOOK_MS, () => kv.get(newKey, 'text')).catch(() => null);
+    const incomplete = seen === serialized ? 'source-present' : 'copy-unconfirmed';
+    throw new UnfinishedRouteMoveError(newKey, error, route, incomplete);
+  }
+  try {
+    await kv.delete(oldKey);
+    return route;
+  } catch (error) {
+    const left = await withinTime(MOVE_LOOK_MS, () => readRouteState(kv, oldKey)).catch(() => null);
+    if (left?.status === 'missing') return route;
+    const isSame = left?.status === 'ok' && canonicalJson(left.value) === canonicalJson(source);
+    const incomplete = left === null ? 'unconfirmed' : isSame ? 'source-present' : 'source-changed';
+    throw new UnfinishedRouteMoveError(oldKey, error, route, incomplete);
+  }
+}
+
+/**
  * Migrate a route from one path to another, optionally applying an update in
  * the same single write at the new key ({@link MigrateOptions}).
  * Preserves createdAt timestamp for audit trail continuity
@@ -850,7 +917,7 @@ export class RouteMoveRefusedError extends Error {
  * (before any read); a source replaced since the caller read it is refused
  * (RouteSourceChangedError), and a patch over its field caps, or a merged
  * record over the key or size limit (RouteWriteRefusedError), before anything
- * is written
+ * is written. A write that fails is an UnfinishedRouteMoveError ({@link writeMove})
  */
 export async function migrateRoute(
   kv: KVNamespace,
@@ -895,31 +962,14 @@ export async function migrateRoute(
   const serialized = serializeStoredRoute(newKey, migratedRoute);
   await beforeWrite?.(migratedRoute);
 
-  try {
-    // Write to new key first
-    await kv.put(newKey, serialized);
-    // Delete old key
-    await kv.delete(oldKey);
-    return migratedRoute;
-  } catch (error) {
-    // Attempt rollback
-    try {
-      await kv.delete(newKey);
-    } catch {
-      /* ignore rollback errors */
-    }
-    throw new KVWriteError(
-      `migrate:${oldKey}->${newKey}`,
-      error instanceof Error ? error : new Error(String(error)),
-    );
-  }
+  return writeMove(kv, { oldKey, newKey, source: existing, route: migratedRoute }, serialized);
 }
 
 /**
  * Transfer a route from one domain to another
  *
  * Preserves all route configuration and original createdAt timestamp.
- * Non-atomic: writes to new domain first, then deletes from old domain.
+ * Non-atomic: writes to new domain first, then deletes from old domain ({@link writeMove}).
  * `source` is the record the caller checked, confirmed as for a migrate
  * ({@link confirmSource}); null when it has gone. The gallery fields stay
  * behind: they were written for the page of the domain the route leaves.
@@ -963,13 +1013,7 @@ export async function transferRoute(
   const serialized = serializeStoredRoute(newKey, transferredRoute);
   await beforeWrite?.(transferredRoute);
 
-  try {
-    await kv.put(newKey, serialized);
-    await kv.delete(oldKey);
-    return transferredRoute;
-  } catch (error) {
-    throw new KVWriteError(newKey, error instanceof Error ? error : new Error(String(error)));
-  }
+  return writeMove(kv, { oldKey, newKey, source: existing, route: transferredRoute }, serialized);
 }
 
 /**

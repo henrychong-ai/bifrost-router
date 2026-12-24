@@ -175,6 +175,13 @@ export class RouteExistsError extends ApiError {
 }
 
 /**
+ * The Worker's own sentence for a move that stopped half-way (500
+ * `ROUTE_MOVE_INCOMPLETE`), which says what is at each address; null for any other error.
+ */
+export const unfinishedMoveText = (error: unknown): string | null =>
+  error instanceof ApiError && error.code === 'ROUTE_MOVE_INCOMPLETE' ? error.message : null;
+
+/**
  * Whether an error is the Worker's 409 `ROUTE_SOURCE_CHANGED` (v1.40.0 for
  * the edit precondition): the route changed since the dashboard loaded it, so
  * nothing was saved or moved. The caller reloads the route before any retry,

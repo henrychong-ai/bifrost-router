@@ -45,6 +45,7 @@ import {
   deleteRoute,
   getRoute,
   getRouteAtExactKey,
+  type IncompleteRouteMove,
   InvalidStoredRouteError,
   listAllDomainRoutes,
   lookUpR2Target,
@@ -64,6 +65,7 @@ import {
   seedRoutes,
   serializeStoredRoute,
   transferRoute,
+  UnfinishedRouteMoveError,
   updateRoute,
 } from '../kv/routes';
 import {
@@ -1495,6 +1497,39 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   });
 });
 
+const UNFINISHED_MOVE_TEXT: Readonly<Record<IncompleteRouteMove, string>> = {
+  'source-present': 'The link is at its new address, and still at the old one as well.',
+  'source-changed':
+    'The link is at its new address, and still at the old one as well, where it was changed meanwhile.',
+  unconfirmed:
+    'The link is at its new address. Whether it is still at the old one could not be read.',
+  'copy-unconfirmed':
+    'The link was left at its old address. Whether it was written to the new one is not known.',
+};
+
+/**
+ * The answer to a move that stopped half-way: what is where, and to look first. Its audit
+ * row is the caller's; the log line holds the state and the error's class only.
+ */
+function unfinishedMoveAnswer(c: Context<AppEnv>, error: UnfinishedRouteMoveError): Response {
+  console.error(
+    JSON.stringify({
+      level: 'error',
+      message: 'A move of a link stopped half-way',
+      incomplete: error.incomplete,
+      errorName: errorName(error.cause),
+    }),
+  );
+  return c.json(
+    {
+      success: false,
+      error: 'ROUTE_MOVE_INCOMPLETE',
+      message: `Storage reported a failure. ${UNFINISHED_MOVE_TEXT[error.incomplete]} Look at both addresses in a minute, before you try again${error.incomplete === 'copy-unconfirmed' ? '' : ', and delete the one that should not be there'}.`,
+    },
+    500,
+  );
+}
+
 /**
  * POST /api/routes/migrate - Migrate a route to a new path
  */
@@ -1669,6 +1704,38 @@ adminRoutes.post(
     // refused move leaves the page as it is
     const gallery: GalleryStep = { unlistLater: null };
 
+    /** The audit row, also of a move that stopped half-way. */
+    const recordMove = (route: KVRouteConfig, incomplete?: IncompleteRouteMove) => {
+      try {
+        const actor = getActorInfo(c);
+        c.executionCtx.waitUntil(
+          recordAuditLog(c.env.DB, {
+            domain,
+            action: 'migrate',
+            actorLogin: actor.login,
+            actorName: actor.name,
+            path: newPath,
+            details: JSON.stringify({
+              oldPath,
+              newPath,
+              route,
+              // It stopped half-way: what is where
+              ...(incomplete && { incomplete }),
+              // A move that also edited the route keeps the parsed edit and the
+              // record before it (v1.38.0); so does one that took an old mark off
+              ...(patch || isMarkOld ? { before: source, edited: { ...patch, ...markOff } } : {}),
+              ...(credentialParams.length > 0
+                ? { credentialTargetAcknowledged: credentialParams }
+                : {}),
+            }),
+            ipAddress: c.req.header('CF-Connecting-IP') || null,
+          }),
+        );
+      } catch {
+        /* skip in tests */
+      }
+    };
+
     try {
       const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, {
         source,
@@ -1689,33 +1756,7 @@ adminRoutes.post(
         throw new HTTPException(404, { message: `Route not found: ${oldPath}` });
       }
 
-      // Audit log
-      try {
-        const actor = getActorInfo(c);
-        c.executionCtx.waitUntil(
-          recordAuditLog(c.env.DB, {
-            domain,
-            action: 'migrate',
-            actorLogin: actor.login,
-            actorName: actor.name,
-            path: newPath,
-            details: JSON.stringify({
-              oldPath,
-              newPath,
-              route,
-              // A move that also edited the route keeps the parsed edit and the
-              // record before it (v1.38.0); so does one that took an old mark off
-              ...(patch || isMarkOld ? { before: source, edited: { ...patch, ...markOff } } : {}),
-              ...(credentialParams.length > 0
-                ? { credentialTargetAcknowledged: credentialParams }
-                : {}),
-            }),
-            ipAddress: c.req.header('CF-Connecting-IP') || null,
-          }),
-        );
-      } catch {
-        /* skip in tests */
-      }
+      recordMove(route);
 
       schedulePictureCheck(c, source, route, [
         [domain, normalizePath(oldPath)],
@@ -1741,8 +1782,14 @@ adminRoutes.post(
         message: `Route migrated from ${oldPath} to ${newPath}`,
       });
     } catch (error) {
-      // Only a refusal's own text is answered: any other error is not one, may
-      // follow the first of the two writes, and names a KV key
+      if (error instanceof UnfinishedRouteMoveError) {
+        recordMove(error.route, error.incomplete);
+        purgeRouteUrlIfR2(c, source, domain, oldPath);
+        purgeRouteUrlIfR2(c, error.route, domain, newPath);
+        return unfinishedMoveAnswer(c, error);
+      }
+      // Only a refusal's own text is answered: any other error is not one, and
+      // names a KV key
       if (!(error instanceof RouteMoveRefusedError)) throw error;
       return c.json({ success: false, error: error.message }, error.status);
     }
@@ -1968,6 +2015,34 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
   // lists it only when somebody marks it there
   const gallery: GalleryStep = { unlistLater: null };
 
+  /** The audit row, also of a transfer that stopped half-way: then with what is where. */
+  const recordTransfer = (incomplete?: IncompleteRouteMove) => {
+    try {
+      const actor = getActorInfo(c);
+      c.executionCtx.waitUntil(
+        recordAuditLog(c.env.DB, {
+          action: 'transfer',
+          domain: toDomain,
+          path,
+          actorLogin: actor.login,
+          actorName: actor.name,
+          details: JSON.stringify({
+            fromDomain,
+            toDomain,
+            path,
+            ...(incomplete && { incomplete }),
+            ...(transferCredentialParams.length > 0
+              ? { credentialTargetAcknowledged: transferCredentialParams }
+              : {}),
+          }),
+          ipAddress: c.req.header('CF-Connecting-IP') || null,
+        }),
+      );
+    } catch {
+      // executionCtx not available in tests
+    }
+  };
+
   try {
     const route = await transferRoute(
       c.env.ROUTES,
@@ -1990,30 +2065,7 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
       throw new HTTPException(404, { message: `Route not found: ${path} on ${fromDomain}` });
     }
 
-    // Record audit log
-    try {
-      const actor = getActorInfo(c);
-      c.executionCtx.waitUntil(
-        recordAuditLog(c.env.DB, {
-          action: 'transfer',
-          domain: toDomain,
-          path,
-          actorLogin: actor.login,
-          actorName: actor.name,
-          details: JSON.stringify({
-            fromDomain,
-            toDomain,
-            path,
-            ...(transferCredentialParams.length > 0
-              ? { credentialTargetAcknowledged: transferCredentialParams }
-              : {}),
-          }),
-          ipAddress: c.req.header('CF-Connecting-IP') || null,
-        }),
-      );
-    } catch {
-      // executionCtx not available in tests
-    }
+    recordTransfer();
 
     schedulePictureCheck(c, existingForTransfer, route, [
       [fromDomain, normalizePath(path)],
@@ -2030,8 +2082,13 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
 
     return c.json({ success: true, data: { ...route, ...noted } });
   } catch (error) {
-    // As for a migrate. A write that failed is a 500, never a 400: the route
-    // may already answer on both domains
+    // As for a migrate
+    if (error instanceof UnfinishedRouteMoveError) {
+      recordTransfer(error.incomplete);
+      purgeRouteUrlIfR2(c, existingForTransfer, fromDomain, path);
+      purgeRouteUrlIfR2(c, error.route, toDomain, path);
+      return unfinishedMoveAnswer(c, error);
+    }
     if (!(error instanceof RouteMoveRefusedError)) throw error;
     return c.json({ success: false, error: error.message }, error.status);
   }
