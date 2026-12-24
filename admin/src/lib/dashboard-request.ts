@@ -108,9 +108,25 @@ export const API_PATH_REFUSED_TARGET = /^[^?]*(?:%2f|%2e|%5c|\/\/)/i;
 export const API_PATH_ALLOWED_TARGET =
   /^\/api\/[A-Za-z0-9._~!$&'()*+,;=:@%/-]*(?:\?[A-Za-z0-9._~!$&'()*+,;=:@%/?-]*)?$/;
 
-/** Whether nginx would refuse this raw /api target with 400 `BAD_API_PATH`. */
+/**
+ * A raw path with a `.` or `..` segment (an encoded one is refused above).
+ * nginx chooses its location by the merged path, so `/api/../x` never reaches
+ * its key-adding proxy. The dev proxy is chosen by the raw one and merges it
+ * when it forwards, so it would send the key along to `/x`. No request of the
+ * dashboard has such a segment: a browser resolves them before it sends.
+ */
+export const DOT_SEGMENT_TARGET = /^[^?]*\/\.\.?(?:[/?]|$)/;
+
+/**
+ * Whether the key-adding proxy refuses this raw /api target with 400
+ * `BAD_API_PATH`: what nginx refuses, and a dot segment.
+ */
 export function apiPathRefused(rawTarget: string): boolean {
-  return API_PATH_REFUSED_TARGET.test(rawTarget) || !API_PATH_ALLOWED_TARGET.test(rawTarget);
+  return (
+    API_PATH_REFUSED_TARGET.test(rawTarget) ||
+    !API_PATH_ALLOWED_TARGET.test(rawTarget) ||
+    DOT_SEGMENT_TARGET.test(rawTarget)
+  );
 }
 
 /** The body of a refused path, as nginx answers it (400). */

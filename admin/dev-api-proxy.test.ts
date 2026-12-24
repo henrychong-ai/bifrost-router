@@ -12,7 +12,7 @@ import {
   missingDevKeyWarning,
   setProxiedAdminKey,
 } from './dev-api-proxy';
-import { CROSS_SITE_REFUSAL_BODY } from './src/lib/dashboard-request';
+import { BAD_API_PATH_BODY, CROSS_SITE_REFUSAL_BODY } from './src/lib/dashboard-request';
 
 const HOST = 'localhost:3001';
 const OWN = { 'x-bifrost-dashboard': '1', host: HOST };
@@ -67,6 +67,17 @@ function fakeResponse() {
 }
 
 describe('dashboardApiGuard (pnpm dev)', () => {
+  it('answers a dot segment 400 itself, though the dashboard sent it', () => {
+    for (const url of ['/api/../x', '/api/a/..', '/api/%2e%2e/x']) {
+      const { res } = fakeResponse();
+      const next = vi.fn<() => void>();
+      dashboardApiGuard()({ url, headers: OWN }, res, next);
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(400);
+      expect(res.body).toBe(BAD_API_PATH_BODY);
+    }
+  });
+
   it('answers a cross-site /api request 403 itself and never calls the proxy', () => {
     for (const url of ['/api/routes', '/api/', '/api/?x=1', '/api/storage/b/upload']) {
       const { res, headers } = fakeResponse();

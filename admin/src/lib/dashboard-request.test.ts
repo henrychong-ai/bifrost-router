@@ -206,6 +206,32 @@ describe('the path hygiene (v1.49.0): nginx order, before any exception', () => 
     expect(nginxTemplate).toContain(`return 400 '${BAD_API_PATH_BODY}';`);
   });
 
+  it('refuses a dot segment, plain or encoded, and no other dot', () => {
+    for (const target of [
+      '/api/../x',
+      '/api/..',
+      '/api/.',
+      '/api/./routes',
+      '/api/a/../../x',
+      '/api/a/..?x=1',
+      '/api/%2e%2e/x',
+      '/api/.%2E/x',
+      `/api/storage/files/objects/../../../x?media=${TOKEN}`,
+    ]) {
+      expect(apiPathRefused(target)).toBe(true);
+      expect(apiRequestRefusal('GET', target, VIDEO)).toBe('path');
+      expect(apiRequestRefusal('GET', target, OWN)).toBe('path');
+    }
+    for (const target of [
+      '/api/storage/files/objects/a..b.txt',
+      '/api/storage/files/objects/.hidden/x.',
+      '/api/storage/files/objects/...',
+      '/api/routes?path=/a/../b',
+    ]) {
+      expect(apiPathRefused(target)).toBe(false);
+    }
+  });
+
   it('refuses a raw fragment, backslash, //, an encoded slash, dot or backslash', () => {
     for (const target of [
       `/api/storage/files/objects/x#?media=${TOKEN}`,

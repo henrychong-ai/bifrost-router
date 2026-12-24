@@ -1090,7 +1090,9 @@ migration or MCP change.
   `admin/src/lib/dashboard-request.ts`, whose `MEDIA_REQUEST_TARGET` and
   `MEDIA_ADDRESS_TARGET` are the maps' own expressions, compared by
   `dashboard-request.test.ts`); they compare the fetch metadata exactly where
-  nginx ignores case, so the dev rule is never wider.
+  nginx ignores case, so the dev rule is never wider. They also refuse a `.` or
+  `..` path segment (400, `DOT_SEGMENT_TARGET`): nginx picks its location by the
+  merged path, the dev proxy by the raw one.
   `scripts/check-dashboard-security.test.mjs` pins every map and models the
   gate from them (each widening refused, checked by mutation).
 - **Page policy:** `media-src 'self'` (no `blob:` media).
