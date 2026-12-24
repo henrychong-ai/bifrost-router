@@ -1237,7 +1237,7 @@ export const ListAuditLogsInputSchema = z.object({
     .refine(value => !hasLoneSurrogate(value), { message: AUDIT_FILTER_ILL_FORMED_MESSAGE })
     .optional()
     .describe(
-      "Only entries whose path contains this text, matched literally; case-insensitive for ASCII letters only. Also matches a migrate entry's old path",
+      "Only entries whose path contains this text, matched literally; case-insensitive for ASCII letters only. Also matches a migrate entry's old path, and the old place of a renamed or moved file",
     ),
   source: AuditSourceSchema.optional().describe('Only entries recorded by this pipeline'),
   days: mcpWholeNumber(z.number().int().min(1).max(365))
@@ -1297,28 +1297,34 @@ export const AUDIT_DETAILS_PARSE_MAX_LENGTH = 256 * 1024;
  */
 export const AUDIT_MOVED_FROM_KEPT_LENGTH = 4096;
 
-/** The one `details` key read per action (v1.51.0); no other key, no other action. */
-const MOVED_FROM_KEY: Readonly<Record<string, string>> = Object.freeze({
-  migrate: 'oldPath',
-  transfer: 'fromDomain',
+/**
+ * The `details` keys read per action; no other key, no other action. A file is named by
+ * its bucket and key, joined as its `path` is.
+ */
+const MOVED_FROM_KEYS: Readonly<Record<string, readonly string[]>> = Object.freeze({
+  migrate: ['oldPath'],
+  transfer: ['fromDomain'],
+  r2_rename: ['bucket', 'oldKey'],
+  r2_move: ['sourceBucket', 'key'],
 });
 
 /**
- * Where a moved route came from (v1.51.0), read from an audit entry's
- * untrusted `details`: the `oldPath` of a `migrate` entry or the `fromDomain`
- * of a `transfer` entry, and nothing else. `details` must be text of at most
+ * Where a moved route or file came from, read from an audit entry's untrusted
+ * `details`: the `oldPath` of a `migrate` entry, the `fromDomain` of a
+ * `transfer` entry, the old bucket and key of an `r2_rename` or `r2_move`
+ * entry, and nothing else. `details` must be text of at most
  * {@link AUDIT_DETAILS_PARSE_MAX_LENGTH} units that parses (inside
- * try/catch) to a plain object holding the key as an OWN property, whose
+ * try/catch) to a plain object holding each key as an OWN property, whose
  * value is a string. A value over {@link AUDIT_MOVED_FROM_KEPT_LENGTH} code
  * points is cut to that many first, and the value is used only if the kept
  * prefix is not blank, so this boundary alone decides presence and anything
  * it returns is non-blank. Anything else is undefined: this is display,
  * never an access decision, so it fails soft and keeps nothing about the
- * failure. File moves (`r2_rename`, `r2_move`) are not read.
+ * failure.
  */
 export function auditMovedFrom(action: string, details: unknown): string | undefined {
-  const key = ownEntry(MOVED_FROM_KEY, action);
-  if (key === undefined || typeof details !== 'string') return undefined;
+  const keys = ownEntry(MOVED_FROM_KEYS, action);
+  if (keys === undefined || typeof details !== 'string') return undefined;
   if (details.length > AUDIT_DETAILS_PARSE_MAX_LENGTH) return undefined;
   let parsed: unknown;
   try {
@@ -1327,9 +1333,11 @@ export function auditMovedFrom(action: string, details: unknown): string | undef
     return undefined;
   }
   if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return undefined;
-  if (!Object.hasOwn(parsed, key)) return undefined;
-  const value: unknown = (parsed as Record<string, unknown>)[key];
-  if (typeof value !== 'string') return undefined;
+  const values: unknown[] = keys.map(key =>
+    Object.hasOwn(parsed, key) ? (parsed as Record<string, unknown>)[key] : undefined,
+  );
+  if (!values.every(each => typeof each === 'string')) return undefined;
+  const value = values.join('/');
   // Cut first, to a bounded prefix on a code-point boundary (Array.from
   // splits by code point), then decide presence on what is KEPT
   const codePoints = Array.from(value);

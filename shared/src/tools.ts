@@ -251,21 +251,21 @@ const galleryProperties: Record<string, JsonSchemaProperty> = {
  * Where a move is listed (v1.50.0; where a link came from since v1.51.0): a
  * `migrate` row records the new path, a `transfer` row the destination
  * domain, and an `r2_rename` or `r2_move` row the new bucket and key (under
- * the domain `storage`). From `details` the client reads one value on a link
- * move only (`auditMovedFrom`: a migrate's `oldPath`, a transfer's
- * `fromDomain`), printed as a last `moved from` segment, and the path filter
- * also matches a migrate row's old path. A file move shows no origin. Shared
- * by the catalogue and the docs that quote it.
+ * the domain `storage`). From `details` the client reads one value on a move
+ * only (`auditMovedFrom`: a migrate's `oldPath`, a transfer's `fromDomain`, a
+ * file's old bucket and key), printed as a last `moved from` segment, and the
+ * path filter also matches a migrate row's old path and a file's old place.
+ * Shared by the catalogue and the docs that quote it.
  */
 export const AUDIT_MOVE_NOTE =
-  "A moved link's entry is filed under its new path and domain and ends with where it moved from, when recorded (a migrate's old path, a transfer's source domain); a path search also finds a migrate entry by its old path. A transfer is filed under the destination domain: to follow a link across domains, search its path without domain. A file rename or move is recorded under its new bucket and key only, so search the destination to find it.";
+  "A moved link's entry is filed under its new path and domain and ends with where it moved from, when recorded (a migrate's old path, a transfer's source domain); a path search also finds a migrate entry by its old path. A transfer is filed under the destination domain: to follow a link across domains, search its path without domain. A file rename or move is filed under its new bucket and key, ends with the old ones, and is found by either.";
 
 /**
  * Where file changes are listed (v1.50.0): every storage row (an upload,
  * delete, rename, move, metadata or comment change, and the R2 event and
  * Cloudflare audit rows) is recorded under the domain `storage`, which the
- * tool's `domain` filter does not offer. The exception: an `r2_cache_purge`
- * row is recorded under the admin host the storage route names
+ * tool's `domain` filter does not offer. The exception: the `r2_cache_purge`
+ * row of a purge somebody asked for is recorded under the admin host the storage route names
  * (`bifrost.example.com` in this template), which the filter does offer.
  * Feedback rows are recorded under `feedback`, which the filter does not
  * offer either; they are not file changes, so the note does not name them.
@@ -671,7 +671,7 @@ export const toolDefinitions: ToolDefinition[] = [
         path: {
           type: 'string',
           description:
-            'Only entries whose path contains this text, matched literally; case-insensitive for ASCII letters only; also matches a migrate entry\'s old path (e.g., "/linkedin")',
+            'Only entries whose path contains this text, matched literally; case-insensitive for ASCII letters only; also matches a migrate entry\'s old path, and the old place of a renamed or moved file (e.g., "/linkedin")',
           minLength: 1,
           maxLength: AUDIT_PATH_FILTER_MAX_LENGTH,
         },

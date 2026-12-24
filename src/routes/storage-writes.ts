@@ -76,8 +76,25 @@ export function getActorInfo(c: { req: { header: (name: string) => string | unde
   return { login, name };
 }
 
+/** An object whose cached URLs a storage write makes stale. */
+export interface StaleObject {
+  bucket: string;
+  key: string;
+  /**
+   * The routes serving the object, when the write has already listed them
+   * (v1.48.0: the preview-image check's scan), so the purge does not scan
+   * the route namespace a second time
+   */
+  serving?: ReadonlyArray<{ domain: string; path: string }> | undefined;
+}
+
 /**
- * Fire-and-forget edge-cache purge for one object key.
+ * The edge-cache purge after a storage write, in the background: every URL of
+ * `objects`, then ONE audit row at the write's own `path` with what came of it: the
+ * action of the manual purge, `r2_cache_purge`, with `automatic: true` and counts only.
+ * `purged` and `failed` URLs were sent to Cloudflare, `skipped` ones were not (a domain
+ * without a zone id). No row when nothing was due, nor on a deployment without
+ * `CLOUDFLARE_API_TOKEN`, which purges nothing at all.
  *
  * Deliberately NOT inside an audit-logging try block: cache invalidation is a
  * correctness concern (stale bytes keep serving from every PoP until max-age
@@ -85,35 +102,58 @@ export function getActorInfo(c: { req: { header: (name: string) => string | unde
  *
  * The purge promise carries its own rejection handler. An unhandled rejection
  * inside `waitUntil` can abort the whole invocation, so a transient Cloudflare
- * API failure must never take the mutation's response down with it — it is
- * logged and swallowed.
+ * API failure must never take the mutation's response down with it.
  */
 export function purgeObjectCache(
   c: Context<AppEnv>,
-  bucket: string,
-  key: string,
-  /**
-   * The routes serving the object, when the write has already listed them
-   * (v1.48.0: the preview-image check's scan), so the purge does not scan
-   * the route namespace a second time
-   */
-  servingRoutes?: ReadonlyArray<{ domain: string; path: string }>,
+  path: string,
+  objects: readonly StaleObject[],
 ): void {
   try {
+    // Read now, not after the purge: the request is over by then
+    const actor = getActorInfo(c);
+    const ipAddress = c.req.header('CF-Connecting-IP') || null;
+    const token = c.env.CLOUDFLARE_API_TOKEN;
+    const purgeAndRecord = async () => {
+      const results = await Promise.all(
+        objects.map(({ bucket, key, serving }) =>
+          purgeR2CacheForObject(c.env.ROUTES, bucket, key, token, serving),
+        ),
+      );
+      const sum = (count: (result: (typeof results)[number]) => number) =>
+        results.reduce((total, result) => total + count(result), 0);
+      const [due, purged, failed] = [
+        sum(({ urls }) => urls.length),
+        sum(result => result.purged),
+        sum(result => result.failed),
+      ];
+      const isComplete = results.every(result => result.routeDiscoveryComplete);
+      if (!token || (due === 0 && isComplete)) return;
+      await recordAuditLog(c.env.DB, {
+        domain: 'storage',
+        action: 'r2_cache_purge',
+        actorLogin: actor.login,
+        actorName: actor.name,
+        path,
+        details: JSON.stringify({
+          automatic: true,
+          purged,
+          failed,
+          skipped: due - purged - failed,
+          // The routes could not be listed, so a link's own URL may be missing
+          ...(!isComplete && { routeDiscoveryComplete: false }),
+        }),
+        ipAddress,
+      });
+    };
     c.executionCtx.waitUntil(
-      purgeR2CacheForObject(
-        c.env.ROUTES,
-        bucket,
-        key,
-        c.env.CLOUDFLARE_API_TOKEN,
-        servingRoutes,
-      ).catch(error => {
+      purgeAndRecord().catch(error => {
         console.error(
           JSON.stringify({
             level: 'error',
             message: 'cache purge failed',
             // The bucket, never the object key (v1.47.0)
-            bucket,
+            bucket: objects[0]?.bucket,
             errorName: errorName(error),
           }),
         );
@@ -595,8 +635,10 @@ async function relocate(
     );
     // The old URLs may serve deleted bytes, and the new place may hold a cached
     // 404 or a previous object
-    purgeObjectCache(c, source.bucket, source.key, check.serving);
-    purgeObjectCache(c, destination.bucket, destination.key);
+    purgeObjectCache(c, `${destination.bucket}/${destination.key}`, [
+      { bucket: source.bucket, key: source.key, serving: check.serving },
+      { bucket: destination.bucket, key: destination.key },
+    ]);
   };
   const answer = { write, from, to };
   const buckets = { bucket: source.bucket, destinationBucket: destination.bucket };

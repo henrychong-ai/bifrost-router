@@ -56,8 +56,8 @@ export function AnalyticsAndAuditSection() {
         and shows where it moved from, when recorded, and a path search (here or on the Audit page)
         also finds a moved link by its old path. A transfer is filed under the destination domain:
         to follow a link across domains, search its path without choosing a domain. A renamed or
-        moved file is recorded under its new bucket and key only, so search the destination to find
-        it. File changes are recorded under storage, so leave the domain out to see them.
+        moved file is filed under its new bucket and key, shows the old ones, and is found by
+        either. File changes are recorded under storage, so leave the domain out to see them.
       </Tip>
       <Tip>
         Want per-link numbers fast? Ask the AI side: the MCP tool{' '}

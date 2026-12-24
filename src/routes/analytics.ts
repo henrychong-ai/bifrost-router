@@ -672,7 +672,7 @@ analyticsRoutes.get('/proxy/:path{.*}', async c => {
  * - domain: Filter by domain (optional)
  * - action: Filter by action type — any canonical AuditActionSchema value (optional)
  * - actor: Filter by actor login (optional)
- * - path: Substring of the path, matched literally; case-insensitive for ASCII letters only (`%` and `_` are text; v1.50.0); also matches a migrate entry's old path (v1.51.0) (optional)
+ * - path: Substring of the path, matched literally; case-insensitive for ASCII letters only (`%` and `_` are text; v1.50.0); also matches a migrate entry's old path (v1.51.0) and the old place of a renamed or moved file (optional)
  * - source: Filter by source pipeline: bifrost, r2_event, cf_audit (optional)
  * - days: Time range in days (default: 30, max: 365)
  * - limit: Results per page (default: 100, max: 1000)

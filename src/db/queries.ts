@@ -733,7 +733,7 @@ export interface AuditQueryOptions {
   action?: string | undefined;
   /** Filter by actor login */
   actor?: string | undefined;
-  /** Substring of the path, matched literally; case-insensitive for ASCII letters only (v1.50.0; `%` and `_` are text); also a migrate row's old path (v1.51.0) */
+  /** Substring of the path, matched literally; case-insensitive for ASCII letters only (v1.50.0; `%` and `_` are text); also a migrate row's old path (v1.51.0), and the old place of a renamed or moved file */
   path?: string | undefined;
   /** Filter by source pipeline (v1.28.0): bifrost | r2_event | cf_audit */
   source?: AuditSource | undefined;
@@ -745,16 +745,19 @@ export interface AuditQueryOptions {
   offset?: number | undefined;
 }
 
+/** A value of an audit row's `details`; read only where they are known to be JSON. */
+const detail = (name: string): SQL => sql`json_extract(${auditLogs.details}, ${`$.${name}`})`;
+
 /**
  * The audit `path` filter (v1.50.0, v1.51.0): a literal substring,
  * case-insensitive for ASCII letters only (SQLite's `lower()`), `%` and `_`
  * not wildcards, a row with no path never matching. It matches the row's
  * `path`, OR, on a `migrate` row only, the `oldPath` its `details` record, so
- * a moved link is found by its old path too. The filter text is a bound
+ * a moved link is found by its old path too, OR, on an `r2_rename` or `r2_move`
+ * row, the file's old place, `bucket/key`. The filter text is a bound
  * parameter. One condition for the page and the count. It is ANDed with
  * every other condition, so it can only narrow them: the domain condition
- * stays as it is, and the new branch adds only `migrate` rows already inside
- * it.
+ * stays as it is, and the other branches add only rows already inside it.
  *
  * `json_extract` raises on malformed JSON and the planner may reorder ANDed
  * terms, so the JSON is touched only inside nested CASEs: the outer one
@@ -770,7 +773,11 @@ export interface AuditQueryOptions {
  * row could (pinned in test/db/audit-path-filter.test.ts).
  */
 export function auditPathCondition(path: string): SQL {
-  return sql`(instr(lower(coalesce(${auditLogs.path}, '')), lower(${path})) > 0 OR (CASE WHEN ${auditLogs.action} = 'migrate' AND json_valid(${auditLogs.details}) THEN (CASE WHEN json_type(${auditLogs.details}, '$.oldPath') = 'text' THEN instr(lower(json_extract(${auditLogs.details}, '$.oldPath')), lower(${path})) > 0 ELSE 0 END) ELSE 0 END))`;
+  const holds = (text: SQL) => sql`instr(lower(${text}), lower(${path})) > 0`;
+  // A missing field is empty text, never NULL, which would drop the OR
+  const place = (bucket: string, key: string) =>
+    holds(sql`coalesce(${detail(bucket)}, '') || '/' || coalesce(${detail(key)}, '')`);
+  return sql`(${holds(sql`coalesce(${auditLogs.path}, '')`)} OR (CASE WHEN ${auditLogs.action} = 'migrate' AND json_valid(${auditLogs.details}) THEN (CASE WHEN json_type(${auditLogs.details}, '$.oldPath') = 'text' THEN ${holds(detail('oldPath'))} ELSE 0 END) WHEN ${auditLogs.action} = 'r2_rename' AND json_valid(${auditLogs.details}) THEN ${place('bucket', 'oldKey')} WHEN ${auditLogs.action} = 'r2_move' AND json_valid(${auditLogs.details}) THEN ${place('sourceBucket', 'key')} ELSE 0 END))`;
 }
 
 /**
@@ -792,7 +799,7 @@ export async function getAuditLogs(
   // (v1.50.0): `%` and `_` are text, not LIKE wildcards, and a row with no path
   // never matches. LIKE read `%` as "any path" and `_` as "any character",
   // against "contains this text". SQLite's lower() folds ASCII letters only.
-  // A migrate row is also found by its old path (v1.51.0, auditPathCondition).
+  // A moved link or file is also found by its old place (auditPathCondition).
   if (path) conditions.push(auditPathCondition(path));
   if (source) conditions.push(eq(auditLogs.source, source));
 

@@ -90,6 +90,7 @@ interface AuditDetailFields {
   created?: number;
   skipped?: number;
   failed?: boolean;
+  purge?: { purged: number; failed: number; skipped: number; isShort: boolean };
   oldPath?: string;
   newPath?: string;
   fromDomain?: string;
@@ -116,6 +117,13 @@ const text = (value: unknown): string | undefined =>
 const count = (value: unknown): number | undefined =>
   typeof value === 'number' ? value : undefined;
 
+/** What came of the cache purge that follows a file change: how many addresses. */
+function readPurge(value: Record<string, unknown>): AuditDetailFields['purge'] {
+  const [purged, failed, skipped] = ['purged', 'failed', 'skipped'].map(key => count(value[key]));
+  if (purged === undefined || failed === undefined || skipped === undefined) return undefined;
+  return { purged, failed, skipped, isShort: value['routeDiscoveryComplete'] === false };
+}
+
 /**
  * The detail fields of a stored audit row (v1.38.0), each kept only when it
  * has its declared type: the row is read as unknown, never trusted.
@@ -136,6 +144,7 @@ function readDetailFields(value: Record<string, unknown>): AuditDetailFields {
     created: count(value['created']),
     skipped: count(value['skipped']),
     failed: value['failed'] === true ? true : undefined,
+    purge: value['automatic'] === true ? readPurge(value) : undefined,
     oldPath: text(value['oldPath']),
     newPath: text(value['newPath']),
     fromDomain: text(value['fromDomain']),
@@ -216,6 +225,17 @@ export function parseDetails(details: string | null): string {
   // For toggle actions, show enabled status
   if (has('enabled')) {
     return parsed.enabled ? 'Enabled' : 'Disabled';
+  }
+  if (parsed.purge) {
+    const { purged, failed, skipped, isShort } = parsed.purge;
+    return [
+      `Automatic: ${purged} of ${purged + failed + skipped} addresses purged`,
+      failed > 0 && `${failed} failed`,
+      skipped > 0 && `${skipped} without a zone`,
+      isShort && 'links could not be listed',
+    ]
+      .filter(Boolean)
+      .join(', ');
   }
   // For seed actions (v1.47.0): the routes created and the entries skipped,
   // both numbers; a seed whose write failed part-way says so

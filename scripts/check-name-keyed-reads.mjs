@@ -62,7 +62,7 @@ export const NAME_KEYED_TABLES = [
   'LANGUAGES',
   'SHOWN_BY_THE_APP',
   // Audit entries read at the client boundary (shared/src/schemas.ts)
-  'MOVED_FROM_KEY',
+  'MOVED_FROM_KEYS',
   // Worker (src/): a URL's bucket, a request's host
   'ALL_BUCKET_BINDINGS',
   'DOMAIN_SERVICE_FALLBACK',

@@ -237,17 +237,30 @@ async function purgeZone(
   let failed = 0;
   for (let i = 0; i < urls.length; i += 30) {
     const batch = urls.slice(i, i + 30);
-    const response = await fetch(
-      `https://api.cloudflare.com/client/v4/zones/${zoneId}/purge_cache`,
-      {
+    let response: Response;
+    try {
+      response = await fetch(`https://api.cloudflare.com/client/v4/zones/${zoneId}/purge_cache`, {
         method: 'POST',
         headers: {
           Authorization: `Bearer ${cfApiToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ files: batch }),
-      },
-    );
+      });
+    } catch (error) {
+      // No answer: a failed batch like any other, so the other batches still go out
+      failed += batch.length;
+      console.error(
+        JSON.stringify({
+          level: 'error',
+          message: 'Zone cache purge failed',
+          zoneId,
+          errorName: errorName(error),
+          urlCount: batch.length,
+        }),
+      );
+      continue;
+    }
 
     if (response.ok) {
       // CF API can return 200 with success: false in the body. The body is

@@ -632,7 +632,7 @@ export class EdgeRouterClient {
    * `details` blob the API returns are dropped HERE and never reach a caller.
    * From `details` it reads one named value on a move entry only, as
    * `movedFrom` (v1.51.0, `auditMovedFrom`: a migrate's old path, a
-   * transfer's source domain), failing soft to none. An answer that does not match, holds more entries than the `limit` asked
+   * transfer's source domain, a file's old place), failing soft to none. An answer that does not match, holds more entries than the `limit` asked
    * for, or echoes an `offset` or `limit` other than the ones sent, fails the
    * call with {@link AuditLogPageError} rather than being guessed at. A
    * failed request rejects with {@link AuditLogRequestError}, which holds the

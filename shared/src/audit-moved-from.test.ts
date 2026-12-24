@@ -36,6 +36,19 @@ describe('auditMovedFrom', () => {
     ).toBe('links.example.com');
   });
 
+  it('reads the old bucket and key of a renamed or moved file', () => {
+    const rename = { bucket: 'files', oldKey: 'q1/a.pdf', newKey: 'q2/a.pdf' };
+    expect(auditMovedFrom('r2_rename', JSON.stringify(rename))).toBe('files/q1/a.pdf');
+    const move = { sourceBucket: 'files', key: 'a.pdf', destinationBucket: 'assets' };
+    expect(auditMovedFrom('r2_move', JSON.stringify(move))).toBe('files/a.pdf');
+    // One of the two alone names no file
+    expect(auditMovedFrom('r2_rename', JSON.stringify({ oldKey: 'a.pdf' }))).toBeUndefined();
+    expect(
+      auditMovedFrom('r2_move', JSON.stringify({ sourceBucket: 7, key: 'a.pdf' })),
+    ).toBeUndefined();
+    expect(auditMovedFrom('r2_delete', JSON.stringify(rename))).toBeUndefined();
+  });
+
   it('reads only its one key: a transfer entry is not read for oldPath, nor a migrate entry for fromDomain', () => {
     expect(auditMovedFrom('transfer', migrateDetails('/old'))).toBeUndefined();
     expect(auditMovedFrom('migrate', JSON.stringify({ fromDomain: 'x' }))).toBeUndefined();

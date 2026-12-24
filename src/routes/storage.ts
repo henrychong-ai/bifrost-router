@@ -63,6 +63,7 @@ import {
   onlyOver,
   purgeObjectCache,
   relocateObject,
+  type StaleObject,
   saveUploadNote,
   settingsToStore,
   stillThere,
@@ -150,6 +151,10 @@ async function parseJsonBody<S extends z.ZodObject>(
 const JSON_WRITE_MAX_BYTES = 16 * 1024;
 const METADATA_WRITE_MAX_BYTES = 32 * 1024;
 const jsonWriteLimit = writeBodyLimit(JSON_WRITE_MAX_BYTES, 'storage writes');
+
+/** The purge after a write at one place, recorded there. */
+const purgeStored = (c: Context<AppEnv>, object: StaleObject): void =>
+  purgeObjectCache(c, `${object.bucket}/${object.key}`, [object]);
 
 export const storageRoutes = new Hono<AppEnv>();
 
@@ -805,7 +810,8 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
         ...outcome,
       },
     );
-  const purge = () => purgeObjectCache(c, bucketName, validation.sanitizedKey, servingRoutes);
+  const purge = () =>
+    purgeStored(c, { bucket: bucketName, key: validation.sanitizedKey, serving: servingRoutes });
   // The note at the key before the file is stored: the replaced file's
   // own, or one an earlier file left there. Only that one is written over or
   // cleared below. An upload that touches no note does not read it
@@ -1011,7 +1017,7 @@ storageRoutes.delete(
 
     // The bytes are gone but every edge PoP still holds them. Purge the URLs that
     // served this key, or the object stays readable until max-age expires.
-    purgeObjectCache(c, bucketName, validation.sanitizedKey, check.serving);
+    purgeStored(c, { bucket: bucketName, key: validation.sanitizedKey, serving: check.serving });
     schedulePictureRemoval(
       c,
       { bucket: bucketName, key: existing.key, etag: existing.etag },
@@ -1284,7 +1290,7 @@ storageRoutes.put(
         contentDisposition,
         ...outcome,
       });
-      purgeObjectCache(c, bucketName, validation.sanitizedKey);
+      purgeStored(c, { bucket: bucketName, key: validation.sanitizedKey });
     };
     const written = { bucket: bucketName, key: original.key, etag: original.etag };
     let updated: R2Object | null;

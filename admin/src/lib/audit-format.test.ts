@@ -125,6 +125,16 @@ describe('parseDetails', () => {
     );
   });
 
+  it.each([
+    [{ purged: 3, failed: 0, skipped: 0 }, 'Automatic: 3 of 3 addresses purged'],
+    [
+      { purged: 1, failed: 2, skipped: 1, routeDiscoveryComplete: false },
+      'Automatic: 1 of 4 addresses purged, 2 failed, 1 without a zone, links could not be listed',
+    ],
+  ])('says what came of an automatic purge: %o', (counts, summary) => {
+    expect(parseDetails(JSON.stringify({ automatic: true, ...counts }))).toBe(summary);
+  });
+
   it('formats a route summary with target', () => {
     expect(parseDetails(JSON.stringify({ route: { target: 'https://example.com' } }))).toBe(
       'Target: https://example.com',

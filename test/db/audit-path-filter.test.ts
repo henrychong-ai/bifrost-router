@@ -277,3 +277,45 @@ describe('the audit path filter on migrate entries (v1.51.0)', () => {
     expect(all.meta.hasMore).toBe(false);
   });
 });
+
+const store = (action: string, path: string, details: unknown) =>
+  insert({
+    domain: 'storage',
+    action,
+    path,
+    details: typeof details === 'string' ? details : JSON.stringify(details),
+  });
+const found = async (path: string) => idsOf((await getAuditLogs(db, { path })).items);
+
+describe('the audit path filter on renamed and moved files', () => {
+  it('finds one by its old and by its new place, each matched by itself', async () => {
+    const moved = await store('r2_move', 'assets/q2/to.pdf', {
+      sourceBucket: 'files',
+      destinationBucket: 'assets',
+      key: 'q1/From.pdf',
+      destinationKey: 'q2/to.pdf',
+    });
+    const renamed = await store('r2_rename', 'files/after.pdf', {
+      bucket: 'files',
+      oldKey: 'before.pdf',
+      newKey: 'after.pdf',
+    });
+    expect(await found('files/q1/from.pdf')).toEqual([moved]);
+    expect(await found('assets/q2/to')).toEqual([moved]);
+    expect(await found('files/before')).toEqual([renamed]);
+    expect(await found('files/after')).toEqual([renamed]);
+    // Text that spans the two places is no match, and `%` is text
+    expect(await found('to.pdffiles')).toEqual([]);
+    expect(await found('files/%.pdf')).toEqual([]);
+    expect((await getAuditLogs(db, { path: 'files/before', domain: A })).items).toEqual([]);
+  });
+
+  it('is no error, and no match, on a row that says it otherwise', async () => {
+    await store('r2_move', 'files/broken.pdf', '{"key": "hidden-broken');
+    await store('r2_move', 'files/array.pdf', '["hidden-array"]');
+    await store('r2_delete', 'files/gone.pdf', { bucket: 'files', oldKey: 'hidden-delete' });
+    expect(await found('hidden-')).toEqual([]);
+    const partial = await store('r2_rename', 'files/partial.pdf', { oldKey: 'only-key.pdf' });
+    expect(await found('only-key')).toEqual([partial]);
+  });
+});
