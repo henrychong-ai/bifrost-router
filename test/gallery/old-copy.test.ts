@@ -3,6 +3,7 @@
  * link that was taken off its gallery page: the gallery row knows the newer save.
  */
 import { env } from 'cloudflare:test';
+import { GALLERY_MARK_OFF_NOTE } from '@bifrost/shared';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import { compareGalleries } from '../../src/gallery/compare';
 import { SETTLED_AFTER_MS } from '../../src/gallery/store';
@@ -85,6 +86,40 @@ describe('a link taken off its page, while KV still answers with the marked copy
     expect(await listedPaths()).toEqual([]);
   });
 
+  const isPrivate = { target: 'https://dash.your-tailnet.ts.net/pack' };
+  it.each<[string, object, object]>([
+    ['disabled', { enabled: false }, { enabled: true }],
+    ['pointed at a private site', isPrivate, { target: 'https://forms.example.com/public' }],
+  ])('once it is %s, the mark of that copy is off, and stays off', async (_label, off, on) => {
+    const answer = await update('/onboarding', off, kvWith(marked));
+    expect(answer).toMatchObject({
+      status: 200,
+      body: { data: { showInGallery: false, galleryNote: GALLERY_MARK_OFF_NOTE } },
+    });
+    // The second step, on the link as it is stored now
+    expect((await update('/onboarding', on)).status).toBe(200);
+    expect(await stored()).toMatchObject({ showInGallery: false, galleryTitle: 'Onboarding pack' });
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it('moved while that copy is disabled, and then enabled, it stays off', async () => {
+    const copy = { ...marked, enabled: false };
+    const moved = await call('POST', move, undefined, kvWith(copy));
+    expect(moved).toMatchObject({
+      status: 200,
+      body: { data: { showInGallery: false, galleryNote: GALLERY_MARK_OFF_NOTE } },
+    });
+    expect((await update('/start', { enabled: true })).status).toBe(200);
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it('sent back whole and disabled, much later, it does not bring the mark along', async () => {
+    const version = (await rowOf('/onboarding'))?.version ?? 0;
+    vi.spyOn(Date, 'now').mockReturnValue(version + SETTLED_AFTER_MS * 6);
+    expect((await update('/onboarding', { ...marked, enabled: false })).status).toBe(200);
+    expect(await stored()).toMatchObject({ enabled: false, showInGallery: false });
+  });
+
   it('a link read before, sent back whole at any time later, does not bring it back', async () => {
     const row = await rowOf('/onboarding');
     vi.spyOn(Date, 'now').mockReturnValue((row?.version ?? 0) + SETTLED_AFTER_MS * 6);
@@ -105,7 +140,7 @@ describe('a link taken off its page, while KV still answers with the marked copy
 
   it.each([
     ['cannot be read', () => brokenDb],
-    ['never answers', () => hangingOn('select "version" from "gallery_links"')],
+    ['never answers', () => hangingOn('select "version"')],
   ])('while the list %s the edit goes through, with one line in the log', async (_label, db) => {
     const options = kvWith(marked);
     const answer = await update(
@@ -136,6 +171,25 @@ describe('an edit that is never refused for it', () => {
   it('a link read a while ago and sent back whole, while it is on the page', async () => {
     await update('/onboarding', { galleryTitle: 'Newer' });
     expect((await update('/onboarding', marked)).status).toBe(200);
+  });
+
+  it('disabling a link keeps its mark while the newer save has it on the page', async () => {
+    await update('/onboarding', { galleryTitle: 'Newer' });
+    const off = await update('/onboarding', { enabled: false }, kvWith(marked));
+    expect(off).toMatchObject({ status: 200, body: { data: { showInGallery: true } } });
+    expect(off.body.data).not.toHaveProperty('galleryNote');
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it('a link restored straight into KV, read, marked, and sent back whole', async () => {
+    // Older than the row of the link that was listed there since
+    const restored = { ...marked, showInGallery: false, updatedAt: 1 };
+    await env.ROUTES.put(KEY, JSON.stringify(restored));
+    const version = (await rowOf('/onboarding'))?.version ?? 0;
+    vi.spyOn(Date, 'now').mockReturnValue(version + SETTLED_AFTER_MS + 1);
+    const whole = { ...restored, showInGallery: true };
+    expect((await update('/onboarding', whole)).status).toBe(200);
+    expect(await listedPaths()).toEqual(['/onboarding']);
   });
 
   it('a link made or seeded where another was taken off', async () => {

@@ -7,6 +7,7 @@ import {
   GALLERY_ERRORS,
   GALLERY_FULL_NOTE,
   GALLERY_IGNORED_NOTE,
+  GALLERY_MARK_OFF_NOTE,
   GALLERY_UNREADY_NOTE,
   type GalleryRuleInput,
   galleryRuleError,
@@ -81,31 +82,44 @@ export const ignoredMarkNote = (
     ? { galleryNote: GALLERY_IGNORED_NOTE }
     : {};
 
+/** What the answer says when an edit was saved without the mark of an old copy. */
+export const markOffNote = (isMarkOld: boolean): { galleryNote?: string } =>
+  isMarkOld ? { galleryNote: GALLERY_MARK_OFF_NOTE } : {};
+
 /**
- * Refuse an edit or move with 409 `ROUTE_SOURCE_CHANGED` when its result would be on
- * the gallery page and it was built on an old copy of the link (`buildsOnOldCopy`):
- * `before` is the stored copy that was read, at `path`, and `sent` the body, which
- * holds a save time when a link that was read is sent back whole. One that leaves the
- * link off the page always goes through, and an unmarked link asks nothing.
+ * An edit or move built on an old copy of a marked link (`buildsOnOldCopy`): `before` is
+ * the stored copy that was read, at `path`, and `sent` the body, which holds a save time
+ * when a link that was read is sent back whole.
+ *
+ * - Its result would be on the gallery page: refused with 409 `ROUTE_SOURCE_CHANGED`.
+ * - Its result is off the page: it always goes through, because taking a link off can be
+ *   urgent. When a newer save took the link off, the mark is that of the old copy, and
+ *   would list the link at its next edit: the answer is true, and it is saved without it.
+ *
+ * An unmarked result asks nothing.
  */
-export async function refuseOldCopy(
+export async function isMarkOfOldCopy(
   c: Context<AppEnv>,
   domain: string,
   path: string,
   before: KVRouteConfig,
   after: KVRouteConfig,
   sent: unknown,
-): Promise<void> {
-  if (listableEntry(c.env, domain, normalizePath(after.path), after) === null) return;
+): Promise<boolean> {
+  if (after.showInGallery !== true) return false;
   const sentAt = isRecord(sent) ? sent['updatedAt'] : undefined;
-  const isOld = await buildsOnOldCopy(
+  const newerSave = await buildsOnOldCopy(
     c.env,
     domain,
     normalizePath(path),
     before,
     typeof sentAt === 'number' ? sentAt : undefined,
   );
-  if (isOld) throw new RouteSourceChangedError(ROUTE_COPY_TOO_OLD_MESSAGE);
+  if (!newerSave) return false;
+  if (listableEntry(c.env, domain, normalizePath(after.path), after) !== null) {
+    throw new RouteSourceChangedError(ROUTE_COPY_TOO_OLD_MESSAGE);
+  }
+  return newerSave === 'off';
 }
 
 /** Keep `work` running when the caller has gone; without a context (tests) it just runs. */

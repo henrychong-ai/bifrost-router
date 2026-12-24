@@ -125,6 +125,10 @@ export const GALLERY_UNREADY_NOTE =
 export const GALLERY_IGNORED_NOTE =
   'The change is saved. This domain has no link gallery, so the mark for the gallery does nothing here.';
 
+/** Said when an edit built on an old copy of a link was saved without that copy's mark. */
+export const GALLERY_MARK_OFF_NOTE =
+  'The change is saved. This link was taken off its gallery page a moment ago, so its mark for the gallery is off now. Set it again if you want the link on the page.';
+
 /** The route fields the gallery rules examine. */
 export interface GalleryRuleInput {
   type?: string | undefined;

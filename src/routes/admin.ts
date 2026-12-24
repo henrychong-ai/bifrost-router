@@ -112,7 +112,8 @@ import {
   galleryFullRefusal,
   galleryRefusal,
   ignoredMarkNote,
-  refuseOldCopy,
+  isMarkOfOldCopy,
+  markOffNote,
   settleGallery,
 } from './route-gallery';
 import {
@@ -828,7 +829,9 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     });
     if (refusal) return c.json({ success: false, error: refusal }, 400);
   }
-  await refuseOldCopy(c, domain, path, beforeRoute, effectiveRoute, sent);
+  const isMarkOld = await isMarkOfOldCopy(c, domain, path, beforeRoute, effectiveRoute, sent);
+  const markOff = isMarkOld ? { showInGallery: false } : {};
+  Object.assign(effectiveRoute, markOff);
 
   // Credential-shaped target guard — on the EFFECTIVE post-update route, so a
   // patch that leaves a credential target in place, or a re-enable of a stored
@@ -871,7 +874,7 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     c.env.ROUTES,
     domain,
     path,
-    { ...result.data, ...imageSize },
+    { ...result.data, ...imageSize, ...markOff },
     beforeRoute,
     async written => {
       gallery.unlistLater = await beforeRouteWrite(
@@ -946,7 +949,12 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
 
   return c.json({
     success: true,
-    data: { ...route, ...noted, ...ignoredMarkNote(c, domain, result.data) },
+    data: {
+      ...route,
+      ...noted,
+      ...ignoredMarkNote(c, domain, result.data),
+      ...markOffNote(isMarkOld),
+    },
   });
 });
 
@@ -1620,7 +1628,10 @@ adminRoutes.post(
       });
       if (refusal) return c.json({ success: false, error: refusal }, 400);
     }
-    await refuseOldCopy(c, domain, oldPath, source, effectiveRoute, sent);
+    // Not part of the patch: the move of an old copy without changes stays one
+    const isMarkOld = await isMarkOfOldCopy(c, domain, oldPath, source, effectiveRoute, sent);
+    const markOff = isMarkOld ? { showInGallery: false } : {};
+    Object.assign(effectiveRoute, markOff);
 
     let credentialParams: string[] = [];
     if (patch) {
@@ -1660,7 +1671,7 @@ adminRoutes.post(
     try {
       const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, {
         source,
-        patch,
+        patch: isMarkOld ? { ...patch, ...markOff } : patch,
         beforeWrite: async written => {
           gallery.unlistLater = await beforeRouteWrite(
             c.env,
@@ -1720,7 +1731,12 @@ adminRoutes.post(
 
       return c.json({
         success: true,
-        data: { ...route, ...noted, ...ignoredMarkNote(c, domain, patch) },
+        data: {
+          ...route,
+          ...noted,
+          ...ignoredMarkNote(c, domain, patch),
+          ...markOffNote(isMarkOld),
+        },
         message: `Route migrated from ${oldPath} to ${newPath}`,
       });
     } catch (error) {

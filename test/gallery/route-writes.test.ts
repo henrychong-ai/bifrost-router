@@ -477,11 +477,17 @@ describe('taking a link off', () => {
     let failed = false;
     const recovering = new Proxy(env.DB, {
       get(target, property) {
-        if (property === 'prepare' && !failed) {
-          failed = true;
-          throw new Error('D1_ERROR: unavailable');
-        }
         const value = Reflect.get(target, property) as unknown;
+        if (property === 'prepare') {
+          return (sql: string) => {
+            // The first write to the list; the look before it is a read
+            if (!failed && !sql.startsWith('select')) {
+              failed = true;
+              throw new Error('D1_ERROR: unavailable');
+            }
+            return target.prepare(sql);
+          };
+        }
         return typeof value === 'function' ? value.bind(target) : value;
       },
     });

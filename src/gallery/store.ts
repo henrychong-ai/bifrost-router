@@ -426,14 +426,17 @@ export const mayBeOldCopy = (row: Pick<GalleryRow, 'version'>, saved: number, no
   saved < row.version && row.version >= now - SETTLED_AFTER_MS;
 
 /**
- * Whether an edit or move that leaves a link on the page was built on an old copy of
- * it: the gallery row at `path` reflects a newer save than the stored copy `before`
- * that was read. Such an edit would put back what that save took off, or undo it. The
- * row counts for as long as a KV copy can be old ({@link mayBeOldCopy}).
+ * Whether an edit or move of a marked link was built on an old copy of it: the gallery
+ * row at `path` reflects a newer save than the stored copy `before` that was read. Such
+ * an edit would put back what that save took off, or undo it. The answer is where the
+ * link was after that save, on the page (`on`, also while it waits for room) or `off` it;
+ * null: not an old copy. The row counts for as long as a KV copy can be old
+ * ({@link mayBeOldCopy}).
  *
  * `sentAt`: the save time of a link that was read earlier and is sent back whole. It
  * may be of any age, so it is held against the row where it would bring a link back
- * that is not on the page now.
+ * that is not on the page now, and only when the stored copy is newer than it: a copy
+ * that is the stored one, such as a restored link, is not old.
  *
  * When the list cannot be read the edit goes through, with one log line: a save never
  * waits for the gallery.
@@ -444,25 +447,31 @@ export async function buildsOnOldCopy(
   path: string,
   before: KVRouteConfig,
   sentAt?: number,
-): Promise<boolean> {
-  if (!isGalleryDomain(domain)) return false;
+): Promise<'on' | 'off' | null> {
+  if (!isGalleryDomain(domain)) return null;
   try {
     const rows = await withinTime(LIST_WRITE_LIMIT_MS, () =>
       createDb(env.DB)
-        .select({ version: galleryLinks.version })
+        .select({
+          version: galleryLinks.version,
+          listed: galleryLinks.listed,
+          waiting: galleryLinks.waiting,
+        })
         .from(galleryLinks)
         .where(and(eq(galleryLinks.domain, domain), eq(galleryLinks.path, path))),
     );
     const row = rows[0];
-    if (!row) return false;
+    if (!row) return null;
+    const saved = before.updatedAt ?? 0;
     const comesBack = listableEntry(env, domain, path, before) === null;
-    return (
-      mayBeOldCopy(row, before.updatedAt ?? 0, Date.now()) ||
-      (comesBack && sentAt !== undefined && sentAt < row.version)
-    );
+    const isOld =
+      mayBeOldCopy(row, saved, Date.now()) ||
+      (comesBack && sentAt !== undefined && sentAt < saved && sentAt < row.version);
+    if (!isOld) return null;
+    return row.listed || row.waiting ? 'on' : 'off';
   } catch (error) {
     if (!isBeforeMigration(error)) logGalleryFailure('gallery-age-unread', domain, error);
-    return false;
+    return null;
   }
 }
 

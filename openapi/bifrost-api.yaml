@@ -2805,7 +2805,8 @@ components:
           type: string
           description: >-
             Only in the answer to a change: it is saved, and the gallery page
-            follows later, has no room, or does not exist on this domain.
+            follows later, has no room, or does not exist on this domain; or the
+            mark of an old copy was switched off.
         previewMode:
           type: string
           description: '`none`: no link-preview card'
