@@ -6,18 +6,21 @@ import {
   PREVIEW_VIDEO_DIMENSION_MAX,
   previewImageBuckets,
 } from '@bifrost/shared';
+import { AutomaticPictureControl, LeavePictureOut } from '@/components/automatic-picture';
 import { FieldHint } from '@/components/field-hint';
 import { LinkPreviewCard } from '@/components/link-preview-card';
-import { PreviewImageMaker, type PreviewMakerFile } from '@/components/preview-image-maker';
+import { PreviewImageMaker } from '@/components/preview-image-maker';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
+import type { PictureProgress } from '@/hooks/use-automatic-picture';
 import type { LivePreviewCard } from '@/lib/live-preview-card';
 import {
   previewBackgroundFor,
   previewMakerAvailable,
   previewUploadBuckets,
 } from '@/lib/preview-image';
+import type { PreviewMakerFile } from '@/lib/preview-image-source';
 import type { PreviewFieldErrors, RouteFormValues } from '@/lib/route-patch';
 
 /** The form fields this section edits. */
@@ -54,7 +57,8 @@ export type LinkPreviewFieldValues = Pick<
  * read of the stored type has answered (`maker.checking`) both wait;
  * `maker.onUploadingChange`
  * reports an upload in flight, so the form holds saving until the image
- * fields are filled.
+ * fields are filled. `picture` is the picture of the link's file, on a domain
+ * that shows them (`AUTOMATIC_PICTURE_DOMAINS`); absent says nothing of one.
  */
 export function LinkPreviewFields({
   values,
@@ -64,6 +68,7 @@ export function LinkPreviewFields({
   fileIsImage = false,
   automatic = false,
   card,
+  picture,
   disabled = false,
 }: {
   values: LinkPreviewFieldValues;
@@ -85,6 +90,16 @@ export function LinkPreviewFields({
   automatic?: boolean;
   /** The live card; absent shows none. */
   card?: LivePreviewCard;
+  picture?:
+    | {
+        progress: PictureProgress | null;
+        /** The link has one, and whether it is of the file as it is now. */
+        stored: boolean;
+        fits: boolean | undefined;
+        onAsk: () => void;
+        onLeaveOut: () => void;
+      }
+    | undefined;
   disabled?: boolean;
 }): React.ReactElement {
   const buckets: readonly string[] = previewImageBuckets();
@@ -332,7 +347,15 @@ export function LinkPreviewFields({
         </>
       )}
 
-      {card && <LinkPreviewCard decision={card} />}
+      {card && (
+        <LinkPreviewCard
+          decision={card}
+          pictureAction={
+            picture && <LeavePictureOut onClick={picture.onLeaveOut} disabled={disabled} />
+          }
+        />
+      )}
+      {picture && <AutomaticPictureControl {...picture} disabled={disabled} />}
     </section>
   );
 }

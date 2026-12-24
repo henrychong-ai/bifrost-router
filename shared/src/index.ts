@@ -17,6 +17,17 @@ export {
   automaticPreview,
   mayHaveAutomaticCard,
 } from './automatic-card.js';
+// The picture of a file on its link's card, off by default
+export {
+  AUTOMATIC_PICTURE_DOMAINS,
+  automaticPictureKey,
+  automaticPicturePrefix,
+  automaticPicturesOn,
+  hasCardForPicture,
+  isPictureNamed,
+  linkCardPreview,
+  storedAutomaticPicture,
+} from './automatic-picture.js';
 export {
   automaticTitle,
   KNOWN_WORDS,
@@ -203,9 +214,11 @@ export {
 // the write-time rules, the card decision and the operator maps (site names,
 // default images), shipped empty.
 export {
+  AUTOMATIC_PICTURE_FOLDER,
   bucketCustomDomainUrl,
   dropOrphanPreviewImageSize,
   hasPreviewFields,
+  isAutomaticPictureKey,
   isCardEligibleFile,
   isPreviewImageBucket,
   isServableImageRef,

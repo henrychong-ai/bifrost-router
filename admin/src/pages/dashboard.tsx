@@ -20,6 +20,7 @@ import {
 import { type ComponentType, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router';
 import { BackupHealthWidget } from '@/components/backup-health-widget';
+import { PicturesLeftWarning } from '@/components/pictures-left-warning';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -561,6 +562,8 @@ export function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      <PicturesLeftWarning />
 
       <Card className="border-blue-200 bg-blue-50/30">
         <CardContent className="pt-6">

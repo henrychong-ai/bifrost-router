@@ -3,6 +3,7 @@ import {
   ExistingRoutePathSchema,
   GALLERY_ERRORS,
   type InvalidRouteRow,
+  isAutomaticPictureKey,
   isGalleryDomain,
   isWildcardRoutePath,
   NewRoutePathSchema,
@@ -32,7 +33,11 @@ import {
 import { CHANGELOG_MARKDOWN } from '../generated/changelog-text';
 import { normalizePath } from '../kv/lookup';
 import { normalizeNewGallery, patchAppliesGalleryRules } from '../kv/route-gallery';
-import { normalizeNewPreview, patchAppliesPreviewRules } from '../kv/route-preview';
+import {
+  normalizeNewPreview,
+  patchAppliesPreviewRules,
+  withoutLostPicture,
+} from '../kv/route-preview';
 import {
   applyRoutePatch,
   assertRouteKeyFits,
@@ -93,6 +98,7 @@ import { describeOpenGraphFailure, parseOpenGraph } from '../utils/og-parser';
 import { withinTime } from '../utils/time-limit';
 import { writeBodyLimit } from '../utils/write-body-limit';
 import { analyticsRoutes } from './analytics';
+import { schedulePictureCheck } from './automatic-pictures';
 import { feedbackRoutes } from './feedback';
 import { galleryRoutes } from './gallery';
 import { qrRoutes } from './qr';
@@ -105,7 +111,9 @@ import {
 import { galleryFullRefusal, galleryRefusal, settleGallery } from './route-gallery';
 import {
   isPreviewImageRefusal,
+  PREVIEW_IMAGE_NOT_FOUND,
   patchTouchesPreviewImage,
+  previewImageForWrite,
   previewImageSizeForWrite,
 } from './route-preview-image';
 import { storageRoutes } from './storage';
@@ -668,7 +676,13 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
 
   // The preview image (v1.48.0): read from its bucket, a JPEG or PNG within
   // the size limit; its pixel size is stored, never a client's
-  const imageSize = await previewImageSizeForWrite(c.env, input, true);
+  const imageSize = await previewImageForWrite(
+    c.env,
+    domain,
+    { ...input, path: normalizePath(input.path) } as KVRouteConfig,
+    true,
+    null,
+  );
   if (isPreviewImageRefusal(imageSize)) {
     return c.json({ success: false, error: imageSize.error }, 400);
   }
@@ -822,10 +836,12 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   }
 
   // A patch that names the preview image has it measured again (v1.48.0)
-  const imageSize = await previewImageSizeForWrite(
+  const imageSize = await previewImageForWrite(
     c.env,
+    domain,
     effectiveRoute,
     patchTouchesPreviewImage(result.data),
+    beforeRoute,
   );
   if (isPreviewImageRefusal(imageSize)) {
     return c.json({ success: false, error: imageSize.error }, 400);
@@ -904,6 +920,8 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   } catch {
     // executionCtx not available (e.g., in tests) - skip audit logging
   }
+
+  schedulePictureCheck(c, beforeRoute, route, [[domain, route.path]]);
 
   // Covers toggle and retarget. The BEFORE type matters too: repointing an r2
   // route at a redirect leaves the cached file body serving from the edge under
@@ -1063,6 +1081,10 @@ adminRoutes.delete(
       );
     } catch {
       // executionCtx not available (e.g., in tests) - skip audit logging
+    }
+
+    if (deleted.status === 'ok') {
+      schedulePictureCheck(c, deleted.value, null, [[domain, normalizedDeletePath]]);
     }
 
     // The route is gone from KV but the edge still serves the file it pointed
@@ -1314,6 +1336,15 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     const prepared = toWrite.map(route => {
       const id = seedImageId(route);
       const size = id ? measured.get(id) : undefined;
+      // A picture the dashboard made is gone with its file, or was never copied to this
+      // environment: the link comes without it
+      if (
+        isPreviewImageRefusal(size) &&
+        size.error === PREVIEW_IMAGE_NOT_FOUND &&
+        isAutomaticPictureKey(route.previewImageKey)
+      ) {
+        return { ...route, previewImageBucket: undefined, previewImageKey: undefined };
+      }
       if (isPreviewImageRefusal(size)) {
         imageRefusals.push(seedEntryRefusal(route.path, size.error));
         return route;
@@ -1553,10 +1584,11 @@ adminRoutes.post(
     // anything moves: when the patch touches the preview or the type, as an
     // update checks them, and on every move to a wildcard path, where no
     // preview may be (a route with no preview passes)
-    const effectiveRoute = {
-      ...applyRoutePatch(source, patch ?? {}),
-      path: normalizePath(newPath),
-    };
+    const moved = { ...applyRoutePatch(source, patch ?? {}), path: normalizePath(newPath) };
+    // A picture of the file the link brings along goes where it can have no card;
+    // one that this patch names is judged below
+    const effectiveRoute =
+      moved.previewImageKey === source.previewImageKey ? withoutLostPicture(domain, moved) : moved;
     if ((patch && patchAppliesPreviewRules(patch)) || isWildcardRoutePath(effectiveRoute.path)) {
       const previewRefusal = previewRuleError(effectiveRoute);
       if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
@@ -1582,10 +1614,12 @@ adminRoutes.post(
         );
       }
       // Changes that name the preview image have it measured (v1.48.0)
-      const imageSize = await previewImageSizeForWrite(
+      const imageSize = await previewImageForWrite(
         c.env,
+        domain,
         effectiveRoute,
         patchTouchesPreviewImage(patch),
+        source,
       );
       if (isPreviewImageRefusal(imageSize)) {
         return c.json({ success: false, error: imageSize.error }, 400);
@@ -1645,6 +1679,11 @@ adminRoutes.post(
       } catch {
         /* skip in tests */
       }
+
+      schedulePictureCheck(c, source, route, [
+        [domain, normalizePath(oldPath)],
+        [domain, route.path],
+      ]);
 
       // BOTH paths: the old URL now 404s but still serves cached bytes (when the
       // route served r2 before the move or after it), and the new URL may hold a
@@ -1933,6 +1972,11 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
     } catch {
       // executionCtx not available in tests
     }
+
+    schedulePictureCheck(c, existingForTransfer, route, [
+      [fromDomain, normalizePath(path)],
+      [toDomain, route.path],
+    ]);
 
     // BOTH domains: the source URL now 404s but still serves cached bytes, and
     // the destination URL may hold a cached 404 from before the transfer.

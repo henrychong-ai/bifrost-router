@@ -5,6 +5,7 @@ import {
   automaticPreview,
   getContentTypeFromKey,
   isCardEligibleFile,
+  linkCardPreview,
   mayHaveAutomaticCard,
   type ServablePreview,
 } from '@bifrost/shared';
@@ -13,7 +14,11 @@ import type { AppEnv, Bindings, KVRouteConfig } from '../types';
 import { BUCKET_BINDINGS, isValidR2Bucket } from '../types';
 import { isR2InvalidRange, parseByteRange } from '../utils/byte-range';
 import { errorName } from '../utils/error-name';
-import { buildLinkPreviewDocument, routeServablePreview } from '../utils/link-preview';
+import {
+  buildLinkPreviewDocument,
+  fittingPicture,
+  routeServablePreview,
+} from '../utils/link-preview';
 import { renderLinkPreviewHtml } from '../utils/link-preview-html';
 import { validateR2Key } from '../utils/path-validation';
 import { detectPreviewFetcher } from '../utils/preview-fetcher';
@@ -805,13 +810,16 @@ async function linkPreviewResponse(
   const contentType =
     object.httpMetadata?.contentType || getContentTypeFromKey(key) || 'application/octet-stream';
   if (!isCardEligibleFile(route, contentType)) return 'file';
-  const automatic = written ? null : automaticPreview(route, requestUrl.hostname, contentType);
-  if (automatic && appShowsFile(platform, automatic.kind, route.path)) return 'file';
-  const servable = written ?? automatic;
-  if (!servable) return 'file';
+  const host = requestUrl.hostname;
+  const kind = written ? null : automaticPreview(route, host, contentType)?.kind;
+  if (!written && (!kind || appShowsFile(platform, kind, route.path))) return 'file';
+  // The picture of the file, only while it is one of these very bytes
+  const picture = await fittingPicture(c.env, route, host, object.etag);
+  const shown = linkCardPreview(route, written, host, contentType, picture);
+  if (!shown) return 'file';
   const preview = buildLinkPreviewDocument(
-    servable,
-    automatic ? null : (route.bucket ?? 'files'),
+    shown.preview,
+    shown.automatic ? null : (route.bucket ?? 'files'),
     requestUrl,
     key,
     contentType,
@@ -826,7 +834,8 @@ async function linkPreviewResponse(
       message: 'R2 link preview',
       ...logFields,
       platform,
-      ...(automatic && { automatic: true }),
+      ...(shown.automatic && { automatic: true }),
+      ...(picture && { picture: true }),
     }),
   );
   // A HEAD gets the same headers; the runtime sends no body for it

@@ -9,7 +9,12 @@
  *   field, and an empty image bucket or key drops the whole image (both
  *   fields and the measured size).
  * - Clearing the title clears EVERY preview field, but not `previewMode`,
- *   which an empty value of its own clears. A title written without a mode
+ *   which an empty value of its own clears, nor a picture of the link's file
+ *   that the same patch names: that one needs no title.
+ * - A picture the dashboard made (`shared/src/automatic-picture.ts`) is of the
+ *   file the link had: with another file, type or mode it goes, and where the link
+ *   has no card to put it on.
+ *   A title written without a mode
  *   clears a stored one: who writes a card wants it shown, also a client that
  *   cannot send the mode.
  * - The image's pixel size is server-derived: the handler reads it from the
@@ -20,6 +25,8 @@
 
 import {
   dropOrphanPreviewImageSize,
+  hasCardForPicture,
+  isAutomaticPictureKey,
   PREVIEW_FIELDS,
   sanitizePreviewDescription,
   sanitizePreviewTitle,
@@ -86,33 +93,64 @@ export function normalizeNewPreview<T extends object>(input: T): T {
 }
 
 /**
- * Apply the preview fields of `updates` to `merged` (the stored record with
+ * The record a link on `domain` is stored with: without a picture of its file where
+ * the link has no card to put it on. Every write of a link ends here.
+ */
+export function withoutLostPicture(domain: string, route: KVRouteConfig): KVRouteConfig {
+  if (!isAutomaticPictureKey(route.previewImageKey) || hasCardForPicture(route, domain)) {
+    return route;
+  }
+  const record = { ...route };
+  clearImage(record);
+  return record;
+}
+
+/** The file a link leads to, by what names it. */
+const fileOf = ({ type, target, bucket = 'files' }: KVRouteConfig) =>
+  JSON.stringify([type, target, bucket]);
+
+/**
+ * Apply the preview fields of `updates` to `merged` (the stored record `before` with
  * the patch already spread over it), in place. Only a field the patch names
  * is touched; an untouched image keeps its stored size.
  */
-export function applyPreviewPatch(merged: KVRouteConfig, updates: PreviewWriteFields): void {
+export function applyPreviewPatch(
+  merged: KVRouteConfig,
+  updates: PreviewWriteFields,
+  before: KVRouteConfig,
+): void {
   const record = merged as unknown as Mutable;
   const names = (field: keyof PreviewWriteFields) => updates[field] !== undefined;
+  const imageTouched = names('previewImageBucket') || names('previewImageKey');
 
   // Before the title, whose clearing ends this
   if (updates.previewMode === '') delete record['previewMode'];
+  if (
+    !imageTouched &&
+    isAutomaticPictureKey(record['previewImageKey']) &&
+    (updates.previewMode || fileOf(merged) !== fileOf(before))
+  ) {
+    clearImage(record);
+  }
 
-  if (names('previewTitle')) {
-    const title = sanitizePreviewTitle(updates.previewTitle);
-    if (title === null) {
-      // Clearing the title clears every preview field
-      for (const field of PREVIEW_FIELDS) delete record[field];
-      return;
+  const title = names('previewTitle') ? sanitizePreviewTitle(updates.previewTitle) : undefined;
+  if (title === null) {
+    // Clearing the title clears every preview field, but a picture of the file
+    // that this patch names
+    const keepsImage = isAutomaticPictureKey(updates.previewImageKey);
+    for (const field of PREVIEW_FIELDS) {
+      if (!(keepsImage && field.startsWith('previewImage'))) delete record[field];
     }
+    if (!keepsImage) return;
+  } else if (title !== undefined) {
     record['previewTitle'] = title;
     if (!names('previewMode')) delete record['previewMode'];
   }
-  if (names('previewDescription')) {
+  if (title !== null && names('previewDescription')) {
     const description = sanitizePreviewDescription(updates.previewDescription);
     if (description === null) delete record['previewDescription'];
     else record['previewDescription'] = description;
   }
-  const imageTouched = names('previewImageBucket') || names('previewImageKey');
   // An explicitly empty bucket OR key clears the whole image: both reference
   // fields and both measured sizes
   if (updates.previewImageBucket === '' || updates.previewImageKey === '') clearImage(record);

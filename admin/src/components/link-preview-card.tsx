@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { useDebounce } from '@/hooks/use-debounce';
+import { PICTURE_OF, PICTURE_SEEN_BY } from '@/lib/automatic-picture-text';
 import type { LivePreviewCard } from '@/lib/live-preview-card';
 
 /** How long an image address must stay unchanged before the card loads it. */
@@ -50,7 +51,14 @@ function CardImage({ url, alt }: { url: string; alt: string }): React.ReactEleme
  * Presentational: a labelled region, with the image's alternative text equal
  * to the title, as the served card has.
  */
-export function LinkPreviewCard({ decision }: { decision: LivePreviewCard }): React.ReactElement {
+export function LinkPreviewCard({
+  decision,
+  pictureAction,
+}: {
+  decision: LivePreviewCard;
+  /** Shown directly under the picture of the file, where the card has one. */
+  pictureAction?: React.ReactNode;
+}): React.ReactElement {
   // The image loads once its address has settled, so typing a key sends no
   // request per keystroke; until then the frame stays empty
   const imageUrl = decision.send ? decision.card.image?.url : undefined;
@@ -83,6 +91,9 @@ export function LinkPreviewCard({ decision }: { decision: LivePreviewCard }): Re
                 className="aspect-1200/630 w-full border-b border-charcoal-200 bg-charcoal-100"
               />
             ))}
+          {decision.picture && pictureAction && (
+            <div className="border-b border-charcoal-200 p-2.5">{pictureAction}</div>
+          )}
           <div className="min-w-0 space-y-0.5 p-2.5">
             {decision.card.siteName && (
               <p className="font-inter text-tiny text-charcoal-500 uppercase">
@@ -101,6 +112,11 @@ export function LinkPreviewCard({ decision }: { decision: LivePreviewCard }): Re
               <p className="font-inter text-tiny text-muted-foreground">
                 Automatic: the title is read from the link's address. Enter a title above to write
                 your own. {SHOWN_BY_APPS[decision.automatic]}
+              </p>
+            )}
+            {decision.picture && (
+              <p className="font-inter text-tiny text-muted-foreground">
+                The picture is {PICTURE_OF[decision.picture]}. {PICTURE_SEEN_BY}
               </p>
             )}
             {decision.imageCheckedOnSave && (

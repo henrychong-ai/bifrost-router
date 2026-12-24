@@ -20,6 +20,7 @@ import { summary } from './dashboard-summary.fixture';
 const mockUseAnalyticsSummary = vi.hoisted(() => vi.fn<(params: unknown) => unknown>());
 vi.mock('@/hooks', () => ({ useAnalyticsSummary: mockUseAnalyticsSummary }));
 vi.mock('@/components/backup-health-widget', () => ({ BackupHealthWidget: () => null }));
+vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
 
 function mount() {
   const container = document.createElement('div');

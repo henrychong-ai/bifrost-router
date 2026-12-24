@@ -51,10 +51,10 @@ function formatGalleryDetails(route: Route): string[] {
 /** The link-preview lines of a route's details (v1.48.0), empty when it has none. */
 function formatPreviewDetails(route: Route): string[] {
   const lines = route.previewMode ? [`Preview Mode: ${storedText(route.previewMode)}`] : [];
-  if (!route.previewTitle) return lines;
-  lines.push(`Preview Title: ${storedText(route.previewTitle)}`);
+  if (route.previewTitle) lines.push(`Preview Title: ${storedText(route.previewTitle)}`);
   if (route.previewDescription)
     lines.push(`Preview Description: ${storedText(route.previewDescription)}`);
+  // Also without a title: a picture of the link's file on an automatic card
   if (route.previewImageBucket && route.previewImageKey) {
     const size =
       route.previewImageWidth && route.previewImageHeight

@@ -73,6 +73,7 @@ vi.mock('@/hooks', async () => {
     usedAsPreviewImage: () => false,
   };
 });
+vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
 vi.mock('sonner', () => ({
   toast: {
     success: vi.fn<(...args: unknown[]) => unknown>(),

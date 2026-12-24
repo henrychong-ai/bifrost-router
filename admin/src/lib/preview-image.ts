@@ -76,6 +76,13 @@ export const PREVIEW_MAKER_TEXT = {
     'The route target is not a file the storage API can read (a folder, or a name it refuses).',
   noPicture: 'The file has no picture to draw.',
   noCanvas: 'This browser cannot draw the image.',
+  // The picture of a link's file (`automatic-picture.ts`)
+  pdfTooLargeByItself:
+    'This PDF is larger than 25 MB, so no picture is made by itself. You can still make one with Create image from file.',
+  pageBlank: 'The first page of this PDF is empty, so it gives no picture.',
+  filmBlank:
+    'The start of this film shows no picture. Use Create image from file to choose a moment.',
+  pictureTimedOut: 'Making a picture of this file took too long.',
 } as const;
 
 /** One of the maker's fixed texts: only these compile where a text is shown. */
@@ -188,6 +195,32 @@ export function previewMakerAvailable(
 ): boolean {
   const subtle = scope.crypto?.subtle;
   return subtle !== undefined && subtle !== null;
+}
+
+/** How far from the ground, of 255, a pixel must be to be seen. */
+const BLANK_CONTRAST = 16;
+/** The share of such pixels under which a picture is blank. */
+const BLANK_SHARE = 0.0005;
+
+/**
+ * Whether the pixels (RGBA) show nothing: hardly any differ from the commonest
+ * brightness. A page needs about a line of text, however faint; a page number alone, or
+ * the noise of a black frame, is nothing.
+ */
+export function isBlankPicture(pixels: Uint8ClampedArray): boolean {
+  const counts = new Uint32Array(256);
+  for (let i = 0; i + 3 < pixels.length; i += 4) {
+    const [red, green, blue] = [pixels[i] ?? 0, pixels[i + 1] ?? 0, pixels[i + 2] ?? 0];
+    const brightness = Math.round(0.299 * red + 0.587 * green + 0.114 * blue);
+    counts[brightness] = (counts[brightness] ?? 0) + 1;
+  }
+  const ground = counts.indexOf(Math.max(...counts));
+  let [seen, all] = [0, 0];
+  counts.forEach((count, brightness) => {
+    all += count;
+    if (Math.abs(brightness - ground) >= BLANK_CONTRAST) seen += count;
+  });
+  return seen < all * BLANK_SHARE;
 }
 
 /** JPEG qualities tried in order until the image fits the limit. */

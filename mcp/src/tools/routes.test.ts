@@ -143,6 +143,14 @@ describe('Route tool handlers', () => {
       expect(result).toContain('Preview Video Size: 1920 x 1080');
     });
 
+    it('names a picture of the file on an automatic card, which has no title', async () => {
+      const { previewTitle: _title, previewDescription: _text, ...pictured } = previewRoute;
+      vi.mocked(mockClient.getRoute).mockResolvedValue(pictured);
+      const result = await getRoute(mockClient, { path: '/briefing', domain: 'links.example.com' });
+      expect(result).toContain('Preview Image: assets/previews/card.png (1200 x 630)');
+      expect(result).not.toContain('Preview Title');
+    });
+
     it('the choice of no card is sent by both tools, and shown', async () => {
       const plain = { ...previewRoute, previewTitle: undefined, previewMode: 'none' };
       vi.mocked(mockClient.createRoute).mockResolvedValue(plain);

@@ -14,6 +14,7 @@ import { PreviewMakerError, PREVIEW_MAKER_TEXT as TEXT } from './preview-image';
 import {
   canvasToJpeg,
   imagePreviewCanvas,
+  isBlankCanvas,
   paintPreviewCanvas,
   previewJpeg,
   videoPreviewCanvas,
@@ -243,6 +244,21 @@ describe('videoPreviewCanvas (v1.49.0)', () => {
     expect((await pending).at).toBe(landed);
   });
 
+  it('a moment can follow from the length of the film', async () => {
+    const moment = vi.fn<(length: number) => number>(length => length / 4);
+    const pending = videoPreviewCanvas(FILM_URL, moment, '#FAFAFA');
+    await vi.waitFor(() => expect(videos).toHaveLength(1));
+    const video = nth(0);
+    sized(video, { ...frame, duration: 40 });
+    const seekTo = vi.fn<(value: number) => void>();
+    Object.defineProperty(video, 'currentTime', { configurable: true, set: seekTo, get: () => 10 });
+    video.dispatchEvent(new Event('loadeddata'));
+    await vi.waitFor(() => expect(seekTo).toHaveBeenCalledWith(10));
+    video.dispatchEvent(new Event('seeked'));
+    expect((await pending).at).toBe(10);
+    expect(moment).toHaveBeenCalledWith(40);
+  });
+
   it('a position the browser cannot give keeps the moment asked for', async () => {
     const pending = videoPreviewCanvas(FILM_URL, 4, '#FAFAFA');
     await vi.waitFor(() => expect(videos).toHaveLength(1));
@@ -323,6 +339,21 @@ describe('videoPreviewCanvas (v1.49.0)', () => {
     const stopped = videoPreviewCanvas(FILM_URL, 0, '#FAFAFA', controller.signal);
     await expect(stopped).rejects.toThrow(TEXT.videoUnreadable);
     expect(videos).toHaveLength(2);
+  });
+});
+
+describe('what was drawn, judged without its background', () => {
+  it('reads only the drawn part of the canvas', () => {
+    const getImageData = vi.fn<() => { data: Uint8ClampedArray }>(() => ({
+      data: new Uint8ClampedArray(400).fill(5),
+    }));
+    Object.assign(context, { getImageData });
+    const source = document.createElement('canvas');
+    const canvas = paintPreviewCanvas({ source, width: 100, height: 200 }, '#FAFAFA');
+    expect(isBlankCanvas(canvas)).toBe(true);
+    expect(getImageData).toHaveBeenCalledWith(442, 0, 315, 630);
+    // Not painted here: not judged
+    expect(isBlankCanvas(document.createElement('canvas'))).toBe(false);
   });
 });
 

@@ -23,6 +23,7 @@ vi.mock('@/hooks', () => ({
   }),
 }));
 vi.mock('@/components/backup-health-widget', () => ({ BackupHealthWidget: () => null }));
+vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
 
 let root: Root | undefined;
 let container: HTMLDivElement | undefined;

@@ -45,6 +45,14 @@ import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
 import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
 import { validateR2Key } from '../utils/path-validation';
 import { writeBodyLimit } from '../utils/write-body-limit';
+import {
+  pictureFileChanged,
+  pictureStands,
+  picturesLeft,
+  pictureUpload,
+  refusePictureName,
+  schedulePictureRemoval,
+} from './automatic-pictures';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 import {
   auditWrite,
@@ -156,6 +164,13 @@ function objectExistsRefusal(key: string) {
 }
 
 // GET /buckets - List all R2 buckets
+// GET /pictures-left - Pictures of files that are gone, which could not be removed: the
+// removal runs after the answer to the write, so the dashboard asks here
+storageRoutes.get('/pictures-left', async c => {
+  const pictures = await readOrUnavailable(picturesLeft(c.env));
+  return c.json({ success: true, data: { pictures } });
+});
+
 storageRoutes.get('/buckets', async c => {
   return c.json({
     success: true,
@@ -645,6 +660,7 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
       'expectedVersion',
       'cacheControl',
       'contentDisposition',
+      'pictureOf',
     ],
     files: ['file'],
     flags: ['overwrite'],
@@ -709,6 +725,16 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
       });
     }
   }
+
+  // The picture the dashboard made of a file: only so can a key under
+  // `previews/auto/` be written, with no other field, and only while that file is
+  // there unchanged
+  const picture = await pictureUpload(bucket, bucketName, validation.sanitizedKey, {
+    pictureOf: body['pictureOf'],
+    file,
+    plain: Object.keys(body).every(name => ['file', 'key', 'pictureOf'].includes(name)),
+  });
+  if (picture === 'changed') return pictureFileChanged(c);
 
   const existing = existingAtRaw ?? (await bucket.head(validation.sanitizedKey));
   if (expectedVersion !== undefined && existing?.version !== expectedVersion) {
@@ -787,15 +813,34 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
     commentProvided || !existing
       ? await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey)
       : null;
+  const storing = bucket.put(validation.sanitizedKey, file.stream(), {
+    httpMetadata: { contentType, ...settingsToStore(sentSettings, replaced) },
+    onlyIf: replaced ? onlyOver(replaced) : createOnly(),
+  });
+  // A picture is looked at again once it is stored, also when storage reported a
+  // failure, and when the dialog that sent it was closed meanwhile; one that was
+  // there already is not this request's
+  const look = () => picture && pictureStands(c, bucket, validation.sanitizedKey, picture);
+  const looking = picture && storing.then(answer => answer && look(), look);
+  if (looking) {
+    try {
+      c.executionCtx.waitUntil(looking);
+    } catch {
+      // executionCtx not available (e.g., in tests)
+    }
+  }
+  const replacedFile = existing && {
+    bucket: bucketName,
+    key: existing.key,
+    etag: existing.etag,
+  };
   let uploaded: R2Object | null;
   try {
-    uploaded = await bucket.put(validation.sanitizedKey, file.stream(), {
-      httpMetadata: { contentType, ...settingsToStore(sentSettings, replaced) },
-      onlyIf: replaced ? onlyOver(replaced) : createOnly(),
-    });
+    uploaded = await storing;
   } catch (cause) {
     recordUpload({ size: file.size, unconfirmed: true });
     purge();
+    if (replacedFile) schedulePictureRemoval(c, replacedFile, { inDoubt: true });
     const about = [
       commentProvided &&
         commentsRaw.trim() &&
@@ -856,6 +901,16 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   // Replacing an object leaves the OLD bytes cached at every edge PoP under the
   // same URLs. A first upload has nothing cached to invalidate.
   if (existing) purge();
+  // The same bytes again keep their picture
+  if (replacedFile && replacedFile.etag !== uploaded.etag) schedulePictureRemoval(c, replacedFile);
+
+  const stands = await looking;
+  if (stands === 'taken-back') return pictureFileChanged(c);
+  if (stands === 'unknown') {
+    throw new HTTPException(503, {
+      message: 'It could not be confirmed that the picture still fits its file. Try again.',
+    });
+  }
 
   return c.json(
     {
@@ -957,6 +1012,11 @@ storageRoutes.delete(
     // The bytes are gone but every edge PoP still holds them. Purge the URLs that
     // served this key, or the object stays readable until max-age expires.
     purgeObjectCache(c, bucketName, validation.sanitizedKey, check.serving);
+    schedulePictureRemoval(
+      c,
+      { bucket: bucketName, key: existing.key, etag: existing.etag },
+      { inDoubt: failure !== null },
+    );
 
     if (failure) {
       return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'delete', failure.cause);
@@ -999,6 +1059,7 @@ storageRoutes.post('/:bucket/rename', knownRequest(), jsonWriteLimit, async c =>
   if (hasHiddenKeyCharacter(newKey)) {
     throw new HTTPException(400, { message: `Invalid newKey: ${HIDDEN_KEY_CHARACTER_MESSAGE}` });
   }
+  refusePictureName(bucketName, newValidation.sanitizedKey);
 
   const copySizeLimit = getR2CopySizeLimit(c.env);
   const headResult = await bucket.head(oldValidation.sanitizedKey);
@@ -1099,6 +1160,7 @@ storageRoutes.post('/:bucket/move', knownRequest(), jsonWriteLimit, async c => {
       message: `Invalid destinationKey: ${HIDDEN_KEY_CHARACTER_MESSAGE}`,
     });
   }
+  refusePictureName(destBucketName, destKeyValidation.sanitizedKey);
 
   const copySizeLimit = getR2CopySizeLimit(c.env);
   const headResult = await sourceBucket.head(keyValidation.sanitizedKey);
@@ -1159,6 +1221,8 @@ storageRoutes.put(
     if (!validation.valid) {
       throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
     }
+
+    refusePictureName(bucketName, validation.sanitizedKey);
 
     const { contentType, cacheControl, contentDisposition, expectedVersion } = await parseJsonBody(
       c,
@@ -1222,6 +1286,7 @@ storageRoutes.put(
       });
       purgeObjectCache(c, bucketName, validation.sanitizedKey);
     };
+    const written = { bucket: bucketName, key: original.key, etag: original.etag };
     let updated: R2Object | null;
     try {
       updated = await bucket.put(validation.sanitizedKey, original.body, {
@@ -1232,6 +1297,7 @@ storageRoutes.put(
     } catch (cause) {
       await release();
       recordUpdate({ unconfirmed: true });
+      schedulePictureRemoval(c, written, { inDoubt: true });
       return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'details update', cause);
     }
     if (!updated) {
@@ -1241,6 +1307,8 @@ storageRoutes.put(
     }
 
     recordUpdate({});
+    // As after a rename: written again, a file uploaded in parts has another ETag
+    if (updated.etag !== written.etag) schedulePictureRemoval(c, written);
 
     return c.json({
       success: true,

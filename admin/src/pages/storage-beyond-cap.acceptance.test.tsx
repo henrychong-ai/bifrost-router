@@ -36,6 +36,7 @@ vi.mock('@/hooks', () => ({
   useUpdateObjectMetadata: mutation,
   useUploadObject: mutation,
 }));
+vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn<() => void>(), error: vi.fn<() => void>() },
 }));

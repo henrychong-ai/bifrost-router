@@ -20,6 +20,8 @@
  */
 
 import {
+  hasCardForPicture,
+  isAutomaticPictureKey,
   isPreviewImageBucket,
   PREVIEW_DEFAULT_IMAGES,
   PREVIEW_IMAGE_DIMENSION_MAX,
@@ -34,9 +36,10 @@ import {
   type R2TargetRoute,
   scanRoutesByKey,
 } from '../kv/routes';
-import { type Bindings, BUCKET_BINDINGS, isValidR2Bucket } from '../types';
+import { type Bindings, BUCKET_BINDINGS, isValidR2Bucket, type KVRouteConfig } from '../types';
 import { type ImageReading, type ImageRefusalReason, readImage } from '../utils/image-size';
 import { validateR2Key } from '../utils/path-validation';
+import { linksShowingPicture } from './automatic-pictures';
 
 export const PREVIEW_IMAGE_KEY_INVALID = 'The preview image key is not a valid R2 key';
 export const PREVIEW_IMAGE_NOT_FOUND = 'The preview image was not found in its bucket';
@@ -45,6 +48,8 @@ export const PREVIEW_IMAGE_NOT_IMAGE = 'The preview image must be a JPEG or PNG 
 export const PREVIEW_IMAGE_TOO_MANY_PIXELS = `The preview image must be at most ${PREVIEW_IMAGE_DIMENSION_MAX.toLocaleString('en-GB')} pixels on each side`;
 export const PREVIEW_IMAGE_UNSUPPORTED_JPEG =
   'The preview image is a JPEG with an unsupported layout: save it as a standard baseline or progressive JPEG, or as a PNG';
+export const PREVIEW_PICTURE_NO_CARD =
+  'A picture of the file can only be put on a link that has a card, on a domain named in AUTOMATIC_PICTURE_DOMAINS';
 export const PREVIEW_IMAGE_UNAVAILABLE = 'The preview image bucket is not available';
 
 /** The answer to each reason the image reader gives. */
@@ -143,6 +148,33 @@ export async function previewImageSizeForWrite(
   return measurePreviewImage(env, effective.previewImageBucket, effective.previewImageKey);
 }
 
+/** What takes the image off a link, as a patch. */
+const NO_IMAGE = { previewImageBucket: '', previewImageKey: '' } as const;
+
+/**
+ * What a write of a link on `domain` stores for the image it names: its measured size,
+ * nothing to add, or the refusal ({@link previewImageSizeForWrite}). For a picture the
+ * dashboard made of the file there is more to it:
+ *
+ * - One the link did not name before (`before`) must be there, and the link must have a
+ *   card to put it on.
+ * - One it names already, sent back with the rest of the link, may have gone with its
+ *   file meanwhile. That never stands in the way of an edit: the link is saved without it.
+ */
+export async function previewImageForWrite(
+  env: Bindings,
+  domain: string,
+  effective: KVRouteConfig,
+  touched: boolean,
+  before: KVRouteConfig | null,
+): Promise<PreviewImageSize | PreviewImageRefusal | typeof NO_IMAGE | undefined> {
+  const size = await previewImageSizeForWrite(env, effective, touched);
+  if (!touched || !isAutomaticPictureKey(effective.previewImageKey)) return size;
+  const isNew = before?.previewImageKey !== effective.previewImageKey;
+  if (isPreviewImageRefusal(size)) return isNew ? size : NO_IMAGE;
+  return isNew && !hasCardForPicture(effective, domain) ? refuse(PREVIEW_PICTURE_NO_CARD) : size;
+}
+
 /** Whether a patch names the preview image (sets or clears its bucket or key). */
 export function patchTouchesPreviewImage(patch: {
   previewImageBucket?: string | undefined;
@@ -152,9 +184,7 @@ export function patchTouchesPreviewImage(patch: {
 }
 
 /** Whether `value` is a refusal rather than a size. */
-export function isPreviewImageRefusal(
-  value: PreviewImageSize | PreviewImageRefusal | undefined,
-): value is PreviewImageRefusal {
+export function isPreviewImageRefusal(value: object | undefined): value is PreviewImageRefusal {
   return value !== undefined && 'error' in value;
 }
 
@@ -324,9 +354,13 @@ export interface PreviewImageInUseRefusal {
  * bucket and the code only. Not in use: the routes serving the object, for
  * the cache purge (one scan per write). Call it after the key and existence
  * checks.
+ *
+ * A picture the dashboard made of a file is in use only while a link shows it,
+ * which is while it fits that link's file (`linksShowingPicture`): a link that
+ * goes on naming one of an earlier file does not keep it.
  */
 export async function checkPreviewImageNotInUse(
-  env: Pick<Bindings, 'ROUTES'>,
+  env: Bindings,
   write: PreviewImageWrite,
   bucket: string,
   key: string,
@@ -335,6 +369,9 @@ export async function checkPreviewImageNotInUse(
 > {
   if (!mayHoldPreviewImage(bucket)) return {};
   const uses = await routesUsingObject(env, bucket, key);
+  if (isAutomaticPictureKey(key)) {
+    uses.previewImage = await linksShowingPicture(env, uses.previewImage, key);
+  }
   const defaultUses = defaultImageDomainsUsingObject(bucket, key);
   if (uses.previewImage.length === 0 && defaultUses.length === 0) {
     return { serving: uses.serving };

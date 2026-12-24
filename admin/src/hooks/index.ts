@@ -63,6 +63,7 @@ export {
   useDeleteObject,
   useMoveObject,
   useObjectMeta,
+  usePicturesLeft,
   usePurgeCache,
   useRenameObject,
   useRoutesByTarget,

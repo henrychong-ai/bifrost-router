@@ -373,6 +373,7 @@ interface KVRouteConfig {
 | `GET /api/gallery`, `GET /api/gallery/preview?domain=`, `PUT /api/gallery/settings?domain=` | Link galleries: switches and listed links; the page as a visitor would get it; the two switches (see [Link galleries](#link-galleries-off-by-default)) |
 | `GET /api/analytics/*` | Analytics endpoints |
 | `GET /api/storage/buckets` | List R2 buckets |
+| `GET /api/storage/pictures-left` | Pictures of files that are gone, which could not be removed ([Pictures of files](#pictures-of-files-on-cards-off-by-default)) |
 | `GET /api/storage/:bucket/objects` | List objects. Without `offset`, cursor mode (MCP `list_objects`, the shared client): no `meta`. With `offset`, offset mode (the Storage tab): the folder is read in ONE R2 call of at most `STORAGE_LIST_MATERIALISE_CAP` (1,000, `@bifrost/shared`) direct entries and the answer adds `meta` (`total`, `count`, `offset`, `limit`, `hasMore`, `totalIsExact`) and `capped`. A larger folder answers `capped: true` and `meta.totalIsExact: false`: `total` is a floor and paging stops at the cap, so the Storage tab shows "More beyond the first 1,000" with a **Narrow prefix** button. The dashboard client declares `totalIsExact` in its Zod schema too, or it would be stripped |
 | `GET /api/storage/:bucket/meta/:key` | Get object metadata |
 | `GET` / `HEAD /api/storage/:bucket/objects/:key` | Download object: one byte range (206/416), strict `If-Range`; with `media`, judged by a signed media address alone (v1.49.0, [Film streaming](#film-streaming-v1490)) |
@@ -754,6 +755,58 @@ domain's default image. Nothing is stored.
 - Tests: `shared/src/automatic-{title,card}.test.ts` (the second checks the
   configured domains), `test/handlers/r2-automatic-card.test.ts`.
 
+### Pictures of files on cards (off by default)
+
+On a domain the operator names in `AUTOMATIC_PICTURE_DOMAINS`
+(`shared/src/automatic-picture.ts`, shipped empty), the route dialog can put the
+first page of a PDF or a moment of a film on the link's card. It publishes content
+of a file at a public address, so these hold whatever else changes:
+
+- **Nobody publishes a picture without having seen it.** The dashboard draws it; it
+  is stored only after somebody chose "Save with this picture"
+  (`save-with-picture-dialog.tsx`), which can be chosen only once this very image has
+  loaded there and stood still for 800 ms. A link opened for another edit is only
+  offered one. Do not add a setting that skips the question, or a bulk run.
+- **The name is the promise.** `previews/auto/v2-<file>-<background>-<image>.jpg`: 16
+  hex of the SHA-256 of the file's ETag, the background, and 16 hex of the SHA-256 of
+  the image. The Worker checks both on upload (`pictureUpload`,
+  `src/routes/automatic-pictures.ts`), before and after storing, so no other image can
+  stand at a name somebody agreed to. No other write takes a name under
+  `previews/auto/` in a preview bucket (`refusePictureName`): call it in every new way
+  of writing an object.
+- **It is shown only while it fits.** `fittingPicture` (`src/utils/link-preview.ts`)
+  compares the name with the ETag of the file on each fetch of a card. A stale name, a
+  picture that is gone or a domain taken off the list shows the domain's image. The
+  own-host preview (`og-own-host.ts`) does the same.
+- **No link is ever written by itself,** and no picture stands in the way of an edit:
+  a link sent back with the name of one that is gone is saved without it
+  (`previewImageForWrite`), and one that gets another file, bucket or type loses it
+  (`applyPreviewPatch`, `withoutLostPicture`). A *new* name must be there, on a link
+  with a card (`hasCardForPicture`), else 400.
+- **It goes with its file.** Delete, replace, rename, metadata and move call
+  `schedulePictureRemoval`, and a link that drops one calls `schedulePictureCheck`;
+  both run after the answer, with tries again, and leave an audit row (`r2_delete`,
+  `automatic: true`). A move to a bucket without a custom domain takes every picture
+  along (`mustGo`). After a write whose outcome is not known (`inDoubt`) the file is
+  looked for five seconds later, and its pictures stay only while it is there
+  unchanged. A new way for a file to go needs the same call. The removal deletes by name
+  without a version: whatever lies at such a name is that very image. What could not be removed is in `GET /api/storage/pictures-left`, which
+  the Dashboard and Storage pages show (`pictures-left-warning.tsx`).
+- **A save never waits long for one** (`admin/src/lib/automatic-picture.ts`): 30
+  seconds to draw, 10 to store, then the link is saved without it and the page says so.
+  A write the API refuses with it (400) is made once more without it. PDFs over 25 MB
+  are not drawn by themselves; an empty page and a black frame give none
+  (`isBlankPicture`).
+- In the form a stored picture is `automaticPicture`, apart from the image fields, so it
+  is never taken for an image somebody chose.
+- **Limit:** a file deleted or replaced directly in Cloudflare leaves its picture at its
+  address. No card shows it any more.
+- Tests: `test/routes/automatic-pictures.test.ts`, `test/routes/route-picture.test.ts`,
+  `test/handlers/r2-automatic-card.test.ts`, `shared/src/automatic-picture.test.ts`, and
+  in `admin/src` `pages/routes-automatic-picture.test.tsx`,
+  `lib/automatic-picture.test.ts`, `components/save-with-picture-dialog.test.tsx`,
+  `components/pictures-left-warning.test.tsx`.
+
 ## Link galleries (off by default)
 
 One public page at the root of a link domain, listing only the links somebody marked. Full description: [docs/link-galleries.md](docs/link-galleries.md); steps for an operator: README, "Optional: Link galleries". What to keep when you change it:
@@ -1008,8 +1061,8 @@ migration or MCP change.
   terminal (TODO.md). This changes the v1.40.0 trade-off described in
   [Worker logs](#worker-logs-v1390): no query string of any request is in
   those logs now.
-- **The maker's film path** (`preview-image-maker.tsx`,
-  `videoPreviewCanvas` in `preview-image-canvas.ts`): a detached, muted
+- **The maker's film path** (`filmFileFrame` in
+  `admin/src/lib/preview-image-source.ts`, `videoPreviewCanvas` in `preview-image-canvas.ts`): a detached, muted
   `<video>` loads the address, draws the frame at the moment (`loadeddata`,
   then `seeked`; 20 s each; the source removed and reloaded on every exit). A
   fresh address is asked for every frame (under the 30 s details deadline),
@@ -1705,7 +1758,11 @@ If the domain is missing from this list, the binding was never created.
 | `src/utils/link-preview.ts`, `src/utils/link-preview-html.ts` | The preview document and its HTML |
 | `src/routes/route-preview-image.ts` | Preview image measuring and the in-use refusal of storage writes |
 | `src/kv/route-preview.ts` | How preview fields are written, patched and cleared |
+| `shared/src/automatic-picture.ts` | Pictures of files on cards: the domains (operator configuration, shipped empty), their names, and which one a card shows |
+| `src/routes/automatic-pictures.ts` | Storing a picture of a file, removing it with its file, and the ones that are left |
+| `admin/src/lib/automatic-picture.ts` | Drawing, storing and saving with a picture of a link's file |
 | `admin/src/components/preview-image-maker.tsx` | Create image from file / Use a local image in the route dialog (v1.49.0) |
+| `admin/src/lib/preview-image-source.ts` | How the dashboard reads a stored file to draw it: details, bytes, a film's frame, a PDF's first page |
 | `admin/src/lib/preview-image.ts` | The maker's pure rules: the source decision, fixed texts, fit, key, upload buckets, backgrounds |
 | `admin/src/lib/preview-image-pdf.ts` | The PDF first page through pdf.js in its own module worker (loaded on demand) |
 | `scripts/check-dashboard-gzip.mjs` | Dashboard size gate: start-up and on-demand ceilings, pdf.js data contract |

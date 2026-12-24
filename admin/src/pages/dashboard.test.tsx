@@ -8,6 +8,9 @@ const mockUseAnalyticsSummary = vi.hoisted(() => vi.fn<(params: unknown) => unkn
 
 vi.mock('@/hooks', () => ({ useAnalyticsSummary: mockUseAnalyticsSummary }));
 vi.mock('@/components/backup-health-widget', () => ({ BackupHealthWidget: () => null }));
+vi.mock('@/components/pictures-left-warning', () => ({
+  PicturesLeftWarning: () => 'Pictures that are left',
+}));
 
 describe('DashboardPage', () => {
   beforeEach(() => {
@@ -37,6 +40,7 @@ describe('DashboardPage', () => {
     expect(html).toContain('https://example.com/welcome');
     expect(html).toContain('https://example.com/api-status');
     expect(html).toContain('https://example.com/about');
+    expect(html).toContain('Pictures that are left');
   });
 
   it('offers an expand control on each leaderboard card, collapsed by default', () => {

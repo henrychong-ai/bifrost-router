@@ -469,9 +469,10 @@ describe.each(copies)('a $write beside another writer', ({ write, path, body, ta
     );
     await vi.waitFor(() => expect(heldAtCopy).toBe(1));
     await held[0];
-    // What the move itself handed over: its audit row and two purges
+    // What the move itself handed over: its audit row, two purges, and the look for
+    // pictures of the file where they do not fit its copy
     await Promise.all(held);
-    expect(held).toHaveLength(4);
+    expect(held).toHaveLength(write === 'move' ? 5 : 4);
     expect(await recorded()).not.toBeNull();
   });
 

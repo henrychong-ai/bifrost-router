@@ -33,6 +33,7 @@ import {
   CommentUnreadableIndicator,
 } from '@/components/comment-field';
 import { PaginationControls } from '@/components/pagination-controls';
+import { PicturesLeftWarning } from '@/components/pictures-left-warning';
 import { ReadFailure } from '@/components/read-failure';
 import {
   AlertDialog,
@@ -1617,6 +1618,8 @@ export function StoragePage() {
           </Button>
         )}
       </div>
+
+      <PicturesLeftWarning />
 
       {/* Bucket selector + read-only badge */}
       <div className="animate-stagger-init animate-fade-in-up stagger-1 flex flex-wrap items-end gap-3">

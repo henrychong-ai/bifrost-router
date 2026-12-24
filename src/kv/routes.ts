@@ -24,6 +24,7 @@ import {
   normalizeNewPreview,
   type PreviewImageSize,
   type PreviewWriteFields,
+  withoutLostPicture,
 } from './route-preview';
 import {
   type CreateRouteInput,
@@ -428,7 +429,7 @@ export async function createRoute(
 ): Promise<KVRouteConfig> {
   const normalizedPath = normalizePath(input.path);
   const key = routeKey(domain, normalizedPath);
-  const route = buildNewRoute(input, normalizedPath, Date.now());
+  const route = withoutLostPicture(domain, buildNewRoute(input, normalizedPath, Date.now()));
   const serialized = serializeCheckedRoute(key, route);
 
   try {
@@ -501,7 +502,7 @@ export function applyRoutePatch(existing: KVRouteConfig, patch: RoutePatch): KVR
     type: patch.type ?? existing.type,
     target: patch.target ?? existing.target,
   } as KVRouteConfig;
-  applyPreviewPatch(updated, patch);
+  applyPreviewPatch(updated, patch, existing);
   applyGalleryPatch(updated, patch);
   return updated;
 }
@@ -550,7 +551,7 @@ export async function updateRoute(
   // Path cannot be changed. The patch's own fields against their caps; the
   // merged record as it will be stored against the key and size limits,
   // checked as it is written
-  const updated = mergeRoutePatch(existing, updates, normalizedPath);
+  const updated = withoutLostPicture(domain, mergeRoutePatch(existing, updates, normalizedPath));
   // A patch that only enables or disables the route skips the size check, so
   // an oversized legacy route can always be switched off (v1.37.2)
   const onlyEnabled = Object.entries(updates).every(
@@ -708,7 +709,10 @@ export async function seedRoutes(
     const key = routeKey(domain, normalizedPath);
     let serialized: string;
     try {
-      serialized = serializeCheckedRoute(key, buildNewRoute(route, normalizedPath, now));
+      serialized = serializeCheckedRoute(
+        key,
+        withoutLostPicture(domain, buildNewRoute(route, normalizedPath, now)),
+      );
     } catch (error) {
       if (error instanceof RouteWriteRefusedError) {
         throw new RouteWriteRefusedError(error.refusal, route.path);
@@ -741,7 +745,7 @@ export async function seedRoutes(
       try {
         entry.serialized = serializeCheckedRoute(
           entry.key,
-          buildNewRoute(route, entry.storedPath, now),
+          withoutLostPicture(domain, buildNewRoute(route, entry.storedPath, now)),
         );
       } catch (error) {
         if (error instanceof RouteWriteRefusedError) {
@@ -874,7 +878,10 @@ export async function migrateRoute(
   // The moved record, with the patch merged as an update merges it, preserved
   // createdAt; the merged record against the key and size limits, all before
   // anything is written
-  const migratedRoute = mergeRoutePatch(existing, patch ?? {}, normalizedNewPath);
+  const migratedRoute = withoutLostPicture(
+    domain,
+    mergeRoutePatch(existing, patch ?? {}, normalizedNewPath),
+  );
   const serialized = serializeStoredRoute(newKey, migratedRoute);
   await beforeWrite?.();
 
@@ -936,12 +943,12 @@ export async function transferRoute(
     throw new RouteMoveRefusedError(`Route already exists at ${toDomain}:${normalizedPath}`, 409);
   }
 
-  const transferredRoute: KVRouteConfig = {
+  const transferredRoute = withoutLostPicture(toDomain, {
     ...existing,
     path: normalizedPath,
     createdAt: existing.createdAt,
     updatedAt: Date.now(),
-  };
+  });
   clearGalleryFields(transferredRoute);
   const serialized = serializeStoredRoute(newKey, transferredRoute);
   await beforeWrite?.();

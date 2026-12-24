@@ -11,6 +11,7 @@
  */
 import {
   type AuditAction,
+  isPreviewImageBucket,
   OBJECT_HEADER_NAMES,
   type ObjectHeaderName,
   objectHeaderError,
@@ -35,6 +36,7 @@ import {
 import type { AppEnv } from '../types';
 import { purgeR2CacheForObject } from '../utils/cache';
 import { errorName } from '../utils/error-name';
+import { schedulePictureRemoval } from './automatic-pictures';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 
 /** A coded refusal or failure of a storage write: `{ success, error, message }`. */
@@ -653,6 +655,17 @@ async function relocate(
     ...(outcome.state === 'already-gone' && { originalAlreadyGone: true }),
     ...(noteWarning !== undefined && { noteNotCarried: true }),
   });
+  // The pictures of the original go with it, unless the copy is in the same bucket and
+  // they fit it too (a file uploaded in parts gets another ETag when it is written
+  // again). The original was kept on purpose when the copy was changed
+  const pictureFitsCopy = write === 'rename' && copied.etag === original.etag;
+  if (!pictureFitsCopy && outcome.state !== 'copy-changed') {
+    schedulePictureRemoval(
+      c,
+      { bucket: source.bucket, key: original.key, etag: original.etag },
+      { mustGo: !isPreviewImageBucket(destination.bucket), inDoubt: !done },
+    );
+  }
 
   if (outcome.state !== 'deleted' && outcome.state !== 'already-gone') {
     return moveIncomplete(c, {

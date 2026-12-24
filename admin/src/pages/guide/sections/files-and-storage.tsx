@@ -82,6 +82,18 @@ export function FilesAndStorageSection() {
         yours. If a rename or move did not finish, its message says what is where and stays until
         you close it: do what it says before you try again.
       </p>
+      <p>
+        <strong>A picture of the file on the card:</strong> where your administrator has turned this
+        on for a domain, the route dialog also draws the first page of a PDF, or a moment of a film,
+        for a link you make or point at another file. Under the card you can{' '}
+        <strong>Leave the picture out</strong>; on a link that has none, choose{' '}
+        <strong>Add a picture of the file</strong>. Nothing is stored until you save and answer the
+        question that shows you the picture: it then becomes public, and everyone in a chat with the
+        link sees it. Look for names, figures and signatures on a first page before you agree. When
+        the file is replaced, deleted or moved to another bucket, its picture is removed and the
+        card shows the domain's image again: open the link to add a new one. If a picture could not
+        be removed, the Dashboard and Storage pages say so until it is gone.
+      </p>
       <Tip>
         Files in public buckets are served from a CDN — after replacing one, the auto-purge handles
         freshness. If a colleague still sees the old version, it is almost always their browser

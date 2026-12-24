@@ -122,6 +122,21 @@ export function previewImageBuckets(): R2BucketName[] {
   return R2_BUCKETS.filter(bucket => customDomainsOf(bucket).length > 0);
 }
 
+/** Where the pictures the dashboard makes of files are stored: nothing else is. */
+export const AUTOMATIC_PICTURE_FOLDER = 'previews/auto/';
+
+/**
+ * Whether an image key names a picture the dashboard made of a file
+ * (`automatic-picture.ts`). Only such an image needs no title beside it, is compared
+ * with the link's file before it is shown, and goes when that file does.
+ */
+export function isAutomaticPictureKey(key: unknown): key is string {
+  return (
+    typeof key === 'string' &&
+    /^previews\/auto\/v2-[0-9a-f]{16}-[0-9a-f]{6}-[0-9a-f]{16}\.jpg$/.test(key)
+  );
+}
+
 /** Whether `bucket` may hold a route's preview image. */
 export function isPreviewImageBucket(bucket: string): boolean {
   return (previewImageBuckets() as readonly string[]).includes(bucket);
@@ -210,7 +225,8 @@ export interface PreviewRuleInput extends Partial<Record<PreviewField, unknown>>
  *
  *  1. Preview details only on `r2` routes.
  *  2. Only on a route that serves one file: never a wildcard route.
- *  3. `previewTitle` is required when any other preview field is set.
+ *  3. `previewTitle` is required when any other preview field is set, except beside
+ *     a picture of the link's file alone, whose card has an automatic title.
  *  4. An image is a bucket AND a key, in a bucket that has a custom domain.
  *  5. A video size is a width AND a height.
  *  6. No preview field beside `previewMode` `none`. The mode alone passes on
@@ -223,7 +239,9 @@ export function previewRuleError(route: PreviewRuleInput): string | null {
     return PREVIEW_WILDCARD_ERROR;
   }
   if (route.previewMode === 'none') return PREVIEW_NONE_ERROR;
-  if (!isSet(route.previewTitle)) return PREVIEW_TITLE_REQUIRED_ERROR;
+  const written = [route.previewDescription, route.previewVideoWidth, route.previewVideoHeight];
+  const pictureOnly = isAutomaticPictureKey(route.previewImageKey) && !written.some(isSet);
+  if (!isSet(route.previewTitle) && !pictureOnly) return PREVIEW_TITLE_REQUIRED_ERROR;
   const hasBucket = isSet(route.previewImageBucket);
   if (hasBucket !== isSet(route.previewImageKey)) return PREVIEW_IMAGE_PAIR_ERROR;
   if (hasBucket && !isPreviewImageBucket(String(route.previewImageBucket))) {

@@ -4,51 +4,34 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { storageKeys } from '@/hooks/use-storage';
 import { api } from '@/lib/api-client';
-import {
-  ApiError,
-  DownloadStoppedError,
-  MalformedAnswerError,
-  OfflineWriteError,
-} from '@/lib/api-error';
+import { ApiError, MalformedAnswerError } from '@/lib/api-error';
 import { showNoteWarning } from '@/lib/note-warning';
 import {
-  apiRefusalText,
   defaultPreviewImageBucket,
   momentSeconds,
   PREVIEW_MAKER_TEXT,
-  PREVIEW_RENDERER_LOAD_TIMEOUT_MS,
-  PREVIEW_SOURCE_DETAILS_TIMEOUT_MS,
-  PREVIEW_SOURCE_DOWNLOAD_TIMEOUT_MS,
   PREVIEW_UPLOAD_TIMEOUT_MS,
-  PreviewMakerError,
   type PreviewMakerText,
   type PreviewSourceKind,
   previewBackgroundFor,
   previewImageKeyFor,
   previewMakerAvailable,
   previewMomentText,
-  previewSourceAnswerProblem,
   previewSourceDecision,
   previewUploadBuckets,
-  requestDeadline,
   shortContentHash,
 } from '@/lib/preview-image';
-import { imagePreviewCanvas, previewJpeg, videoPreviewCanvas } from '@/lib/preview-image-canvas';
-import { loadPdfRenderer, pdfRendererSupported } from '@/lib/preview-image-pdf-loader';
+import { imagePreviewCanvas, previewJpeg } from '@/lib/preview-image-canvas';
+import { pdfRendererSupported } from '@/lib/preview-image-pdf-loader';
+import {
+  downloadFile,
+  filmFileFrame,
+  makerFailureText,
+  type PreviewMakerFile,
+  pdfFileCanvas,
+  readFileDetails,
+} from '@/lib/preview-image-source';
 import { knownSize } from '@/lib/stored-values';
-
-/** The route's own file. */
-export interface PreviewMakerFile {
-  bucket: string;
-  key: string;
-}
-
-/**
- * How many times one frame's film load is tried, each with a fresh signed
- * address (v1.49.0): the first, and one more after a failed load, whatever
- * its cause.
- */
-export const FILM_LOAD_ATTEMPTS = 2;
 
 /** The Worker's code for an upload whose key is taken (409, v1.48.0). */
 const STORE_OBJECT_EXISTS = 'STORE_OBJECT_EXISTS';
@@ -94,26 +77,6 @@ const abandonTransient = (state: State): State =>
   state.status === 'drawing'
     ? { status: 'idle' }
     : state;
-
-/**
- * The text shown for a failure: always one of the maker's fixed texts,
- * never the storage API's own message, which can name an object key. A maker error shows its text, a storage
- * API refusal the text for its request, status and code (`apiRefusalText`), a
- * download stopped past the size limit `tooLargeSource` (the route file's own
- * download maps every stop to `sourceChanged` itself, v1.51.2), an upload or
- * a film's address refused offline `offline` (v1.51.7); anything else
- * thrown (a `TypeError`, a schema error from an unexpected metadata answer,
- * an aborted request) is `failed`.
- */
-const messageOf = (error: unknown, request: 'source' | 'upload'): PreviewMakerText => {
-  if (error instanceof PreviewMakerError) return error.text;
-  if (error instanceof ApiError) return apiRefusalText(request, error.status, error.code);
-  if (error instanceof OfflineWriteError) return PREVIEW_MAKER_TEXT.offline;
-  if (error instanceof DownloadStoppedError && error.reason === 'too-large') {
-    return PREVIEW_MAKER_TEXT.tooLargeSource;
-  }
-  return PREVIEW_MAKER_TEXT.failed;
-};
 
 /**
  * "Create image from file" (v1.49.0): makes a 1200 x 630 JPEG
@@ -235,87 +198,6 @@ export function PreviewImageMaker({
   }, [readyUrl]);
 
   /**
-   * The first page of a PDF on the canvas; the renderer is loaded only now.
-   * The stop signal is taken before the load, so closing the form while the
-   * renderer is still loading means no document is ever opened.
-   */
-  async function pdfCanvas(blob: Blob, mine: number): Promise<HTMLCanvasElement> {
-    const signal = stopSignal();
-    let renderer: Awaited<ReturnType<typeof loadPdfRenderer>>;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      // A chunk that never arrives fails like one that cannot be fetched
-      renderer = await Promise.race([
-        loadPdfRenderer(),
-        new Promise<never>((_resolve, reject) => {
-          timer = setTimeout(
-            () => reject(new Error('timed out')),
-            PREVIEW_RENDERER_LOAD_TIMEOUT_MS,
-          );
-        }),
-      ]);
-    } catch {
-      throw new PreviewMakerError(PREVIEW_MAKER_TEXT.pdfRendererFailed);
-    } finally {
-      clearTimeout(timer);
-    }
-    if (signal.aborted || !current(mine)) {
-      throw new PreviewMakerError(PREVIEW_MAKER_TEXT.pdfFailed);
-    }
-    return renderer.pdfPreviewCanvas(blob, background, { signal });
-  }
-
-  /**
-   * A signed address of the route's film (v1.49.0), asked for under the
-   * details deadline: a refusal of the request shows the address request's
-   * own fixed text (`apiRefusalText('film', …)`), never the API's message;
-   * an answer of another shape is `failed`.
-   */
-  async function filmAddress(film: PreviewMakerFile, stop: AbortSignal): Promise<string> {
-    const deadline = requestDeadline(stop, PREVIEW_SOURCE_DETAILS_TIMEOUT_MS);
-    try {
-      return await Promise.race([
-        api.storage.mediaAddress(film.bucket, film.key, deadline.signal),
-        deadline.expired,
-      ]);
-    } catch (error) {
-      if (error instanceof ApiError) {
-        throw new PreviewMakerError(apiRefusalText('film', error.status, error.code));
-      }
-      throw error;
-    } finally {
-      deadline.clear();
-    }
-  }
-
-  /**
-   * A frame of the route's film at `at` seconds, played from a fresh signed
-   * address (v1.49.0) so that only the bytes the frame needs are fetched,
-   * never the whole file. A load that fails, whatever the cause, is tried
-   * once more with another fresh address (`FILM_LOAD_ATTEMPTS`); an aborted
-   * load is not. The address is never logged, shown or kept past this
-   * attempt.
-   */
-  async function videoFrame(film: PreviewMakerFile, at: number, mine: number) {
-    const signal = stopSignal();
-    for (let attempt = 1; ; attempt += 1) {
-      const src = await filmAddress(film, signal);
-      if (signal.aborted || !current(mine)) {
-        throw new PreviewMakerError(PREVIEW_MAKER_TEXT.videoUnreadable);
-      }
-      try {
-        return await videoPreviewCanvas(src, at, background, signal);
-      } catch (error) {
-        const loadFailed =
-          error instanceof PreviewMakerError && error.text === PREVIEW_MAKER_TEXT.videoUnreadable;
-        if (attempt >= FILM_LOAD_ATTEMPTS || !loadFailed || signal.aborted || !current(mine)) {
-          throw error;
-        }
-      }
-    }
-  }
-
-  /**
    * Draw `source` (at `at` seconds for a film) and show the made image.
    * `kept` is the image shown while another moment of the same film is drawn
    * (Use this moment): it stays shown, with the moment control, and a failure
@@ -331,15 +213,16 @@ export function PreviewImageMaker({
         kept ? { status: 'ready', ready: kept, drawError: message } : { status: 'error', message },
       );
     };
+    const stop = stopSignal();
     try {
       const drawn =
         source.kind === 'video'
-          ? await videoFrame(source.file, at, mine)
+          ? await filmFileFrame(source.file, at, background, stop)
           : {
               canvas:
                 source.kind === 'pdf'
-                  ? await pdfCanvas(source.blob, mine)
-                  : await imagePreviewCanvas(source.blob, background, stopSignal()),
+                  ? await pdfFileCanvas(source.blob, background, stop)
+                  : await imagePreviewCanvas(source.blob, background, stop),
               duration: 0,
               at: 0,
             };
@@ -365,7 +248,7 @@ export function PreviewImageMaker({
         },
       });
     } catch (error) {
-      if (current(mine)) fail(messageOf(error, 'source'));
+      if (current(mine)) fail(makerFailureText(error, 'source'));
     }
   }
 
@@ -375,18 +258,7 @@ export function PreviewImageMaker({
     setState({ status: 'working' });
     try {
       const stop = stopSignal();
-      // Each read has its own deadline: a connection that stops answering
-      // ends in a fixed text, never a maker busy until the form closes
-      const details = requestDeadline(stop, PREVIEW_SOURCE_DETAILS_TIMEOUT_MS);
-      let meta: { size: unknown; etag?: unknown; httpMetadata?: { contentType?: unknown } };
-      try {
-        meta = await Promise.race([
-          api.storage.getObjectMeta(file.bucket, file.key, details.signal),
-          details.expired,
-        ]);
-      } finally {
-        details.clear();
-      }
+      const meta = await readFileDetails(file, stop);
       if (!current(mine)) return;
       // Kind first, then size: the stored type and size are unvalidated data;
       // a film past the limit is refused too
@@ -408,51 +280,11 @@ export function PreviewImageMaker({
         setState({ status: 'error', message: PREVIEW_MAKER_TEXT.pdfUnsupportedBrowser });
         return;
       }
-      // The download must be the object the details described: its own
-      // status and headers are checked before its body is read, and the body
-      // is counted as it streams, never past the stored size (itself within
-      // the limit), so a file swapped for a film or a larger one between the
-      // two reads is never read past it. Any other number of bytes than the
-      // stored size is a changed file (v1.51.2)
-      let answerProblem: PreviewMakerText | null = null;
-      const expected = { kind, key: file.key, size: Number(meta.size), etag: meta.etag };
-      let blob: Blob;
-      const download = requestDeadline(stop, PREVIEW_SOURCE_DOWNLOAD_TIMEOUT_MS);
-      try {
-        blob = await Promise.race([
-          api.storage.downloadObject(file.bucket, file.key, {
-            signal: download.signal,
-            maxBytes: expected.size,
-            check: (headers, status) =>
-              (answerProblem = previewSourceAnswerProblem({ status, headers }, expected)) === null,
-          }),
-          download.expired,
-        ]);
-      } catch (error) {
-        if (error instanceof DownloadStoppedError) {
-          if (current(mine)) {
-            setState({
-              status: 'error',
-              message:
-                error.reason === 'refused'
-                  ? (answerProblem ?? PREVIEW_MAKER_TEXT.sourceChanged)
-                  : PREVIEW_MAKER_TEXT.sourceChanged,
-            });
-          }
-          return;
-        }
-        throw error;
-      } finally {
-        download.clear();
-      }
+      const blob = await downloadFile(file, kind, meta, stop);
       if (!current(mine)) return;
-      if (blob.size !== expected.size) {
-        setState({ status: 'error', message: PREVIEW_MAKER_TEXT.sourceChanged });
-        return;
-      }
       await render({ kind, blob }, 0, mine);
     } catch (error) {
-      if (current(mine)) setState({ status: 'error', message: messageOf(error, 'source') });
+      if (current(mine)) setState({ status: 'error', message: makerFailureText(error, 'source') });
     }
   }
 
@@ -534,7 +366,7 @@ export function PreviewImageMaker({
           error.code === STORE_OBJECT_EXISTS
         )
       ) {
-        keepWith(messageOf(error, 'upload'));
+        keepWith(makerFailureText(error, 'upload'));
         return;
       }
       // The key carries the image's hash: an object there of the same byte

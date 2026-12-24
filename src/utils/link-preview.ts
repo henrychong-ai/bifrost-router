@@ -13,15 +13,19 @@
  */
 
 import {
+  automaticPicturePrefix,
   bucketCustomDomainUrl,
   isServableR2Key,
+  ownEntry,
   PREVIEW_DEFAULT_IMAGES,
   type PreviewDefaultImages,
+  type PreviewImageRef,
   previewCard,
   type ServablePreview,
   servablePreview,
+  storedAutomaticPicture,
 } from '@bifrost/shared';
-import type { KVRouteConfig } from '../types';
+import { type Bindings, BUCKET_BINDINGS, type KVRouteConfig } from '../types';
 
 /** The data of one preview document. */
 export interface LinkPreviewDocument {
@@ -46,6 +50,29 @@ const PLAYABLE_VIDEO_TYPES = ['video/mp4', 'video/webm'] as const;
  */
 export function routeServablePreview(route: KVRouteConfig): ServablePreview | null {
   return servablePreview(route as unknown as Record<string, unknown>, isServableR2Key);
+}
+
+/**
+ * The picture `route` names for its card on `host`, if it is one of the file with this
+ * `etag` and is still there, else null: the card then shows the domain's default image.
+ * The second read is made only for a picture that fits, so only where a card shows one;
+ * it covers a file that was replaced and put back, whose picture went with the first.
+ */
+export async function fittingPicture(
+  env: Bindings,
+  route: KVRouteConfig,
+  host: string,
+  etag: string,
+): Promise<PreviewImageRef | null> {
+  const picture = storedAutomaticPicture(route, host);
+  if (!picture?.key.startsWith(await automaticPicturePrefix(etag))) return null;
+  const binding = ownEntry(BUCKET_BINDINGS, picture.bucket);
+  const bucket: R2Bucket | undefined = binding && env[binding];
+  try {
+    return (await bucket?.head(picture.key)) ? picture : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

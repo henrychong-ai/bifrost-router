@@ -10,6 +10,7 @@ import { MAX_ROUTE_TARGET_LENGTH } from '@bifrost/shared';
 import { describe, expect, it } from 'vitest';
 import {
   formAllowsPreview,
+  formPicture,
   NEW_ROUTE_FORM_VALUES,
   PREVIEW_DIMENSION_INVALID,
   PREVIEW_IMAGE_INCOMPLETE,
@@ -17,6 +18,7 @@ import {
   PREVIEW_UPLOAD_PENDING,
   PREVIEW_VIDEO_PAIR_NEEDED,
   parsePreviewDimension,
+  pictureFileOf,
   previewCreateFields,
   previewFileIsImage,
   previewFormBlocked,
@@ -489,5 +491,93 @@ describe('unappliedPatchFields with gallery texts', () => {
     expect(unappliedPatchFields({ galleryDescription: 'New' }, moved)).toEqual([
       'galleryDescription',
     ]);
+  });
+});
+
+describe('the picture of the file', () => {
+  const key = 'previews/auto/v2-0123456789abcdef-fafafa-0123456789abcdef.jpg';
+  const target = 'docs/report.pdf';
+  const plain: Route = { path: '/report', type: 'r2', target, bucket: 'files' };
+  const pictured: Route = { ...plain, previewImageBucket: 'files', previewImageKey: key };
+  const image = { previewImageBucket: 'files', previewImageKey: key };
+  const own = { previewImageBucket: 'assets', previewImageKey: 'previews/a.png' };
+  const gone = { previewImageBucket: '', previewImageKey: '' };
+  const automaticPicture = {
+    of: pictureFileOf({ bucket: 'files', target }),
+    bucket: 'files',
+    key,
+  };
+
+  it('is no image somebody chose, and an untouched edit leaves it', () => {
+    expect(routeFormValues(pictured)).toMatchObject({ ...gone, automaticPicture });
+    expect(edited(pictured)).toEqual({});
+    expect(edited(pictured, { previewTitle: 'T' })).toEqual({ previewTitle: 'T' });
+    // A stored link without a bucket serves from `files`
+    const { bucket: _none, ...bare } = pictured;
+    expect(formPicture(routeFormValues(bare))).toEqual(automaticPicture);
+  });
+
+  it.each<[string, Partial<RouteFormValues>, object]>([
+    ['another file', { target: 'docs/other.pdf' }, { target: 'docs/other.pdf', ...gone }],
+    ['another bucket', { bucket: 'assets' }, { bucket: 'assets', ...gone }],
+    ['left out', { automaticPicture: null }, gone],
+    // The Worker takes it off with the mode
+    ['no card', { previewMode: 'none' }, { previewMode: 'none' }],
+    ['an image chosen instead', { ...own, previewTitle: 'T' }, { ...own, previewTitle: 'T' }],
+  ])('goes with %s', (_label, change, patch) => {
+    expect(edited(pictured, change)).toEqual(patch);
+  });
+
+  it('names nothing of it where no preview may be', () => {
+    const opened = routeFormValues(pictured);
+    expect(routeEditPatch(opened, opened, false)).toEqual({});
+    expect(
+      edited(pictured, { type: 'redirect', target: 'https://example.com/' }),
+    ).not.toHaveProperty('previewImageKey');
+  });
+
+  it('stays when the title is cleared, and can come and go with it', () => {
+    const titled = { ...pictured, previewTitle: 'T' };
+    // Named again: the request clears every field it does not name
+    expect(edited(titled, { previewTitle: '' })).toEqual({ previewTitle: '', ...image });
+    expect(edited(titled, { previewTitle: '', automaticPicture: null })).toEqual({
+      previewTitle: '',
+    });
+    const chosen = { ...plain, previewTitle: 'T', ...own };
+    // The title takes an image somebody chose with it, as before
+    expect(edited(chosen, { previewTitle: '' })).toEqual({ previewTitle: '' });
+    expect(edited(chosen, { previewTitle: '', ...gone, automaticPicture })).toEqual({
+      previewTitle: '',
+      ...image,
+    });
+    expect(edited(chosen, { ...gone, automaticPicture })).toEqual(image);
+  });
+
+  it('a new link sends it, with a title or without', () => {
+    const form = { ...routeFormValues(plain), automaticPicture };
+    expect(previewCreateFields(form, true)).toEqual(image);
+    expect(previewCreateFields({ ...form, previewTitle: 'T' }, true)).toEqual({
+      previewTitle: 'T',
+      ...image,
+    });
+    expect(previewCreateFields({ ...form, previewMode: 'none' }, true)).toEqual({
+      previewMode: 'none',
+    });
+    expect(previewCreateFields(form, false)).toEqual({});
+  });
+
+  it('asks for no title, and holds no save', () => {
+    const form = { ...routeFormValues(plain), automaticPicture };
+    expect(previewFormBlocked(routeFormValues(plain), form, true)).toBe(false);
+  });
+
+  it('never reaches the request as a field of its own', () => {
+    expect(toUpdateRouteInput(edited(pictured, { automaticPicture: null }))).toEqual(gone);
+  });
+
+  it('a migration that cleared the title and kept it applied both', () => {
+    const patch = { previewTitle: '', ...image };
+    expect(unappliedPatchFields(patch, pictured)).toEqual([]);
+    expect(unappliedPatchFields(patch, plain)).toEqual(['previewImageBucket', 'previewImageKey']);
   });
 });

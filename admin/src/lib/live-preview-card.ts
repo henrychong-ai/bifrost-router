@@ -1,10 +1,14 @@
 import {
   type AutomaticCardKind,
-  automaticPreview,
+  automaticCardKind,
+  automaticPicturesOn,
   dropOrphanPreviewImageSize,
+  isAutomaticPictureKey,
   isCardEligibleFile,
+  isPreviewImageBucket,
   isServableR2Key,
   isWildcardRoutePath,
+  linkCardPreview,
   normalizeRoutePath,
   PREVIEW_DEFAULT_IMAGES,
   type PreviewCard,
@@ -16,6 +20,7 @@ import {
   servablePreview,
 } from '@bifrost/shared';
 import {
+  formPicture,
   PREVIEW_TITLE_NEEDED,
   parsePreviewDimension,
   previewFileContentType,
@@ -38,11 +43,12 @@ import {
  *     so nothing is sent; the line shows the field's error text.
  *  4. `servablePreview` with the writer's key check (`isServableR2Key`) on
  *     the record the save would leave stored (`previewRecordIfSaved`).
- *  5. `previewCard` builds the card: the route's own image, else the
- *     domain's default (`PREVIEW_DEFAULT_IMAGES`), else text only.
+ *  5. `previewCard` builds the card: the route's own image, else the picture
+ *     of its file while it fits (`formPicture`), else the domain's default
+ *     (`PREVIEW_DEFAULT_IMAGES`), else text only.
  *
  * Without a title a PDF or a film can have the automatic card
- * (`automaticPreview`), and with the mode `none` no file has one.
+ * (`linkCardPreview`), and with the mode `none` no file has one.
  */
 
 /**
@@ -52,7 +58,8 @@ import {
  * the size and pixel limits. `provisional`: the route's file has not been
  * confirmed to exist, and a fetcher gets the card only if it does.
  * `automatic`: nobody wrote this card; the kind of file it is made for, on which
- * depends which apps show the file instead.
+ * depends which apps show the file instead. `picture`: the image is the picture
+ * of the file, of this kind.
  */
 export type LivePreviewCard =
   | {
@@ -61,6 +68,7 @@ export type LivePreviewCard =
       imageCheckedOnSave: boolean;
       provisional: boolean;
       automatic?: AutomaticCardKind;
+      picture?: AutomaticCardKind;
     }
   | { send: false; reason: string };
 
@@ -159,7 +167,10 @@ export function previewRecordIfSaved(
   const imageTouched = changed('previewImageBucket') || changed('previewImageKey');
   let imageMeasuredOnSave = false;
   if (!imageTouched) {
-    keep('previewImageBucket', 'previewImageKey', 'previewImageWidth', 'previewImageHeight');
+    // A picture of the file is no field of the form's: `livePreviewCard` adds it
+    if (!isAutomaticPictureKey(stored?.previewImageKey)) {
+      keep('previewImageBucket', 'previewImageKey', 'previewImageWidth', 'previewImageHeight');
+    }
   } else if (current.previewImageBucket !== '' && current.previewImageKey !== '') {
     record['previewImageBucket'] = current.previewImageBucket;
     record['previewImageKey'] = current.previewImageKey;
@@ -227,6 +238,8 @@ export function livePreviewCard({
   host,
   storedContentType,
   fileStatus,
+  pictureFits,
+  pictureUrl,
   defaults = PREVIEW_DEFAULT_IMAGES,
 }: {
   opened: RouteFormValues;
@@ -236,6 +249,10 @@ export function livePreviewCard({
   host: string;
   storedContentType: string | undefined;
   fileStatus: PreviewFileStatus;
+  /** False: the form's picture is of an earlier file, and is not served. */
+  pictureFits?: boolean | undefined;
+  /** Where this page shows that picture from while it is not stored yet. */
+  pictureUrl?: string | undefined;
   defaults?: PreviewDefaultImages;
 }): LivePreviewCard {
   if (!current.enabled) return { send: false, reason: NO_CARD_DISABLED };
@@ -254,40 +271,63 @@ export function livePreviewCard({
   if (fieldError) return { send: false, reason: fieldError };
 
   const { record, imageMeasuredOnSave } = previewRecordIfSaved(opened, current, stored);
-  const writtenTitle = record['previewTitle'];
-  const automatic = automaticPreview(
+  const title = record['previewTitle'];
+  const named = formPicture(current);
+  const servable = servablePreview(
+    // As the Worker reads it: the link names the picture, whether it is shown or not
+    named
+      ? {
+          ...record,
+          previewImageBucket: named.bucket,
+          previewImageKey: named.key,
+          previewImageWidth: MEASURED_ON_SAVE,
+          previewImageHeight: MEASURED_ON_SAVE,
+        }
+      : record,
+    isServableR2Key,
+  );
+  const mayShowPicture =
+    pictureFits !== false && automaticPicturesOn(host) && isPreviewImageBucket(current.bucket);
+  const picture = mayShowPicture ? named : null;
+  const decided = linkCardPreview(
     {
       type: route.type,
       // The title is read from the path as it is stored
       path: normalizeRoutePath(path),
-      previewTitle: typeof writtenTitle === 'string' ? writtenTitle : undefined,
+      previewTitle: typeof title === 'string' ? title : undefined,
       previewMode: current.previewMode,
     },
+    servable,
     host,
     contentType,
+    picture && {
+      bucket: picture.bucket,
+      key: picture.key,
+      width: MEASURED_ON_SAVE,
+      height: MEASURED_ON_SAVE,
+    },
     defaults,
   );
-  if (automatic) {
-    const card = previewCard(automatic, host, defaults);
-    return { send: true, card, imageCheckedOnSave: false, provisional, automatic: automatic.kind };
-  }
-  const servable = servablePreview(record, isServableR2Key);
-  if (!servable) {
-    const title = record['previewTitle'];
+  if (!decided) {
     const titled = typeof title === 'string' && sanitizePreviewTitle(title) !== null;
     return { send: false, reason: titled ? unservableReason(record) : PREVIEW_TITLE_NEEDED };
   }
   // An image the save will measure has no size yet: the card claims none
+  const { image } = decided.preview;
   const input =
-    imageMeasuredOnSave && servable.image
-      ? { ...servable, image: { bucket: servable.image.bucket, key: servable.image.key } }
-      : servable;
+    image && (picture || imageMeasuredOnSave)
+      ? { ...decided.preview, image: { bucket: image.bucket, key: image.key } }
+      : decided.preview;
   const card = previewCard(input, host, defaults);
+  if (picture && pictureUrl && card.image) card.image.url = pictureUrl;
+  const pictureKind = picture && automaticCardKind(contentType);
   return {
     send: true,
     card,
     imageCheckedOnSave: imageMeasuredOnSave && card.imageSource === 'route',
     provisional,
+    ...(decided.automatic && { automatic: decided.automatic }),
+    ...(pictureKind && { picture: pictureKind }),
   };
 }
 

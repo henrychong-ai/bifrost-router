@@ -11,6 +11,7 @@ import {
   defaultPreviewImageBucket,
   encodeWithinLimit,
   fitContain,
+  isBlankPicture,
   momentSeconds,
   PREVIEW_BRAND_BACKGROUNDS,
   PREVIEW_JPEG_QUALITIES,
@@ -454,5 +455,26 @@ describe('requestDeadline', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** 100 x 100 pixels of `ground`, the first `count` of them of `ink`. */
+const pixels = (ground: number, ink: number, count: number) => {
+  const data = new Uint8ClampedArray(40_000).fill(ground);
+  data.fill(ink, 0, count * 4);
+  return data;
+};
+
+describe('isBlankPicture', () => {
+  it.each<[string, number, number, number, boolean]>([
+    ['an empty page', 255, 255, 0, true],
+    ['a black frame', 0, 0, 0, true],
+    ['a black frame with noise', 4, 14, 5000, true],
+    ['a page with a page number alone', 255, 0, 4, true],
+    ['a faint letterhead', 255, 235, 50, false],
+    ['a dark slide with little text', 20, 200, 30, false],
+    ['a page half dark', 255, 0, 5000, false],
+  ])('%s', (_label, ground, ink, count, blank) => {
+    expect(isBlankPicture(pixels(ground, ink, count))).toBe(blank);
   });
 });

@@ -272,6 +272,17 @@ const MediaAddressAnswerSchema = z.object({
   data: z.object({ url: z.string() }),
 });
 
+/** The pictures of files that could not be removed, read as untrusted data. */
+const PicturesLeftAnswerSchema = z.object({
+  success: z.literal(true),
+  data: z.object({
+    pictures: z.array(
+      z.object({ bucket: z.string(), key: z.string(), left: z.enum(['stored', 'cached-copy']) }),
+    ),
+  }),
+});
+export type PictureLeft = z.infer<typeof PicturesLeftAnswerSchema>['data']['pictures'][number];
+
 /** How a download is bounded (`storageApi.downloadObject`, v1.49.0). */
 export interface DownloadOptions {
   signal?: AbortSignal | undefined;
@@ -1009,6 +1020,15 @@ export const storageApi = {
   },
 
   /**
+   * The pictures of files that are gone which the Worker could not remove: their
+   * removal runs after the answer to the write, so no write can say it.
+   */
+  async picturesLeft(): Promise<PictureLeft[]> {
+    const response = await fetchApi('/api/storage/pictures-left', PicturesLeftAnswerSchema);
+    return response.data.pictures;
+  },
+
+  /**
    * Download an object as a blob. `signal` aborts the request and the reading
    * of its body (v1.47.0: the QR logo download's time limit). For the preview
    * image maker (v1.49.0): `check` reads the answer's headers and status
@@ -1090,6 +1110,8 @@ export const storageApi = {
     key: string,
     options?: {
       overwrite?: boolean;
+      /** The key of the file in this bucket the upload is the picture of. */
+      pictureOf?: string;
       expectedVersion?: string | undefined;
       signal?: AbortSignal | undefined;
     },
@@ -1106,6 +1128,7 @@ export const storageApi = {
     if (options?.expectedVersion !== undefined) {
       formData.append('expectedVersion', options.expectedVersion);
     }
+    if (options?.pictureOf !== undefined) formData.append('pictureOf', options.pictureOf);
 
     const response = await apiFetch(url, {
       method: 'POST',

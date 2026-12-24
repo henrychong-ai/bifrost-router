@@ -625,6 +625,50 @@ paths:
         '200':
           description: List of buckets with access levels
 
+  /api/storage/pictures-left:
+    get:
+      summary: Pictures of files that are gone, which could not be removed
+      description: >-
+        A picture the dashboard made of a file goes with that file. The removal
+        runs after the answer to the write, so one that failed for good is
+        listed here for as long as it may still be public, for up to 90 days
+        and at most the 50 newest.
+      tags: [Storage]
+      responses:
+        '200':
+          description: The pictures that are left; usually none
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [pictures]
+                    properties:
+                      pictures:
+                        type: array
+                        items:
+                          type: object
+                          required: [bucket, key, left]
+                          properties:
+                            bucket:
+                              type: string
+                            key:
+                              type: string
+                            left:
+                              type: string
+                              enum: [stored, cached-copy]
+                              description: >-
+                                `stored`: the picture is there. `cached-copy`:
+                                it is deleted, and a copy of it may be served
+                                for up to a day
+        '503':
+          description: It could not be read; retry.
+
   /api/storage/{bucket}/objects:
     get:
       summary: List objects in bucket
@@ -926,6 +970,15 @@ paths:
                     one is a 400). Omitted, an existing comment is kept. One
                     that could not be saved never fails the upload: the answer
                     then has `noteWarning`, with its text
+                pictureOf:
+                  type: string
+                  description: >-
+                    Only for the picture the dashboard makes of a file: the key
+                    of that file in the same bucket. `key` must then be
+                    `previews/auto/v2-<file>-<background>-<image>.jpg`, made of
+                    the file's ETag and of the very bytes sent, `file` a JPEG,
+                    and nothing else may be sent. Refused (400) while no domain
+                    is named in `AUTOMATIC_PICTURE_DOMAINS`
       responses:
         '201':
           description: >-
@@ -942,12 +995,16 @@ paths:
             Nothing is stored. Missing file or key, invalid R2 key or comment;
             `expectedVersion` without `overwrite=true`; or a setting or file
             type that is too long or holds a control character (a value equal to
-            the stored one is accepted).
+            the stored one is accepted). Or a key under `previews/auto/`,
+            kept for the pictures the dashboard makes of files, without a
+            right `pictureOf`
         '404':
           description: Bucket not found
         '409':
           description: >-
-            Nothing written. An object already exists at the key and
+            Nothing kept. The file of a picture (`pictureOf`) is not, or no
+            longer, the one its name was made of (`error: STORE_OBJECT_CHANGED`).
+            Or an object already exists at the key and
             `overwrite` was not `true`, or another writer created it while
             this upload ran (`code: STORE_OBJECT_EXISTS`, v1.48.0); or
             `overwrite` is `true` and a route, or a domain's default card
@@ -967,6 +1024,10 @@ paths:
             Storage reported a failure, but the write may have been carried out
             (`error: STORE_WRITE_UNCONFIRMED`). Look at what is stored before
             you repeat it.
+        '503':
+          description: >-
+            Only with `pictureOf`: the picture was stored, and then it could not
+            be confirmed that its file is still that file. Do not use it
 
   /api/storage/{bucket}/rename:
     post:
@@ -986,7 +1047,9 @@ paths:
                   type: string
                 newKey:
                   type: string
-                  description: No control or text-direction characters (400)
+                  description: >-
+                    No control or text-direction characters, and no name under
+                    `previews/auto/` in a bucket with a custom domain (400)
       responses:
         '200':
           description: >-
@@ -1043,7 +1106,9 @@ paths:
                   type: string
                 destinationKey:
                   type: string
-                  description: No control or text-direction characters (400)
+                  description: >-
+                    No control or text-direction characters, and no name under
+                    `previews/auto/` in a bucket with a custom domain (400)
       responses:
         '200':
           description: >-
@@ -1115,7 +1180,8 @@ paths:
             Nothing is saved: a new Content-Type or Cache-Control of more than
             256 characters, a new Content-Disposition of more than 1,024, or one
             with a control character. A value equal to the stored one is
-            accepted.
+            accepted. Or the object is a picture the dashboard made of a file
+            (under `previews/auto/`), whose settings cannot be changed.
         '404':
           description: Bucket or object not found
         '409':
@@ -2309,7 +2375,8 @@ components:
             Link preview title (v1.48.0; r2 routes that serve one file, never a
             wildcard route). Recognised link-preview fetchers get an Open
             Graph card with it; everyone else gets the file. An empty value
-            clears every preview field but previewMode.
+            clears every preview field but previewMode, and but a picture of the
+            link's file named in the same request.
         previewDescription:
           type: string
           maxLength: 240
@@ -2326,7 +2393,11 @@ components:
         previewImageKey:
           type: string
           maxLength: 1024
-          description: R2 key of the preview image (needs previewImageBucket)
+          description: >-
+            R2 key of the preview image (needs previewImageBucket). A picture the
+            dashboard made of the link's file (under `previews/auto/`) needs no
+            title: it goes on the automatic card, and the link must have a card
+            on a domain named in `AUTOMATIC_PICTURE_DOMAINS` (400 otherwise)
         previewVideoWidth:
           type: integer
           minimum: 1
@@ -2412,7 +2483,8 @@ components:
           maxLength: 120
           description: >-
             Link preview title (v1.48.0). An empty value clears every preview
-            field but previewMode.
+            field but previewMode, and but a picture of the link's file named in
+            the same request.
         previewDescription:
           type: string
           maxLength: 240
@@ -2426,7 +2498,10 @@ components:
         previewImageKey:
           type: string
           maxLength: 1024
-          description: R2 key of the preview image; an empty value clears the whole image
+          description: >-
+            R2 key of the preview image; an empty value clears the whole image. A
+            picture of the link's file (under `previews/auto/`) goes by itself
+            when the link gets another file, bucket or type
         previewVideoWidth:
           type: integer
           nullable: true

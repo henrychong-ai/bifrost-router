@@ -1,5 +1,6 @@
 import {
   AUTOMATIC_CARD_DOMAINS,
+  AUTOMATIC_PICTURE_DOMAINS,
   PREVIEW_DEFAULT_IMAGES,
   type PreviewImageRef,
 } from '@bifrost/shared';
@@ -69,5 +70,20 @@ export function useAutomaticCards(): (host: string) => void {
   return host => {
     domains.push(host);
     images[host] = DEFAULT_CARD_IMAGE;
+  };
+}
+
+/**
+ * Let cards on one domain show a picture of the file, as an operator does (the shipped
+ * list is empty), and not after each test. Needs {@link usePreviewBuckets}.
+ */
+export function useAutomaticPictures(): (...hosts: string[]) => void {
+  const domains = AUTOMATIC_PICTURE_DOMAINS as string[];
+  const named = [...domains];
+  afterEach(() => {
+    domains.splice(0, domains.length, ...named);
+  });
+  return (...hosts) => {
+    domains.push(...hosts);
   };
 }

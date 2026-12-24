@@ -32,6 +32,7 @@ const toasts = vi.hoisted(() => ({
 
 vi.mock('@/env', () => ({ env: { API_ORIGIN: 'https://api.example.test' } }));
 vi.mock('sonner', () => ({ toast: toasts }));
+vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
 vi.mock('@/lib/api-client', async importOriginal => {
   const actual = await importOriginal<typeof ApiClientModule>();
   const storageApi = {

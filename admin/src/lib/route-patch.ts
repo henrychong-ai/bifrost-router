@@ -1,5 +1,6 @@
 import {
   getContentTypeFromKey,
+  isAutomaticPictureKey,
   isCardEligibleFile,
   isServableR2Key,
   isWildcardRoutePath,
@@ -44,6 +45,11 @@ export interface RouteFormValues {
   previewImageKey: string;
   previewVideoWidth: string;
   previewVideoHeight: string;
+  /**
+   * The picture of the link's file, apart from an image somebody chose (the
+   * fields above), and the file it is of: with another target it is no more.
+   */
+  automaticPicture: { of: string; bucket: string; key: string } | null;
 }
 
 /** The six link-preview fields of the form (v1.48.0). */
@@ -75,13 +81,51 @@ export const NEW_ROUTE_FORM_VALUES: RouteFormValues = {
   previewImageKey: '',
   previewVideoWidth: '',
   previewVideoHeight: '',
+  automaticPicture: null,
 };
 
 /** The edit dialog's dirty fields, before the unsupported-value check. */
-export type RouteEditPatch = Partial<RouteFormValues>;
+export type RouteEditPatch = Partial<Omit<RouteFormValues, 'automaticPicture'>>;
+
+/** The form's file, as a picture names the one it is of. */
+export const pictureFileOf = (form: Pick<RouteFormValues, 'bucket' | 'target'>): string =>
+  JSON.stringify([form.bucket, form.target]);
+
+/** Whether the form names an image of the link's own, or part of one. */
+export const hasOwnImage = (
+  form: Pick<RouteFormValues, 'previewImageBucket' | 'previewImageKey'>,
+): boolean => form.previewImageBucket !== '' || form.previewImageKey.trim() !== '';
+
+/**
+ * The picture of the file a save would leave on the link, or null: only of the
+ * file the form shows, and where nobody chose no card or an image of the link's
+ * own. The link must be one that may have a preview ({@link formAllowsPreview}).
+ */
+export function formPicture(form: RouteFormValues): RouteFormValues['automaticPicture'] {
+  const { automaticPicture } = form;
+  return form.type === 'r2' &&
+    form.previewMode === '' &&
+    !hasOwnImage(form) &&
+    automaticPicture?.of === pictureFileOf(form)
+    ? automaticPicture
+    : null;
+}
+
+/** The image a save of `form` names: the picture of its file, or the one somebody chose. */
+function imageOf(form: RouteFormValues) {
+  const picture = formPicture(form);
+  return {
+    previewImageBucket: picture?.bucket ?? form.previewImageBucket,
+    previewImageKey: picture?.key ?? form.previewImageKey,
+  };
+}
 
 /** The form's values for a stored route, as the edit dialog shows them when it opens. */
 export function routeFormValues(route: Route): RouteFormValues {
+  const bucket = route.bucket ?? 'files';
+  const { previewImageBucket = '', previewImageKey = '' } = route;
+  // A picture of the file is no image somebody chose
+  const isPicture = previewImageBucket !== '' && isAutomaticPictureKey(previewImageKey);
   return {
     type: route.type,
     target: route.target,
@@ -91,15 +135,22 @@ export function routeFormValues(route: Route): RouteFormValues {
     cacheControl: route.cacheControl ?? '',
     hostHeader: route.hostHeader ?? '',
     forceDownload: route.forceDownload ?? false,
-    bucket: route.bucket ?? 'files',
+    bucket,
     enabled: route.enabled ?? true,
     previewMode: route.previewMode ?? '',
     previewTitle: route.previewTitle ?? '',
     previewDescription: route.previewDescription ?? '',
-    previewImageBucket: route.previewImageBucket ?? '',
-    previewImageKey: route.previewImageKey ?? '',
+    previewImageBucket: isPicture ? '' : previewImageBucket,
+    previewImageKey: isPicture ? '' : previewImageKey,
     previewVideoWidth: route.previewVideoWidth ? String(route.previewVideoWidth) : '',
     previewVideoHeight: route.previewVideoHeight ? String(route.previewVideoHeight) : '',
+    automaticPicture: isPicture
+      ? {
+          of: pictureFileOf({ bucket, target: route.target }),
+          bucket: previewImageBucket,
+          key: previewImageKey,
+        }
+      : null,
   };
 }
 
@@ -269,7 +320,8 @@ export function previewFormBlocked(
 /**
  * The link-preview fields of a new route (v1.48.0): those that hold a value,
  * only where a preview may be and with a title (a blank title means no
- * preview, whatever else was typed). With the choice of no card, that alone.
+ * preview, whatever else was typed), and the picture of the file, which needs
+ * no title. With the choice of no card, that alone.
  */
 export function previewCreateFields(
   form: RouteFormValues,
@@ -284,12 +336,14 @@ export function previewCreateFields(
   previewVideoHeight?: number;
 } {
   if (allowed && form.previewMode === 'none') return { previewMode: 'none' };
-  if (!allowed || blank(form.previewTitle)) return {};
+  if (!allowed) return {};
+  const image = imageOf(form);
+  if (blank(form.previewTitle)) return formPicture(form) ? image : {};
   const fields = {
     previewTitle: filledText(form.previewTitle),
     previewDescription: filledText(form.previewDescription),
-    previewImageBucket: filledText(form.previewImageBucket),
-    previewImageKey: filledText(form.previewImageKey),
+    previewImageBucket: filledText(image.previewImageBucket),
+    previewImageKey: filledText(image.previewImageKey),
     previewVideoWidth: parsePreviewDimension(form.previewVideoWidth) ?? undefined,
     previewVideoHeight: parsePreviewDimension(form.previewVideoHeight) ?? undefined,
   };
@@ -314,6 +368,10 @@ const TYPE_FIELDS = {
  * preview may be (another type, a wildcard path), a route that had one sends
  * `previewTitle: ''`, so the save is not refused for it. The mode is sent when it
  * changed; no card clears the details in the same request, or it is refused.
+ *
+ * The picture of the file is an image like another, sent when it is another one,
+ * and taken off as one is. It stays without a title, so clearing the title names
+ * it once more: the Worker clears every field the request does not name.
  */
 function previewEditPatch(
   opened: RouteFormValues,
@@ -326,14 +384,22 @@ function previewEditPatch(
   if (final.previewMode === 'none') {
     return mode.previewMode && hadTitle ? { ...mode, previewTitle: '' } : mode;
   }
+  const [before, image] = [imageOf(opened), imageOf(final)];
+  const [hadPicture, picture] = [formPicture(opened) !== null, formPicture(final) !== null];
+  const isOther =
+    before.previewImageBucket !== image.previewImageBucket ||
+    before.previewImageKey !== image.previewImageKey;
+  // Both halves together, also to take the picture off
+  const pictureChange = (hadPicture || picture) && isOther ? image : {};
   if (final.previewTitle.trim() === '') {
-    return hadTitle ? { ...mode, previewTitle: '' } : mode;
+    if (!hadTitle) return { ...mode, ...pictureChange };
+    return { ...mode, previewTitle: '', ...(picture ? image : {}) };
   }
   const patch: RouteEditPatch = { ...mode };
   for (const field of PREVIEW_FORM_FIELDS) {
     if (final[field] !== opened[field]) Object.assign(patch, { [field]: final[field] });
   }
-  return patch;
+  return { ...patch, ...pictureChange };
 }
 
 /**
@@ -438,12 +504,18 @@ const STORED_TEXTS: ReadonlyMap<string, (raw: string) => string | null> = new Ma
  */
 export function unappliedPatchFields(patch: UpdateRouteInput, route: Route): string[] {
   const routeFields = new Map<string, unknown>(Object.entries(route));
-  // A cleared title clears every preview field (v1.48.0), but not the mode
+  // A cleared title clears every preview field (v1.48.0), but not the mode, nor a
+  // picture of the file named beside it
   const previewCleared = patch.previewTitle === '';
+  const namesPicture = isAutomaticPictureKey(patch.previewImageKey);
+  const staysCleared = (field: string) =>
+    field !== 'previewMode' &&
+    field.startsWith('preview') &&
+    !(namesPicture && field.startsWith('previewImage'));
   return Object.entries(patch)
     .filter(([field, value]) => {
       const stored = routeFields.get(field);
-      if (previewCleared && field !== 'previewMode' && field.startsWith('preview')) {
+      if (previewCleared && staysCleared(field)) {
         return stored !== undefined;
       }
       // The Worker sanitises these texts and stores a cleared size as none

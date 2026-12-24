@@ -15,11 +15,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { MemoryRouter, useNavigate } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as ApiClientModule from '@/lib/api-client';
-import type { R2ListResponse, StorageListParams } from '@/lib/api-client';
+import type { PictureLeft, R2ListResponse, StorageListParams } from '@/lib/api-client';
 
 const state = vi.hoisted(() => ({
   /** Whether `assets` is a read-only bucket. */
   assetsAccess: 'read-write' as 'read-write' | 'read-only',
+  left: [] as PictureLeft[],
   list: vi.fn<(bucket: string, params?: StorageListParams) => Promise<R2ListResponse>>(),
   remove: vi.fn<(bucket: string, key: string, version?: string) => Promise<void>>(),
   rename: vi.fn<(bucket: string, oldKey: string, newKey: string) => Promise<unknown>>(),
@@ -43,6 +44,7 @@ vi.mock('@/lib/api-client', async importOriginal => {
       { name: 'assets', access: state.assetsAccess },
     ],
     listObjects: state.list,
+    picturesLeft: async () => state.left,
     // A linked file's details: still on their way
     getObjectMeta: () => new Promise(() => {}),
     deleteObject: state.remove,
@@ -189,6 +191,7 @@ beforeEach(async () => {
   queryClient.clear();
   // The first bucket answers; the other one's listing is still on its way
   state.assetsAccess = 'read-write';
+  state.left = [];
   state.list.mockImplementation(bucket =>
     bucket === 'files' ? Promise.resolve(listing('logo.png', 'photo.png')) : never(),
   );
@@ -218,6 +221,13 @@ afterEach(async () => {
   queryClient.clear();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('says which picture of a file that is gone could not be removed', async () => {
+  state.left = [{ bucket: 'files', key: 'previews/auto/left.jpg', left: 'stored' }];
+  await act(async () => queryClient.invalidateQueries());
+  await until('the warning', () => container.textContent.includes('files/previews/auto/left.jpg'));
+  expect(container.textContent).toContain('A picture of a file may still be public.');
 });
 
 describe('Storage rows and the selected bucket', () => {

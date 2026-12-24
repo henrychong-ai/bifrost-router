@@ -15,7 +15,9 @@
 
 import {
   encodeWithinLimit,
+  type FitBox,
   fitContain,
+  isBlankPicture,
   PREVIEW_CANVAS_HEIGHT,
   PREVIEW_CANVAS_WIDTH,
   PREVIEW_MAKER_TEXT,
@@ -71,6 +73,17 @@ function waitFor(
   });
 }
 
+/** Where each painted canvas has its source: the rest is background. */
+const drawnBoxes = new WeakMap<HTMLCanvasElement, FitBox>();
+
+/** Whether what was painted on `canvas` shows nothing (`isBlankPicture`). */
+export function isBlankCanvas(canvas: HTMLCanvasElement): boolean {
+  const box = drawnBoxes.get(canvas);
+  const context = canvas.getContext('2d');
+  if (!box || !context) return false;
+  return isBlankPicture(context.getImageData(box.x, box.y, box.width, box.height).data);
+}
+
 /** Paint `drawable` letterboxed on `background` onto a new 1200 x 630 canvas. */
 export function paintPreviewCanvas(drawable: Drawable, background: string): HTMLCanvasElement {
   const box = fitContain(drawable.width, drawable.height);
@@ -83,6 +96,7 @@ export function paintPreviewCanvas(drawable: Drawable, background: string): HTML
   context.fillStyle = background;
   context.fillRect(0, 0, PREVIEW_CANVAS_WIDTH, PREVIEW_CANVAS_HEIGHT);
   context.drawImage(drawable.source, box.x, box.y, box.width, box.height);
+  drawnBoxes.set(canvas, box);
   return canvas;
 }
 
@@ -118,6 +132,9 @@ export async function imagePreviewCanvas(
   }
 }
 
+/** A moment of a film: in seconds, or worked out from its length (0 when unknown). */
+export type FilmMoment = number | ((duration: number) => number);
+
 /**
  * A frame of the film at `src` at `seconds` (clamped to its length) drawn onto
  * the preview canvas, with the film's length for the moment control
@@ -133,7 +150,7 @@ export async function imagePreviewCanvas(
  */
 export async function videoPreviewCanvas(
   src: string,
-  seconds: number,
+  seconds: FilmMoment,
   background: string,
   signal?: AbortSignal,
 ): Promise<{ canvas: HTMLCanvasElement; duration: number; at: number }> {
@@ -152,7 +169,8 @@ export async function videoPreviewCanvas(
     const known = Number.isFinite(video.duration);
     const duration = known ? video.duration : 0;
     // A moment that is not a finite number is the first frame
-    const wanted = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+    const asked = typeof seconds === 'number' ? seconds : seconds(duration);
+    const wanted = Number.isFinite(asked) ? Math.max(0, asked) : 0;
     let at = known ? Math.min(wanted, duration) : wanted;
     if (at > 0) {
       const seeked = waitFor(video, 'seeked', PREVIEW_MAKER_TEXT.videoUnreadable, signal);

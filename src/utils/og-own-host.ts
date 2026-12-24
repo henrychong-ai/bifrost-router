@@ -48,9 +48,9 @@
  */
 
 import {
-  automaticPreview,
   getContentTypeFromKey,
   isCardEligibleFile,
+  linkCardPreview,
   mayHaveAutomaticCard,
 } from '@bifrost/shared';
 import { getPath } from 'hono/utils/url';
@@ -67,7 +67,7 @@ import {
   type KVRouteConfig,
 } from '../types';
 import { stripTrailingDot } from './host-policy';
-import { buildLinkPreviewDocument, routeServablePreview } from './link-preview';
+import { buildLinkPreviewDocument, fittingPicture, routeServablePreview } from './link-preview';
 import { renderLinkPreviewHtml } from './link-preview-html';
 import { OPEN_GRAPH_REQUEST_HEADERS, type OwnHostAnswer, type OwnHostResolver } from './og-parser';
 import { validateR2Key } from './path-validation';
@@ -228,11 +228,13 @@ async function linkPreviewCard(
     getContentTypeFromKey(validation.sanitizedKey) ||
     'application/octet-stream';
   if (!isCardEligibleFile(route, contentType)) return null;
-  const servable = written ?? automaticPreview(route, requestUrl.hostname, contentType);
-  if (!servable) return null;
+  const host = requestUrl.hostname;
+  const picture = await fittingPicture(env, route, host, object.etag);
+  const shown = linkCardPreview(route, written, host, contentType, picture);
+  if (!shown) return null;
   const document = buildLinkPreviewDocument(
-    servable,
-    written ? bucketName : null,
+    shown.preview,
+    shown.automatic ? null : bucketName,
     requestUrl,
     validation.sanitizedKey,
     contentType,

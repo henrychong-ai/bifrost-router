@@ -1,10 +1,13 @@
 import {
+  automaticCardKind,
   automaticCardsOn,
   galleryEntry,
   getContentTypeFromKey,
+  hasCardForPicture,
   isGalleryDomain,
   LINK_NAMING_HINT,
   linkNamingIssues,
+  normalizeRoutePath,
   QRDesignSchema,
   renderQrSvg,
 } from '@bifrost/shared';
@@ -25,7 +28,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { CredentialTargetDialog } from '@/components/credential-target-dialog';
@@ -37,6 +40,7 @@ import { LinkPreviewFields } from '@/components/link-preview-fields';
 import { PaginationControls } from '@/components/pagination-controls';
 import { QrPreview } from '@/components/qr-preview';
 import { ReadFailure } from '@/components/read-failure';
+import { SaveWithPictureDialog } from '@/components/save-with-picture-dialog';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -103,12 +107,22 @@ import {
   useTransferRoute,
   useUpdateRoute,
 } from '@/hooks';
+import { useAutomaticPicture, usePictureFits } from '@/hooks/use-automatic-picture';
 import { useReadError } from '@/hooks/use-read-error';
 import { isRouteSourceChanged, isUncertainAnswer } from '@/lib/api-error';
+import {
+  type AutomaticPicture,
+  etagOf,
+  removeUnusedPicture,
+  type StoredPicture,
+  storeAutomaticPicture,
+  writeWithPicture,
+} from '@/lib/automatic-picture';
 import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/constants';
 import { credentialTargetParametersFromError } from '@/lib/credential-target';
 import { livePreviewCard, previewFileStatus } from '@/lib/live-preview-card';
 import { navEditRoute, useClearNavigationState } from '@/lib/navigation-state';
+import { previewMakerAvailable, previewUploadBuckets } from '@/lib/preview-image';
 import type { QrPageNavState } from '@/lib/qr-page-domain';
 import {
   formGalleryBlock,
@@ -119,9 +133,13 @@ import {
 } from '@/lib/route-gallery-form';
 import {
   formAllowsPreview,
+  formPicture,
+  hasOwnImage,
   NEW_ROUTE_FORM_VALUES,
   PREVIEW_UPLOAD_PENDING,
+  pictureFileOf,
   previewCreateFields,
+  previewFileContentType,
   previewFileIsImage,
   previewFormBlocked,
   previewFormErrors,
@@ -216,13 +234,29 @@ type RouteFormProps =
   | {
       mode: 'edit';
       route: Route;
-      onSubmit: (data: UpdateRouteInput, pathChanged: boolean, newPath?: string) => void;
+      onSubmit: (
+        data: UpdateRouteInput,
+        pathChanged: boolean,
+        newPath?: string,
+        picture?: PictureOfSave,
+      ) => void;
       onCancel: () => void;
       isSubmitting: boolean;
       allowedDomains?: string[];
       onTransfer?: (toDomain: string) => void;
       allDomainRoutes?: Map<string, Route[]>;
     };
+
+/** What an edit did about the picture of its file before it was sent. */
+interface PictureOfSave {
+  /** The form asked about the move already, together with the picture. */
+  confirmed: boolean;
+  /** The picture this form stored, which nothing names if the edit is refused. */
+  stored: StoredPicture | null;
+}
+
+/** A save that goes without the picture somebody could have expected says so. */
+const WITHOUT_PICTURE = 'This save goes without a picture of the file. Edit the link to add one.';
 
 function RouteForm(props: RouteFormProps) {
   const { mode, route, onSubmit, onCancel, isSubmitting } = props;
@@ -379,10 +413,67 @@ function RouteForm(props: RouteFormProps) {
     ? storedContentTypeOf(previewFileMeta.data?.httpMetadata?.contentType)
     : undefined;
   const previewHost = route?.domain ?? formData.domain;
+  // The picture of the file, on a domain that shows them: drawn by itself for a file
+  // this dialog names, never for a link opened for another edit, where it is offered
+  const pictureKind = automaticCardKind(previewFileContentType(formData.target, storedContentType));
+  // While the details are being read, the name says whether there may be one
+  const mayGivePicture = previewFileChecking
+    ? pictureKind !== null || getContentTypeFromKey(formData.target) === null
+    : previewFileSettled && previewFileMeta.data !== undefined && pictureKind !== null;
+  const pictureFile =
+    previewAllowed &&
+    previewTargetReadable &&
+    formData.enabled &&
+    formData.previewMode === '' &&
+    !hasOwnImage(formData) &&
+    mayGivePicture &&
+    // Only where the link has a card to put it on
+    hasCardForPicture(
+      {
+        type: formData.type,
+        path: normalizeRoutePath(formData.path),
+        bucket: formData.bucket,
+        previewTitle: formData.previewTitle.trim(),
+      },
+      previewHost,
+    ) &&
+    previewUploadBuckets().includes(formData.bucket) &&
+    previewMakerAvailable()
+      ? { bucket: formData.bucket, key: formData.target }
+      : null;
+  const isNewFile =
+    mode === 'create' || opened.type !== 'r2' || pictureFileOf(opened) !== pictureFileOf(formData);
+  const fileEtag = previewFileSettled ? etagOf(previewFileMeta.data?.etag) : '';
+  const picture = useAutomaticPicture(
+    pictureFile,
+    previewFileChecking ? null : fileEtag,
+    previewHost,
+    isNewFile,
+  );
+  const drawn = picture.progress?.status === 'ready' ? picture.progress : null;
+  const storedPicture = drawn ? null : formPicture(formData);
+  const pictureFits = usePictureFits(storedPicture?.key, fileEtag);
+  // The form as a save would send it, with the picture shown in it
+  const shownForm = drawn
+    ? {
+        ...formData,
+        automaticPicture: {
+          of: pictureFileOf(formData),
+          bucket: drawn.picture.bucket,
+          key: drawn.picture.key,
+        },
+      }
+    : formData;
+  const leavePictureOut = () => {
+    picture.leaveOut();
+    setFormData(current => ({ ...current, automaticPicture: null }));
+  };
   // The live card: what a save now would send, decided as the Worker decides
   const previewCardDecision = livePreviewCard({
     opened,
-    current: formData,
+    current: shownForm,
+    pictureFits,
+    pictureUrl: drawn?.url,
     path: formData.path,
     stored: mode === 'edit' ? route : undefined,
     host: previewHost,
@@ -408,60 +499,152 @@ function RouteForm(props: RouteFormProps) {
     }
   };
 
+  /** What a new link sends for `form`. */
+  const createInput = (form: typeof formData, target: string): CreateRouteInput => ({
+    path: form.path,
+    type: form.type,
+    target,
+    statusCode:
+      form.type === 'redirect' && isRedirectStatusCode(form.statusCode)
+        ? form.statusCode
+        : undefined,
+    preserveQuery: form.preserveQuery,
+    preservePath: form.preservePath,
+    cacheControl: form.cacheControl || undefined,
+    hostHeader: form.type === 'proxy' ? form.hostHeader || undefined : undefined,
+    forceDownload: form.type === 'r2' ? form.forceDownload : undefined,
+    bucket: form.type === 'r2' && isR2BucketName(form.bucket) ? form.bucket : undefined,
+    enabled: form.enabled,
+    ...previewCreateFields(form, previewAllowed),
+    ...gallerySubmission(galleryForm, previewHost, 'create'),
+  });
+
+  const isMove = mode === 'edit' && formData.path !== route.path;
+
+  // A save that would put a new picture on the link asks first. The question is about
+  // the form as it is, and the file, once its details are read: when either is another
+  // it is gone, and nothing was written
+  const formNow = JSON.stringify([formData, utmEdits, route]);
+  const [asked, setAsked] = useState<{ about: string; etag: string } | null>(null);
+  const isAsking = asked?.about === formNow && (!asked.etag || asked.etag === fileEtag);
+  const isOutdated = asked !== null && !isAsking;
+  // Each question is a dialog of its own: one asked while the last is still closing
+  // would not take the focus
+  const [questions, setQuestions] = useState(0);
+  useEffect(() => {
+    if (isOutdated) toast.info('The file or the link changed meanwhile, so nothing was saved.');
+  }, [isOutdated]);
+  // Storing the picture that was chosen: ended when the question or the form closes
+  const [storing, setStoring] = useState(false);
+  const store = useRef<AbortController | null>(null);
+  // One question, one answer: a dialog that is closing can still be clicked
+  const isDecided = useRef(true);
+  const decide = () => {
+    if (isDecided.current) return false;
+    isDecided.current = true;
+    return true;
+  };
+  const stopAsking = () => {
+    isDecided.current = true;
+    store.current?.abort();
+    setAsked(null);
+  };
+  useEffect(() => {
+    if (!isAsking) isDecided.current = true;
+    return () => store.current?.abort();
+  }, [isAsking]);
+  // The picture this form stored for a save that was then refused
+  const left = useRef<StoredPicture | null>(null);
+
+  /** Write the form. `confirmed`: a move in it was asked about already. */
+  const save = (form: typeof formData, confirmed = false) => {
+    if (finalTarget === null) return;
+    if (left.current && form.automaticPicture?.key !== left.current.key) {
+      removeUnusedPicture(left.current);
+      left.current = null;
+    }
+    if (mode === 'create') {
+      sayIfUnlisted();
+      onSubmit(createInput(form, finalTarget), form.domain);
+      return;
+    }
+    // Only the fields that changed since the dialog opened (v1.38.0): an
+    // untouched field written under older limits (an over-cap target) is
+    // never re-sent and refused; a value no write accepts is never sent
+    const updates = toUpdateRouteInput(
+      routeEditPatch(opened, { ...form, target: finalTarget }, previewAllowed),
+    );
+    if (updates === null) return;
+    const { path, type, target } = route;
+    const galleryPatch = galleryEditPatch(
+      { ...openedGallery, path, type, target },
+      galleryForm,
+      previewHost,
+    );
+    sayIfUnlisted();
+    onSubmit({ ...updates, ...galleryPatch }, isMove, isMove ? form.path : undefined, {
+      confirmed,
+      stored: left.current,
+    });
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAsking) return;
     // A target the type cannot serve: nothing is saved, the alert says why
-    if (finalTarget === null || targetError !== null) return;
+    if (finalTarget === null || targetError !== null || unsupported.length > 0) return;
     // A link-preview field error holds the save too (v1.48.0)
     if (previewBlocked) return;
     // A link shown in the gallery needs a title
     if (galleryTitleNeeded !== null) return;
-
-    if (mode === 'create') {
-      sayIfUnlisted();
-      onSubmit(
-        {
-          path: formData.path,
-          type: formData.type,
-          target: finalTarget,
-          statusCode:
-            formData.type === 'redirect' && isRedirectStatusCode(formData.statusCode)
-              ? formData.statusCode
-              : undefined,
-          preserveQuery: formData.preserveQuery,
-          preservePath: formData.preservePath,
-          cacheControl: formData.cacheControl || undefined,
-          hostHeader: formData.type === 'proxy' ? formData.hostHeader || undefined : undefined,
-          forceDownload: formData.type === 'r2' ? formData.forceDownload : undefined,
-          bucket:
-            formData.type === 'r2' && isR2BucketName(formData.bucket) ? formData.bucket : undefined,
-          enabled: formData.enabled,
-          ...previewCreateFields(formData, previewAllowed),
-          ...gallerySubmission(galleryForm, previewHost, 'create'),
-        },
-        formData.domain,
-      );
-    } else {
-      const pathChanged = formData.path !== route.path;
-      // Only the fields that changed since the dialog opened (v1.38.0): an
-      // untouched field written under older limits (an over-cap target) is
-      // never re-sent and refused; a value no write accepts is never sent
-      const updates = toUpdateRouteInput(editPatch);
-      if (updates === null) return;
-      const { path, type, target } = route;
-      const galleryPatch = galleryEditPatch(
-        { ...openedGallery, path, type, target },
-        galleryForm,
-        previewHost,
-      );
-      sayIfUnlisted();
-      onSubmit(
-        { ...updates, ...galleryPatch },
-        pathChanged,
-        pathChanged ? formData.path : undefined,
-      );
+    const status = picture.progress?.status;
+    if (status === 'waiting' || status === 'drawing' || status === 'ready') {
+      isDecided.current = false;
+      setQuestions(count => count + 1);
+      setAsked({ about: formNow, etag: fileEtag });
+      return;
     }
+    if (status === 'none') toast.warning(WITHOUT_PICTURE);
+    save(formData);
   };
+
+  /** The picture first, for no longer than its limit, then the link in one write. */
+  const saveWith = async (chosen: AutomaticPicture) => {
+    if (!decide()) return;
+    const stop = new AbortController();
+    store.current = stop;
+    setStoring(true);
+    const stored = await storeAutomaticPicture(chosen, stop.signal);
+    if (stored?.version) left.current = stored;
+    setStoring(false);
+    if (stop.signal.aborted) return;
+    store.current = null;
+    setAsked(null);
+    if (!stored) toast.warning(WITHOUT_PICTURE);
+    const { bucket, key } = chosen;
+    const automaticPicture = { of: pictureFileOf(formData), bucket, key };
+    save(stored ? { ...formData, automaticPicture } : formData, true);
+  };
+
+  // The question was asked while the picture was still being made, and there is none
+  const nonePending =
+    isAsking && !['waiting', 'drawing', 'ready'].includes(picture.progress?.status ?? '');
+  const saveWithout = () => {
+    if (!decide()) return;
+    setAsked(null);
+    // Nobody answered when no picture came: a move still has to be confirmed
+    save(formData, !nonePending);
+  };
+  const latestSaveWithout = useRef(saveWithout);
+  useEffect(() => {
+    latestSaveWithout.current = saveWithout;
+  });
+  useEffect(() => {
+    if (!nonePending) return;
+    // A file of another kind never had one to miss
+    if (pictureKind !== null) toast.warning(WITHOUT_PICTURE);
+    latestSaveWithout.current();
+  }, [nonePending, pictureKind, latestSaveWithout]);
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
@@ -983,6 +1166,13 @@ function RouteForm(props: RouteFormProps) {
               fileIsImage={previewFileIsImage(formData, storedContentType)}
               automatic={automaticCardsOn(previewHost)}
               card={previewCardDecision}
+              picture={{
+                progress: picture.progress,
+                stored: storedPicture !== null,
+                fits: pictureFits,
+                onAsk: picture.ask,
+                onLeaveOut: leavePictureOut,
+              }}
               maker={{
                 // Only a target the storage API would read, as the live card;
                 // otherwise the button is off with its hint
@@ -1070,6 +1260,25 @@ function RouteForm(props: RouteFormProps) {
         </output>
       )}
 
+      <SaveWithPictureDialog
+        key={questions}
+        open={isAsking && !nonePending}
+        progress={picture.progress}
+        kind={pictureKind}
+        move={
+          isMove
+            ? {
+                title: MOVE_TITLE,
+                question: <MoveQuestion from={route.path} to={formData.path} hasChanges />,
+              }
+            : undefined
+        }
+        storing={storing}
+        onWith={chosen => void saveWith(chosen)}
+        onWithout={saveWithout}
+        onClose={stopAsking}
+      />
+
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onCancel} className="font-inter">
           Cancel
@@ -1093,6 +1302,55 @@ function RouteForm(props: RouteFormProps) {
     </form>
   );
 }
+
+/** An edit without a picture of its own. */
+const NO_PICTURE: PictureOfSave = { confirmed: false, stored: null };
+
+const MOVE_TITLE = 'Confirm Path Change';
+
+/** What a change of a link's path does, before it is done. */
+function MoveQuestion({
+  from,
+  to,
+  hasChanges,
+}: {
+  from: string | undefined;
+  to: string | undefined;
+  /** Other fields of the link are changed with it. */
+  hasChanges: boolean;
+}): React.ReactElement {
+  const code = 'font-mono text-blue-600 bg-blue-50 px-1 rounded';
+  return (
+    <div className="space-y-3 text-left">
+      <p>
+        You are changing the path from <code className={code}>{from}</code> to{' '}
+        <code className={code}>{to}</code>
+      </p>
+      <div className="bg-amber-50 border border-amber-200 rounded-md p-3 text-amber-800">
+        <p className="font-medium">⚠️ Important:</p>
+        <ul className="list-disc list-inside mt-1 text-sm space-y-1">
+          <li>
+            The old path will <strong>stop working immediately</strong>
+          </li>
+          <li>Any existing bookmarks or links will break</li>
+          <li>The route's creation date and settings will be preserved</li>
+          {hasChanges && <li>Your other changes are saved with the move, in the same write</li>}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+/** An Escape held down closes the question on top of the form, not the form as well. */
+const ignoreHeldKey = (event: KeyboardEvent) => {
+  if (event.repeat) event.preventDefault();
+};
+
+/** How a write that names a picture of the file meets a refusal (`writeWithPicture`). */
+const PICTURE_REFUSED = {
+  isOther: (error: unknown) => credentialTargetParametersFromError(error) !== null,
+  onWithout: () => toast.warning(WITHOUT_PICTURE),
+};
 
 export function RoutesPage() {
   // Filter state from context (persists during navigation)
@@ -1302,6 +1560,8 @@ export function RoutesPage() {
     newPath: string;
     updates: UpdateRouteInput;
     destinationGeneration: number | undefined;
+    /** The picture the form stored for this move. */
+    stored: StoredPicture | null;
   } | null>(null);
 
   // Every way a row's actions start (v1.41.2): each refuses a route a write
@@ -1327,7 +1587,9 @@ export function RoutesPage() {
    * opens the confirmation (`credential`: absent once acknowledged, or for a
    * write that has none); `sourceChanged`: a 409 `ROUTE_SOURCE_CHANGED`
    * closes the dialogs (`close`) and says so; anything else says `failed`
-   * and its reason, leaving the dialogs as they are.
+   * and its reason, leaving the dialogs as they are. `stored`: the picture stored for
+   * this write, which goes when the route changed: nothing was written, and the form
+   * that could have saved again is gone. It stays when nobody knows what was written.
    */
   const onWriteFailure = (
     err: unknown,
@@ -1337,6 +1599,7 @@ export function RoutesPage() {
       failed: string;
       credential?: { verb: string; retry: () => Promise<void> } | undefined;
       sourceChanged?: boolean;
+      stored?: StoredPicture | null;
     },
   ) => {
     if (isUncertainAnswer(err)) {
@@ -1352,6 +1615,7 @@ export function RoutesPage() {
     }
     setCredentialConfirm(null);
     if (options.sourceChanged && isRouteSourceChanged(err)) {
+      if (options.stored) removeUnusedPicture(options.stored);
       options.close();
       toast.error(ROUTE_CHANGED_TOAST);
       return;
@@ -1417,7 +1681,11 @@ export function RoutesPage() {
     acknowledgeCredentialTarget?: boolean,
   ) => {
     try {
-      await createRoute.mutateAsync({ data: input, domain, acknowledgeCredentialTarget });
+      await writeWithPicture(
+        input,
+        sent => createRoute.mutateAsync({ data: sent, domain, acknowledgeCredentialTarget }),
+        PICTURE_REFUSED,
+      );
       toast.success(`Route created successfully on ${domain}`);
       setCreateDialogOpen(false);
       setCredentialConfirm(null);
@@ -1435,18 +1703,29 @@ export function RoutesPage() {
     }
   };
 
+  /**
+   * Close the editor after a refusal that sent nothing: the form that could have saved
+   * again is gone, so the picture it stored goes too. The Worker keeps one that another
+   * link shows.
+   */
+  const closeRefusedEdit = (stored: StoredPicture | null) => {
+    if (stored) removeUnusedPicture(stored);
+    setEditRoute(null);
+    setCredentialConfirm(null);
+  };
+
   const handleUpdate = async (
     updates: UpdateRouteInput,
     pathChanged: boolean,
     newPath?: string,
+    picture: PictureOfSave = NO_PICTURE,
     acknowledgeCredentialTarget?: boolean,
   ) => {
     if (!editRoute) return;
     // An own write answered at this route since the version the editor
     // opened (v1.41.1): nothing is sent, and the reopen edits the current one
     if (changedWhileOpen(editRoute)) {
-      setEditRoute(null);
-      setCredentialConfirm(null);
+      closeRefusedEdit(picture.stored);
       toast.error(ROUTE_CHANGED_WHILE_OPEN_TOAST);
       return;
     }
@@ -1459,13 +1738,16 @@ export function RoutesPage() {
     }
 
     if (pathChanged && newPath) {
-      // Show confirmation dialog instead of immediately updating
-      setMigrationConfirm({
+      const move = {
         route: editRoute,
         newPath,
         updates,
         destinationGeneration: destinationGeneration(editRoute, newPath),
-      });
+        stored: picture.stored,
+      };
+      // Asked first, unless the question about the picture asked it too
+      if (picture.confirmed) await handleConfirmMigration(move);
+      else setMigrationConfirm(move);
       return;
     }
 
@@ -1475,15 +1757,20 @@ export function RoutesPage() {
 
     // Normal update (no path change)
     try {
-      await updateRoute.mutateAsync({
-        path: target.path,
-        data: updates,
-        domain: requireWriteDomain(target.domain, filters.domain),
-        acknowledgeCredentialTarget,
-        // The version this dialog edited (v1.40.0): a route changed since it
-        // was loaded, by anyone, is refused (409) instead of overwritten
-        expectedUpdatedAt: target.updatedAt,
-      });
+      await writeWithPicture(
+        updates,
+        sent =>
+          updateRoute.mutateAsync({
+            path: target.path,
+            data: sent,
+            domain: requireWriteDomain(target.domain, filters.domain),
+            acknowledgeCredentialTarget,
+            // The version this dialog edited (v1.40.0): a route changed since it
+            // was loaded, by anyone, is refused (409) instead of overwritten
+            expectedUpdatedAt: target.updatedAt,
+          }),
+        PICTURE_REFUSED,
+      );
       toast.success('Route updated successfully');
       setEditRoute(null);
       setCredentialConfirm(null);
@@ -1499,8 +1786,9 @@ export function RoutesPage() {
         failed: 'Failed to update route',
         credential: acknowledgeCredentialTarget
           ? undefined
-          : { verb: 'Save', retry: () => handleUpdate(updates, false, undefined, true) },
+          : { verb: 'Save', retry: () => handleUpdate(updates, false, undefined, picture, true) },
         sourceChanged: true,
+        stored: picture.stored,
       });
     }
   };
@@ -1595,8 +1883,7 @@ export function RoutesPage() {
       destinationGeneration(route, newPath) !== plan.destinationGeneration
     ) {
       setMigrationConfirm(null);
-      setEditRoute(null);
-      setCredentialConfirm(null);
+      closeRefusedEdit(plan.stored);
       toast.error(ROUTE_CHANGED_WHILE_OPEN_TOAST);
       return;
     }
@@ -1606,8 +1893,7 @@ export function RoutesPage() {
     const existing = ownRouteAtDestination(route, newPath);
     if (existing) {
       setMigrationConfirm(null);
-      setEditRoute(null);
-      setCredentialConfirm(null);
+      closeRefusedEdit(plan.stored);
       toast.error(`A route already exists at ${existing.path}. Reopen it to choose another path.`);
       return;
     }
@@ -1622,16 +1908,25 @@ export function RoutesPage() {
     }
 
     let moved: Route;
+    // What was written: without the picture when the write with it was refused
+    let sent = updates;
     try {
-      moved = await migrateRoute.mutateAsync({
-        oldPath: route.path,
-        newPath,
-        domain,
+      moved = await writeWithPicture(
         updates,
-        acknowledgeCredentialTarget,
-        // The version the dialog edited (v1.40.0), as for an edit
-        expectedUpdatedAt: route.updatedAt,
-      });
+        changes => {
+          sent = changes;
+          return migrateRoute.mutateAsync({
+            oldPath: route.path,
+            newPath,
+            domain,
+            updates: changes,
+            acknowledgeCredentialTarget,
+            // The version the dialog edited (v1.40.0), as for an edit
+            expectedUpdatedAt: route.updatedAt,
+          });
+        },
+        PICTURE_REFUSED,
+      );
     } catch (err) {
       // No definite answer (v1.41.2): the route may have moved, so the
       // confirmation and the editor close; the hook dropped what the store
@@ -1652,6 +1947,7 @@ export function RoutesPage() {
           ? undefined
           : { verb: 'Migrate', retry: () => handleConfirmMigration(plan, true) },
         sourceChanged: true,
+        stored: plan.stored,
       });
       return;
     }
@@ -1663,7 +1959,7 @@ export function RoutesPage() {
       toast.success(`Route migrated from ${route.path} to ${moved.path}`);
       return;
     }
-    const unapplied = unappliedPatchFields(updates, moved);
+    const unapplied = unappliedPatchFields(sent, moved);
     if (unapplied.length === 0) {
       toast.success(`Route migrated from ${route.path} to ${moved.path} and updated`);
     } else {
@@ -1713,7 +2009,7 @@ export function RoutesPage() {
               New Route
             </Button>
           </DialogTrigger>
-          <DialogContent className="sm:max-w-xl lg:max-w-2xl">
+          <DialogContent className="sm:max-w-xl lg:max-w-2xl" onEscapeKeyDown={ignoreHeldKey}>
             <DialogHeader>
               <DialogTitle className="font-inter font-semibold text-blue-950">
                 Create Route
@@ -2210,7 +2506,7 @@ export function RoutesPage() {
       </Dialog>
 
       <Dialog open={!!editRoute} onOpenChange={() => setEditRoute(null)}>
-        <DialogContent className="sm:max-w-xl lg:max-w-2xl">
+        <DialogContent className="sm:max-w-xl lg:max-w-2xl" onEscapeKeyDown={ignoreHeldKey}>
           <DialogHeader>
             <DialogTitle className="font-inter font-semibold text-blue-950">Edit Route</DialogTitle>
             <DialogDescription className="font-inter">
@@ -2250,8 +2546,8 @@ export function RoutesPage() {
             <RouteForm
               mode="edit"
               route={editRoute}
-              onSubmit={(updates, pathChanged, newPath) =>
-                void handleUpdate(updates, pathChanged, newPath)
+              onSubmit={(updates, pathChanged, newPath, picture) =>
+                void handleUpdate(updates, pathChanged, newPath, picture)
               }
               onCancel={() => setEditRoute(null)}
               isSubmitting={updateRoute.isPending || isWritePending(editRoute)}
@@ -2328,32 +2624,16 @@ export function RoutesPage() {
       <AlertDialog open={!!migrationConfirm} onOpenChange={() => setMigrationConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle className="font-inter">Confirm Path Change</AlertDialogTitle>
+            <AlertDialogTitle className="font-inter">{MOVE_TITLE}</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-3">
-                <p>
-                  You are changing the path from{' '}
-                  <code className="font-mono text-blue-600 bg-blue-50 px-1 rounded">
-                    {migrationConfirm?.route.path}
-                  </code>{' '}
-                  to{' '}
-                  <code className="font-mono text-blue-600 bg-blue-50 px-1 rounded">
-                    {migrationConfirm?.newPath}
-                  </code>
-                </p>
-                <div className="bg-amber-50 border border-amber-200 rounded-md p-3 text-amber-800">
-                  <p className="font-medium">⚠️ Important:</p>
-                  <ul className="list-disc list-inside mt-1 text-sm space-y-1">
-                    <li>
-                      The old path will <strong>stop working immediately</strong>
-                    </li>
-                    <li>Any existing bookmarks or links will break</li>
-                    <li>The route's creation date and settings will be preserved</li>
-                    {migrationConfirm && Object.keys(migrationConfirm.updates).length > 0 && (
-                      <li>Your other changes are saved with the move, in the same write</li>
-                    )}
-                  </ul>
-                </div>
+              <div>
+                <MoveQuestion
+                  from={migrationConfirm?.route.path}
+                  to={migrationConfirm?.newPath}
+                  hasChanges={
+                    !!migrationConfirm && Object.keys(migrationConfirm.updates).length > 0
+                  }
+                />
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>

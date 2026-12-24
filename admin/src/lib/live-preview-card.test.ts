@@ -33,7 +33,11 @@ import {
   previewFileStatus,
   previewRecordIfSaved,
 } from './live-preview-card';
-import { useAutomaticCards, usePreviewBuckets } from './preview-buckets.fixture';
+import {
+  useAutomaticCards,
+  useAutomaticPictures,
+  usePreviewBuckets,
+} from './preview-buckets.fixture';
 import {
   NEW_ROUTE_FORM_VALUES,
   PREVIEW_IMAGE_INCOMPLETE,
@@ -45,6 +49,7 @@ import type { Route } from './schemas';
 
 usePreviewBuckets();
 const turnOn = useAutomaticCards();
+const allowPictures = useAutomaticPictures();
 
 const HOST = 'links.example.com';
 const DEFAULT = { bucket: 'assets', key: 'previews/default.png', width: 1200, height: 630 };
@@ -480,5 +485,79 @@ describe('livePreviewCard: the automatic card', () => {
   it('says first what holds the save', () => {
     turnOn(HOST);
     expect(live({ previewDescription: 'No title' })).toEqual(none);
+  });
+});
+
+/** The dialog opened on `route` and saved as it is. */
+const show = (route: Route, more: Partial<Parameters<typeof livePreviewCard>[0]> = {}) => {
+  const opened = routeFormValues(route);
+  return live(opened, { opened, stored: route, path: route.path, ...more });
+};
+
+describe('livePreviewCard: the picture of the file', () => {
+  const key = 'previews/auto/v2-0123456789abcdef-fafafa-0123456789abcdef.jpg';
+  const pictured = stored({
+    previewTitle: undefined,
+    previewDescription: undefined,
+    previewImageBucket: 'files',
+    previewImageKey: key,
+  });
+  const url = `https://files.example.com/${key}`;
+
+  it('is shown while it fits the file, else the default image', () => {
+    turnOn(HOST);
+    allowPictures(HOST);
+    // Not known yet counts as fitting
+    for (const pictureFits of [true, undefined]) {
+      expect(show(pictured, { pictureFits })).toMatchObject({
+        picture: 'document',
+        automatic: 'document',
+        imageCheckedOnSave: false,
+        card: { image: { url } },
+      });
+    }
+    const stale = show(pictured, { pictureFits: false });
+    expect(stale).toMatchObject({ send: true, card: { imageSource: 'default' } });
+    expect(stale).not.toHaveProperty('picture');
+  });
+
+  it('is shown from this page while it is not stored yet', () => {
+    turnOn(HOST);
+    allowPictures(HOST);
+    expect(show(pictured, { pictureUrl: 'blob:drawn' })).toMatchObject({
+      card: { image: { url: 'blob:drawn' } },
+    });
+  });
+
+  it('goes with a written card too, without the note on automatic ones', () => {
+    allowPictures(HOST);
+    const titled = show({ ...pictured, previewTitle: 'Mine' });
+    expect(titled).toMatchObject({ picture: 'document', card: { title: 'Mine', image: { url } } });
+    expect(titled).not.toHaveProperty('automatic');
+    // One of an earlier file leaves the text
+    const stale = show({ ...pictured, previewTitle: 'Mine' }, { pictureFits: false });
+    expect(stale).toMatchObject({ card: { title: 'Mine', imageSource: 'default' } });
+  });
+
+  it('is not shown on a domain without pictures, nor makes a card by itself', () => {
+    turnOn(HOST);
+    expect(show(pictured)).toMatchObject({ send: true, card: { imageSource: 'default' } });
+    expect(show(pictured)).not.toHaveProperty('picture');
+    expect(show(pictured, { defaults: {} })).toEqual({ send: false, reason: PREVIEW_TITLE_NEEDED });
+  });
+
+  it('keeps the size of the film in the record a save leaves', () => {
+    const film = {
+      ...pictured,
+      previewTitle: 'Film',
+      previewVideoWidth: 640,
+      previewVideoHeight: 360,
+    };
+    const opened = routeFormValues(film);
+    expect(previewRecordIfSaved(opened, opened, film).record).toEqual({
+      previewTitle: 'Film',
+      previewVideoWidth: 640,
+      previewVideoHeight: 360,
+    });
   });
 });

@@ -4,6 +4,7 @@
  * whole Worker; everybody else, and every other file, is served as before.
  */
 import { env } from 'cloudflare:test';
+import { AUTOMATIC_PICTURE_DOMAINS, automaticPictureKey } from '@bifrost/shared';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Bindings, KVRouteConfig } from '../../src/types';
 import { ownHostResolver } from '../../src/utils/og-own-host';
@@ -15,10 +16,16 @@ import {
   seedR2Object,
   seedRoute,
 } from '../helpers';
-import { useAutomaticCards, usePreviewBuckets } from '../link-preview-config';
+import {
+  DEFAULT_CARD_IMAGE,
+  useAutomaticCards,
+  useAutomaticPictures,
+  usePreviewBuckets,
+} from '../link-preview-config';
 
 usePreviewBuckets();
 const turnOn = useAutomaticCards();
+const allowPictures = useAutomaticPictures();
 
 const HOST = 'links.example.com';
 const AGENTS = {
@@ -311,5 +318,108 @@ describe('the dashboard’s own preview of a link', () => {
     expect(card).not.toContain('files.example.com');
     expect(await panel('/plain')).toBe('minimal');
     expect(await panel('/page')).toBe('minimal');
+  });
+});
+
+const addressOf = (key: string) => `https://files.example.com/${key}`;
+const nameOf = async (file: string) =>
+  automaticPictureKey(
+    (await env.FILES_BUCKET.head(file))?.etag ?? '',
+    '#FFFFFF',
+    new TextEncoder().encode('jpeg').buffer,
+  );
+
+describe('a picture of the file on the card', () => {
+  const FILE = 'store/north.pdf';
+  const PATH = '/annual-report';
+  const DEFAULT = `https://assets.example.com/${DEFAULT_CARD_IMAGE.key}`;
+
+  /** The picture of `file` as it is now, stored and named by the link. */
+  const withPicture = async (file: string, change: Partial<KVRouteConfig> = {}) => {
+    const key = await nameOf(file);
+    await seedR2Object(key, 'jpeg', 'image/jpeg');
+    await link(PATH, file, {
+      previewImageBucket: 'files',
+      previewImageKey: key,
+      previewImageWidth: 1200,
+      previewImageHeight: 630,
+      ...change,
+    });
+    return key;
+  };
+
+  /** The image a fetcher and the dashboard's panel are given: always the same. */
+  const imageOf = async () => {
+    const image = /property="og:image" content="([^"]+)"/;
+    const given = image.exec((await send(PATH, AGENTS.whatsapp)).body)?.[1];
+    expect(image.exec(await panel(PATH))?.[1]).toBe(given);
+    return given;
+  };
+
+  beforeEach(() => {
+    turnOn(HOST);
+    allowPictures(HOST);
+  });
+
+  it('shows it with the automatic title, and beside a written one', async () => {
+    const key = await withPicture(FILE);
+    expect(await imageOf()).toBe(addressOf(key));
+    const { body } = await send(PATH, AGENTS.whatsapp);
+    expect(body).toContain('<meta property="og:title" content="Annual report">');
+    expect(body).toContain('<meta property="og:image:width" content="1200">');
+    await withPicture(FILE, { previewTitle: 'Mine' });
+    expect(await imageOf()).toBe(addressOf(key));
+  });
+
+  it('is given to no app that shows the file itself', async () => {
+    await withPicture('store/film.mp4');
+    expect((await send(PATH, AGENTS.discord)).body).toBe('store/film.mp4');
+    expect((await send(PATH, AGENTS.whatsapp)).isCard).toBe(true);
+  });
+
+  it.each<[string, () => Promise<unknown>]>([
+    ['the file was replaced', () => seedR2Object(FILE, 'other bytes', 'application/pdf')],
+    [
+      'the link leads to another file',
+      async () => {
+        await seedR2Object('store/b.pdf', 'other bytes', 'application/pdf');
+        await withPicture(FILE, { target: 'store/b.pdf' });
+      },
+    ],
+    ['the picture is gone', async () => env.FILES_BUCKET.delete(await nameOf(FILE))],
+    [
+      'the operator took the domain out',
+      async () => void (AUTOMATIC_PICTURE_DOMAINS as string[]).splice(0),
+    ],
+  ])('the default image shows when %s', async (_label, change) => {
+    await withPicture(FILE);
+    await change();
+    expect(await imageOf()).toBe(DEFAULT);
+    const text = (await env.ROUTES.get(`${HOST}:${PATH}`)) ?? '{}';
+    await seedRoute({ ...(JSON.parse(text) as KVRouteConfig), previewTitle: 'Mine' }, HOST);
+    expect(await imageOf()).toBe(DEFAULT);
+  });
+
+  it('a renamed file keeps it: the same bytes', async () => {
+    const key = await withPicture(FILE);
+    await seedR2Object('store/renamed.pdf', FILE, 'application/pdf');
+    await withPicture(FILE, { target: 'store/renamed.pdf' });
+    expect(await imageOf()).toBe(addressOf(key));
+  });
+
+  it('an image somebody chose is compared with nothing', async () => {
+    await withPicture(FILE, { previewTitle: 'Mine', previewImageKey: 'previews/chosen.jpg' });
+    await seedR2Object(FILE, 'other bytes', 'application/pdf');
+    expect(await imageOf()).toBe(addressOf('previews/chosen.jpg'));
+  });
+
+  it('a failed look at the picture costs the card nothing but it', async () => {
+    const key = await withPicture(FILE);
+    const real = env.FILES_BUCKET.head.bind(env.FILES_BUCKET);
+    vi.spyOn(env.FILES_BUCKET, 'head').mockImplementation(async asked => {
+      if (asked === key) throw new Error('R2 is away');
+      return real(asked);
+    });
+    expect(await imageOf()).toBe(DEFAULT);
   });
 });

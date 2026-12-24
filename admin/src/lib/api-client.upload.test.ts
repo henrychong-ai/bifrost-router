@@ -65,6 +65,16 @@ describe('storageApi.uploadObject', () => {
     );
   });
 
+  it('says of which file it is a picture, only when it is one', async () => {
+    const fetchMock = answer(JSON.stringify({ success: true, data: { key: 'a.jpg' } }));
+    await storageApi.uploadObject('assets', file(), 'a.jpg', { pictureOf: 'docs/a.pdf' });
+    await storageApi.uploadObject('assets', file(), 'a.jpg');
+    const sent = fetchMock.mock.calls.map(([, init]) =>
+      init?.body instanceof FormData ? init.body.get('pictureOf') : 'no form',
+    );
+    expect(sent).toEqual(['docs/a.pdf', null]);
+  });
+
   it('a refusal is still the API error, with its code', async () => {
     answer(
       JSON.stringify({ success: false, error: 'Object exists', code: 'STORE_OBJECT_EXISTS' }),

@@ -1,9 +1,15 @@
-import { isPreviewImageBucket, r2ObjectId, routeR2ObjectId } from '@bifrost/shared';
+import {
+  AUTOMATIC_PICTURE_DOMAINS,
+  isPreviewImageBucket,
+  r2ObjectId,
+  routeR2ObjectId,
+} from '@bifrost/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import type { R2MetadataUpdate, StorageListParams } from '@/lib/api-client';
 import { api } from '@/lib/api-client';
 import { PREVIEW_SOURCE_DETAILS_TIMEOUT_MS, requestDeadline } from '@/lib/preview-image';
+import { retryReads } from '@/lib/query-retry';
 import type { RouteWithDomain } from '@/lib/schemas';
 import { storageListsAreStale } from '@/lib/storage-write-outcome';
 import { routeKeys, usePendingRouteView } from './use-routes';
@@ -82,6 +88,22 @@ export function useObjectMeta(bucket: string, key: string, options: ObjectMetaRe
     queryFn: ({ signal }) => readObjectMeta(bucket, key, signal),
     enabled: !!bucket && !!key,
     ...options,
+  });
+}
+
+/**
+ * The pictures of files that are gone which could not be removed. Under the storage
+ * key, so deleting one asks again; and every minute while a domain shows pictures or
+ * one is left, because a removal is tried for some time after the write that began it.
+ */
+export function usePicturesLeft() {
+  return useQuery({
+    queryKey: [...storageKeys.all, 'pictures-left'],
+    queryFn: () => api.storage.picturesLeft(),
+    staleTime: 30_000,
+    refetchInterval: ({ state }) =>
+      AUTOMATIC_PICTURE_DOMAINS.length > 0 || state.data?.length ? 60_000 : false,
+    retry: retryReads(1),
   });
 }
 
