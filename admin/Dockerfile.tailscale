@@ -1,13 +1,13 @@
-# Build stage
-FROM node:24-alpine AS builder
+# Build stage. By digest: it holds the tools that make the bundle, and Dependabot
+# raises it. The stage that serves stays on a tag, so a rebuild takes its fixes
+FROM node:26.15.1-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS builder
 
 WORKDIR /app
 
-# pnpm comes through Corepack, at the version and hash package.json pins. The
-# image's own Corepack can be too old for pnpm 12, so one release of it is
-# installed; --force, because the image has a global yarn and Corepack's
-# package brings that command too (v1.51.8)
-RUN npm install --global --force corepack@0.37.0 && corepack enable
+# pnpm comes through Corepack, at the version and hash package.json pins. Node 26
+# ships no Corepack, so one release of it is installed, checked by its SHA-512
+COPY scripts/install-corepack.sh /tmp/
+RUN sh /tmp/install-corepack.sh
 
 # Copy workspace manifests needed for pnpm install (lockfile-only set — keeps
 # this layer stable across CHANGELOG.md edits and non-dep file changes)

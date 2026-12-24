@@ -85,7 +85,7 @@ This repo is designed as a forkable template. Follow these steps to deploy your 
 
 ### Prerequisites
 
-- Node.js 24, or 26 and later (see `.nvmrc`; Vitest 5 does not support Node 25)
+- Node.js 26.12.1 or later (see `.nvmrc`). It ships no Corepack; the next line installs it. The MCP server alone also builds and runs on Node.js 24.22.1 or later
 - [pnpm](https://pnpm.io/) 12, through Corepack 0.35.0 or newer: run `npm install --global corepack@0.37.0 && corepack enable` once (add `--force` if npm says that a `yarn` or `pnpm` command already exists). The version `package.json` pins then starts by itself inside the checkout. An older Corepack fails with `Cannot find module …/pnpm.cjs`
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) with Workers enabled (free plan works)
 - [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) authenticated (`wrangler login`)

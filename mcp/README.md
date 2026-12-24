@@ -16,6 +16,8 @@ MCP (Model Context Protocol) server for bifrost. Provides AI-powered route, anal
 
 ### Build
 
+Node.js 24.22.1 or later, or 26.12.1 or later, for the build and for the `command` your client starts the server with. On Node 24 the install warns that the rest of the repository wants Node 26; the server works.
+
 ```bash
 # From the monorepo root
 pnpm install

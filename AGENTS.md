@@ -173,13 +173,15 @@ pnpm run check:dashboard-container # Docker: build the dashboard image and check
 pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CHANGELOG.md
 ```
 
-**pnpm 12 (v1.51.8).** `packageManager` in `package.json` pins it with its SHA-512, and Corepack 0.35.0 or newer starts it (`npm install --global corepack@0.37.0 && corepack enable`). Run pnpm inside the checkout: started from another folder with `-C`, it is another version.
+**Node 26** (`.nvmrc`, `engines`) runs the tools, CI and the dashboard images. The MCP server and `shared`, which it is built from, also support Node 24, from 24.22.1 on: people run that server on their own machine. The floors (24.22.1, 26.12.1) are the first releases that refuse the compromised eMudhra certificate keys. So those two keep `@types/node` 24, and a function that only Node 26 has fails their type check.
+
+**pnpm 12 (v1.51.8).** `packageManager` in `package.json` pins it with its SHA-512, and Corepack 0.35.0 or newer starts it. Node 26 ships none: `npm install --global corepack@0.37.0 && corepack enable`. Run pnpm inside the checkout: started from another folder with `-C`, it is another version.
 - **All pnpm settings are in `pnpm-workspace.yaml`** (overrides, patches, install scripts); a `pnpm` field in `package.json` is ignored. `scripts/check-pnpm-settings.test.mjs` (in `test:gates`) fails when a floor, the patch or a safe setting goes missing or is loosened: change it there and in the workspace file together.
 - **After a pull run `pnpm install` once.** Until then no script starts (`verifyDepsBeforeRun: error`, `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`). Without a terminal: `CI=true pnpm install --frozen-lockfile`. A CI job that installs nothing calls `node scripts/…` directly.
 - **An install script needs an entry in `allowBuilds`,** `true` or `false`; an undecided one fails the install (`ERR_PNPM_IGNORED_BUILDS`).
 - **A version less than a day old is refused** (`minimumReleaseAgeStrict: true`), also in a frozen install, and so is one the registry gives no publish date for. In a terminal pnpm asks instead, and a yes writes the exclusion. For an urgent security fix name that exact version under `minimumReleaseAgeExclude` (`name@1.2.3`) in the same commit, and remove the entry once it is a day old.
 - **`pnpm-lock.yaml` starts with a section about pnpm itself;** commit it. To change the version: `corepack use pnpm@<version>`.
-- CI and both dashboard images install the same Corepack release; `scripts/check-pnpm-settings.test.mjs` keeps them in step.
+- CI and both dashboard images install one Corepack release with `scripts/install-corepack.sh`, which checks its SHA-512 first. Change the version and the hash there together.
 
 **Speed is checked by counting work, not time.** `test/performance/request-work.test.ts` sends requests through the whole Worker and compares every storage, cache, and upstream call with a list, in rounds: calls made side by side share a round, and a call that waits for an earlier answer opens the next. `analytics-work.test.ts` does the same for the statements of the analytics summary, the index each one uses, and the rows it reads. No clock is involved, so a busy machine changes nothing. If a change adds a read or a round on purpose, change the list and say why in the commit: each round before the response is time every visitor waits. Counting does not see slow code between the calls; `benchmark:routing` and `benchmark:analytics` print those times, without a limit.
 

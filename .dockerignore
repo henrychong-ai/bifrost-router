@@ -18,7 +18,8 @@ src
 test
 drizzle
 openapi
-scripts
+scripts/*
+!scripts/install-corepack.sh
 
 # Other packages (not needed for dashboard build)
 mcp

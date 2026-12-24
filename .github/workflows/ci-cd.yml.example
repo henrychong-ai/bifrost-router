@@ -56,7 +56,7 @@ jobs:
           package-manager-cache: false
 
       - name: Setup pnpm
-        run: npm install --global --force corepack@0.37.0 && corepack enable
+        run: sh scripts/install-corepack.sh
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -105,7 +105,7 @@ jobs:
           package-manager-cache: false
 
       - name: Setup pnpm
-        run: npm install --global --force corepack@0.37.0 && corepack enable
+        run: sh scripts/install-corepack.sh
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

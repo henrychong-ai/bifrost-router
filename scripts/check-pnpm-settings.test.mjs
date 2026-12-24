@@ -13,8 +13,6 @@ const root = resolve(import.meta.dirname, '..');
 const read = path => readFileSync(resolve(root, path), 'utf8');
 const workspace = parse(read('pnpm-workspace.yaml'));
 
-const COREPACK = 'corepack@0.37.0';
-
 test('package.json files hold no pnpm settings, and pnpm 12 is pinned by hash', () => {
   for (const directory of workspace.packages) {
     const manifest = JSON.parse(read(`${directory}/package.json`));
@@ -103,7 +101,11 @@ test('no script starts on old packages, and the safe defaults stay on', () => {
   }
 });
 
-test('CI and the dashboard images take pnpm from one Corepack release', () => {
+test('CI and the dashboard images take pnpm from one Corepack release, checked by its hash', () => {
+  const installer = read('scripts/install-corepack.sh');
+  assert.match(installer, /^version=\d+\.\d+\.\d+\nsha512=[0-9a-f]{128}$/m);
+  // The build context leaves scripts/ out, but for this file
+  assert.match(read('.dockerignore'), /^scripts\/\*\n!scripts\/install-corepack\.sh$/m);
   for (const [file, installs] of [
     ['.github/workflows/ci.yml', 1],
     ['.github/workflows/ci-cd.yml.example', 2],
@@ -111,10 +113,19 @@ test('CI and the dashboard images take pnpm from one Corepack release', () => {
     ['admin/Dockerfile.tailscale', 1],
   ]) {
     const source = read(file);
-    const command = `npm install --global --force ${COREPACK} && corepack enable`;
-    assert.equal(source.split(command).length - 1, installs, file);
+    assert.equal(source.split(/\bsh \S*install-corepack\.sh\b/).length - 1, installs, file);
+    assert.doesNotMatch(source, /corepack@|npm install --global/, file);
     // No second version of pnpm, and no setting through the environment
     assert.doesNotMatch(source, /pnpm@\d|pnpm\/action-setup|corepack prepare/, file);
     assert.doesNotMatch(source, /p?npm_config_/i, file);
   }
+});
+
+test('both dashboard images build on one Node image, by digest, of the version .nvmrc names', () => {
+  const images = ['admin/Dockerfile', 'admin/Dockerfile.tailscale'].map(
+    file => /^FROM (\S+) AS builder$/m.exec(read(file))?.[1] ?? '',
+  );
+  assert.equal(images[0], images[1]);
+  assert.match(images[0], /^node:\d+\.\d+\.\d+-alpine@sha256:[0-9a-f]{64}$/);
+  assert.equal(/^node:(\d+)/.exec(images[0])?.[1], read('.nvmrc').trim());
 });

@@ -31,7 +31,7 @@
  * rather than a hand-copied DDL, so the fixture cannot drift from the real
  * migration chain (0010 and 0011 do not touch `feedback`).
  *
- * `node:sqlite` is unflagged on Node 24, which `engines` pins — no new
+ * `node:sqlite` is unflagged on Node 26, which `engines` pins — no new
  * dependency and no wrangler subprocess. Splitting uses wrangler's own
  * `unstable_splitSqlQuery` so the gate counts statements the same way the real
  * apply does, with a comment-aware fallback if that export moves.

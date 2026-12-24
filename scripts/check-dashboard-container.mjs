@@ -248,7 +248,7 @@ function startUpstream(name, alias, certName, extraAliases = []) {
     `KEY_FILE=/work/${certName}.key`,
     '-e',
     `CERT_FILE=/work/${certName}.crt`,
-    'node:24-alpine',
+    'node:26-alpine',
     'node',
     '/work/echo.cjs',
   ]);
