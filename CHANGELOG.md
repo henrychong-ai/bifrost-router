@@ -6,6 +6,29 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.58.0 (2026-12-24) — A move never loses the link
+
+**Why:** a move to another path could lose the link. MINOR under the Versioning rule: the answer to a move that stops half-way has a new code. **No migration;** no new secret, variable or permission. **Upgrade soon:** v1.51.3 to v1.57.0 have this fault, and older ones may.
+
+**After upgrading:**
+
+1. Deploy the Worker, then rebuild the dashboard.
+2. **Look whether a link is missing,** if a move of a link ever ended in an error. The audit log cannot tell you: until now such a move left no entry. Compare the links in an older nightly backup (`daily/<YYYYMMDD>/kv-routes.ndjson.gz` in the backup bucket, one link a line) with those you have. A link that is only in the backup, and that the audit log does not show as deleted, moved or transferred, was lost: create it again from its line there.
+
+### Fixed
+
+- **A link that is moved to another path is never lost.** When Cloudflare KV reported a failure after the link was written at its new address, the Worker deleted it there again. KV can report a delete as failed that it carried out, and the link was then gone from both addresses. It needs a storage failure at that very moment, so it is rare. What was written at the new address now stays. Moving a link to another domain did not have this fault.
+- **A move that stops half-way says so.** The answer is still a 500, now with the code `ROUTE_MOVE_INCOMPLETE` and a sentence on what was found at each address: look at both before you try again. The same for a move to another domain, and in the dashboard and the MCP tools. When the old address is seen to be gone, the move is done and answers as such.
+- **The audit log has a row for it,** with both addresses and what is where. Before, there was none.
+
+### Changed
+
+- The Audit page names both domains of a link that was moved to another domain.
+
+### Operations
+
+- Dashboard start-up code: 620.6 KiB gzip (ceiling 672.0 KiB); on-demand files 2341.8 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.57.0 (2026-12-24) — Links that stay off their gallery, and a limit on answers
 
 **Why:** a few cases were left in which a link gallery could list a link again after it was gone, and the API client of the MCP server read an answer of any size. MINOR under the Versioning rule: **one breaking change** for scripts that send a whole link back, see "Breaking". The rest are fixes. **No migration;** no new secret, variable or permission.
