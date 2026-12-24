@@ -2223,7 +2223,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Oxlint override — vendored shadcn/ui (`admin/src/components/ui/**`):** `react/purity`, `react/only-export-components`, `jsx-a11y/no-noninteractive-tabindex`, `no-shadow` and the type-aware `typescript/no-unnecessary-type-assertion` and `typescript/no-unnecessary-type-conversion` are off there only; the generated components are kept as upstream ships them. Outside that directory all six stay on.
 
-**Oxlint override — vendored credential-policy test (`test/utils/credential-redaction.test.ts`):** `no-shadow` is off for this one file. It is byte-pinned by `credential-redaction.json` (`pnpm run redaction:check`), so neither a rename nor an inline disable comment can be applied locally; fix the shadowed `target` in the canonical copy when the policy is next revised.
+**Oxlint override — vendored credential-policy test (`test/utils/credential-redaction.test.ts`):** `no-shadow` is off for this one file. It is byte-pinned by `credential-redaction.json` (`pnpm run redaction:check`), so a rename or an inline disable comment would need a new pin; rename the shadowed `target` when the policy is next revised.
 
 ### TypeScript configuration
 
@@ -2245,7 +2245,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 - No tsconfig sets `baseUrl` (an error in TypeScript 7); `paths` is relative to the tsconfig. `types` is `[]` by default, so every project lists its own.
 - **`exactOptionalPropertyTypes` is off for the dashboard app.** 43 findings: 39 need only the own-type widening below, but the other four pass possibly-undefined props to third-party components (Radix `Select` `value` twice, and the vendored shadcn `dropdown-menu` `checked` and `sonner` `theme`). Satisfying those means leaving React props out in vendored `components/ui/**` and relying on each library reading an omitted prop as it reads `undefined`, which no dashboard test renders.
-- **`noUncheckedIndexedAccess` is off for the Worker.** One of its 16 sites is in `src/utils/credential-redaction.ts`, which is byte-pinned (`pnpm run redaction:check`), and a compiler flag cannot be switched off for one file. Fix the canonical copy of the credential policy first, then turn the flag on.
+- **`noUncheckedIndexedAccess` is off for the Worker.** One of its 16 sites is in `src/utils/credential-redaction.ts`, which is byte-pinned (`pnpm run redaction:check`), and a compiler flag cannot be switched off for one file. Correct that file as a revision of the policy first ([docs/credential-redaction.md](docs/credential-redaction.md), Maintenance), then turn the flag on.
 - **Fix convention under `exactOptionalPropertyTypes`:** an own interface that is handed `{ key: maybeUndefined }` declares `key?: T | undefined`; a platform option bag (KV `list`, `fetch` init, R2 `put`) has the key left out with `...(x !== undefined && { x })`. No casts.
 - **Vendored deviation:** `admin/src/components/ui/chart.tsx` reads `?.['fill']` (bracket form) for `noPropertyAccessFromIndexSignature`, because a compiler flag cannot be switched off for one file. Re-apply it if the component is regenerated.
 - **The bundle reads no `import.meta.env` variable (v1.39.0).** `admin/src/vite-env.d.ts` declares none; `scripts/check-dashboard-security.test.mjs` fails on a `VITE_` read in dashboard source. A bracket read (`import.meta.env['VITE_X']`) would make Vite inline the whole env object.

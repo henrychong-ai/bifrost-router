@@ -37,11 +37,13 @@ all harmless subfields. No retention policy or event capture is changed.
 
 ## Maintenance
 
-`credential-redaction.json` pins the policy version and SHA-256 of the vendored
-module and its portable contract/property tests. `pnpm run redaction:check` fails on
-drift. Update the canonical implementation and tests together, distribute identical
-copies, and update the manifest intentionally after review. Never fix drift by
-blindly refreshing only a downstream hash.
+`credential-redaction.json` pins the policy version and the SHA-256 of the module and
+its contract and property tests. `pnpm run redaction:check` fails when one of them
+differs, so that no unrelated change alters the policy. To revise it, change the module
+and its tests together, have the change reviewed, then write the new hashes
+(`shasum -a 256 <file>`) into the manifest, and raise `version` when the policy itself
+changes. When the check fails and you meant no change, restore the file: never write a
+new hash only to make it pass.
 
 Tests cover name detection, campaign fidelity, nested containment, idempotence,
 opaque inputs, Unicode, bounded work, and stored-copy versus serving behaviour.
