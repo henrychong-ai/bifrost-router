@@ -90,11 +90,13 @@ describe('listing a link', () => {
     expect(JSON.stringify(row)).not.toMatch(/hidden-target|forms\.example/);
   });
 
-  it('writes no row for a link that is not marked', async () => {
+  it('a link that is not marked is not listed, and its row says nothing of it', async () => {
     await create(link({ showInGallery: undefined, galleryTitle: undefined }));
     await create(link({ path: '/b', showInGallery: false }));
-    expect(await rowOf('/onboarding')).toBeNull();
-    expect(await rowOf('/b')).toBeNull();
+    for (const path of ['/onboarding', '/b']) {
+      expect(await rowOf(path)).toMatchObject({ listed: 0, waiting: 0, title: '' });
+    }
+    expect(await listedPaths()).toEqual([]);
   });
 
   it('a marked link that is disabled is listed once it is enabled', async () => {
@@ -378,6 +380,18 @@ describe('refusals', () => {
   });
 });
 
+/** The save that marked it, whose row is still on its way. */
+const late = async () => {
+  await create(link());
+  const marked = (await stored('/onboarding')) as unknown as KVRouteConfig;
+  await env.DB.prepare('DELETE FROM gallery_links').run();
+  const arrive = () => afterRouteWrite(env, DOMAIN, marked);
+  // What KV may still answer: the link as it was before it was marked
+  const { showInGallery: _mark, ...rest } = marked;
+  const old: KVRouteConfig = { ...rest, updatedAt: marked.updatedAt - 1 };
+  return { marked, old, arrive };
+};
+
 describe('taking a link off', () => {
   beforeEach(async () => {
     await create(link());
@@ -624,6 +638,37 @@ describe('taking a link off', () => {
       title: 'Onboarding pack',
     });
     expect(await listedPaths()).toEqual([]);
+  });
+
+  describe('the first row of a save arrives after the link is gone again', () => {
+    it.each<[string, (old: KVRouteConfig) => Promise<unknown>]>([
+      ['deleted or moved away', old => beforeRouteWrite(env, DOMAIN, '/onboarding', old, null)],
+      [
+        'saved without the mark',
+        old => afterRouteWrite(env, DOMAIN, { ...old, updatedAt: Date.now() + 1 }),
+      ],
+    ])('%s through an old, unmarked copy: it is not listed', async (_label, remove) => {
+      const { old, arrive } = await late();
+      await remove(old);
+      await arrive();
+      expect(await listedPaths()).toEqual([]);
+    });
+
+    it('nor when another removal was there before that save', async () => {
+      const { marked, old, arrive } = await late();
+      await putRow(env.DB, DOMAIN, '/onboarding', unlistedRow(marked.updatedAt - 5));
+      await beforeRouteWrite(env, DOMAIN, '/onboarding', old, null);
+      await arrive();
+      expect(await listedPaths()).toEqual([]);
+    });
+
+    it('a new marked link at that address is listed at once', async () => {
+      await create(link({ showInGallery: undefined }));
+      await call('DELETE', `/routes?domain=${DOMAIN}&path=/onboarding`);
+      await scheduler.wait(5);
+      await create(link());
+      expect(await listedPaths()).toEqual(['/onboarding']);
+    });
   });
 
   it('can be listed again afterwards', async () => {

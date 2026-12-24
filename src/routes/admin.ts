@@ -897,7 +897,8 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   const editedKeys = Object.keys(fields).filter(
     key => key !== 'acknowledgeCredentialTarget' && key !== 'expectedUpdatedAt',
   );
-  const isToggle = editedKeys.length === 1 && editedKeys[0] === 'enabled';
+  // One that also took an old mark off is no plain toggle: its row shows both records
+  const isToggle = editedKeys.length === 1 && editedKeys[0] === 'enabled' && !isMarkOld;
   const action: AuditAction = isToggle ? 'toggle' : 'update';
 
   // Record audit log (non-blocking) - only if executionCtx is available
@@ -1702,9 +1703,9 @@ adminRoutes.post(
               oldPath,
               newPath,
               route,
-              // A move that also edited the route keeps the parsed edit and
-              // the record before it (v1.38.0)
-              ...(patch ? { before: source, edited: patch } : {}),
+              // A move that also edited the route keeps the parsed edit and the
+              // record before it (v1.38.0); so does one that took an old mark off
+              ...(patch || isMarkOld ? { before: source, edited: { ...patch, ...markOff } } : {}),
               ...(credentialParams.length > 0
                 ? { credentialTargetAcknowledged: credentialParams }
                 : {}),

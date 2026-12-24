@@ -25,7 +25,7 @@ import {
   galleryEntry,
   isGalleryDomain,
 } from '@bifrost/shared';
-import { and, asc, count, desc, eq, exists, inArray, lte, ne, or, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, exists, inArray, lt, lte, ne, or, sql } from 'drizzle-orm';
 import { createDb, galleryLinks, gallerySettings } from '../db';
 import type { Bindings, KVRouteConfig } from '../types';
 import { credentialTargetParameters } from '../utils/credential-target';
@@ -111,7 +111,13 @@ export function unlistedRow(version: number): Omit<GalleryRow, 'domain' | 'path'
   };
 }
 
-/** Write a row unless the stored one reflects a newer save. */
+/**
+ * Write a row unless the stored one reflects a newer save. A removal is written also
+ * where there is no row, and for a link that reads as unmarked: the copy read from KV may
+ * be older than a save that marked it, whose first row may still be on its way. That row
+ * then finds a newer one and changes nothing. {@link clearOldRemovals} takes such rows
+ * away again.
+ */
 export async function putRow(
   db: D1Database,
   domain: string,
@@ -168,22 +174,19 @@ async function listRow(
 /** Listed, or waiting for room on the page. */
 const onList = or(eq(galleryLinks.listed, true), eq(galleryLinks.waiting, true));
 
-/** Take a link off the page if it is on it, without leaving a row where there is none. */
-async function unlistExisting(
-  db: D1Database,
-  domain: string,
-  path: string,
-  version: number,
-): Promise<void> {
+/**
+ * Forget the removals from before `before`, on every domain. Such a row only keeps an
+ * earlier write off the page, and none is on its way that long. A marked link without a
+ * row is listed by the comparison.
+ */
+export async function clearOldRemovals(db: D1Database, before: number): Promise<void> {
   await createDb(db)
-    .update(galleryLinks)
-    .set(unlistedRow(version))
+    .delete(galleryLinks)
     .where(
       and(
-        eq(galleryLinks.domain, domain),
-        eq(galleryLinks.path, path),
-        onList,
-        lte(galleryLinks.version, version),
+        eq(galleryLinks.listed, false),
+        eq(galleryLinks.waiting, false),
+        lt(galleryLinks.version, before),
       ),
     );
 }
@@ -233,11 +236,7 @@ export async function beforeRouteWrite(
   // Newer than the record it removes, whatever the two clocks say
   const version = Math.max(savedAt, (before?.updatedAt ?? 0) + 1);
   const unlist = () =>
-    withinTime(LIST_WRITE_LIMIT_MS, () =>
-      marked
-        ? putRow(env.DB, domain, path, unlistedRow(version))
-        : unlistExisting(env.DB, domain, path, version),
-    );
+    withinTime(LIST_WRITE_LIMIT_MS, () => putRow(env.DB, domain, path, unlistedRow(version)));
   try {
     await unlist();
     return null;
@@ -250,8 +249,8 @@ export async function beforeRouteWrite(
 
 /**
  * After a route was written: list it, or take it off, as the record now says.
- * An unmarked link's row is taken off as well, if there is a listed one no
- * newer than this save. Never fails the save, which is done: when a marked
+ * An unmarked link's row is taken off as well, unless it reflects a newer
+ * save. Never fails the save, which is done: when a marked
  * link's row could not be written the answer is the retry, which the caller
  * runs once in the background, and the half-hourly comparison follows. A link
  * the full page has no room for waits; the comparison lists it when it has.
@@ -270,8 +269,7 @@ export async function afterRouteWrite(
   const write = () =>
     withinTime(LIST_WRITE_LIMIT_MS, async () => {
       if (entry) return listRow(env.DB, domain, path, entry, updatedAt);
-      if (marked) await putRow(env.DB, domain, path, unlistedRow(updatedAt));
-      else await unlistExisting(env.DB, domain, path, updatedAt);
+      await putRow(env.DB, domain, path, unlistedRow(updatedAt));
       return false;
     });
   try {
@@ -306,7 +304,7 @@ export async function afterUnmarkedSeed(
         .from(galleryLinks)
         .where(and(eq(galleryLinks.domain, domain), onList));
       for (const { path } of listed) {
-        if (paths.has(path)) await unlistExisting(env.DB, domain, path, version);
+        if (paths.has(path)) await putRow(env.DB, domain, path, unlistedRow(version));
       }
     });
   } catch (error) {
@@ -434,9 +432,9 @@ export const mayBeOldCopy = (row: Pick<GalleryRow, 'version'>, saved: number, no
  * ({@link mayBeOldCopy}).
  *
  * `sentAt`: the save time of a link that was read earlier and is sent back whole. It
- * may be of any age, so it is held against the row where it would bring a link back
- * that is not on the page now, and only when the stored copy is newer than it: a copy
- * that is the stored one, such as a restored link, is not old.
+ * may be of any age, longer than a row is kept, so it is held against the stored copy,
+ * where it would bring a link back that is not on the page now: one that is older than
+ * the stored copy is old. One that is the stored copy, such as a restored link, is not.
  *
  * When the list cannot be read the edit goes through, with one log line: a save never
  * waits for the gallery.
@@ -461,14 +459,13 @@ export async function buildsOnOldCopy(
         .where(and(eq(galleryLinks.domain, domain), eq(galleryLinks.path, path))),
     );
     const row = rows[0];
-    if (!row) return null;
     const saved = before.updatedAt ?? 0;
     const comesBack = listableEntry(env, domain, path, before) === null;
     const isOld =
-      mayBeOldCopy(row, saved, Date.now()) ||
-      (comesBack && sentAt !== undefined && sentAt < saved && sentAt < row.version);
+      (row !== undefined && mayBeOldCopy(row, saved, Date.now())) ||
+      (comesBack && sentAt !== undefined && sentAt < saved);
     if (!isOld) return null;
-    return row.listed || row.waiting ? 'on' : 'off';
+    return row?.listed || row?.waiting ? 'on' : 'off';
   } catch (error) {
     if (!isBeforeMigration(error)) logGalleryFailure('gallery-age-unread', domain, error);
     return null;

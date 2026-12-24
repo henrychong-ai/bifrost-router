@@ -2,7 +2,11 @@
 import { env } from 'cloudflare:test';
 import { GALLERY_MAX_LINKS } from '@bifrost/shared';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
-import { compareGalleries, MAX_CORRECTIONS_PER_RUN } from '../../src/gallery/compare';
+import {
+  compareGalleries,
+  MAX_CORRECTIONS_PER_RUN,
+  REMOVALS_KEPT_MS,
+} from '../../src/gallery/compare';
 import { correctRowAt, putRow, SETTLED_AFTER_MS, unlistedRow } from '../../src/gallery/store';
 import worker from '../../src/index';
 import type { KVRouteConfig } from '../../src/types';
@@ -183,6 +187,44 @@ describe('compareGalleries', () => {
     warnings.mockClear();
     await compareGalleries(env, NOW);
     expect(warnings).not.toHaveBeenCalled();
+  });
+
+  it('forgets a removal after a day, and nothing that is listed or waits', async () => {
+    const day = NOW - REMOVALS_KEPT_MS;
+    const other = GALLERIES[1] ?? '';
+    await putRow(env.DB, DOMAIN, '/old', unlistedRow(day - 1));
+    await putRow(env.DB, DOMAIN, '/young', unlistedRow(day));
+    await putRow(env.DB, other, '/old', unlistedRow(day - 1));
+    for (const path of ['/onboarding', '/second']) await seed(route({ path, updatedAt: day - 1 }));
+    await putRow(env.DB, DOMAIN, '/onboarding', listed(day - 1));
+    await putRow(env.DB, DOMAIN, '/second', listed(day - 1));
+    await compareGalleries(env, NOW);
+    expect(await rowOf('/old')).toBeNull();
+    expect(await rowOf('/old', other)).toBeNull();
+    expect(await rowOf('/young')).not.toBeNull();
+    expect(await listedPaths()).toEqual(['/onboarding', '/second']);
+    // It is no correction, so nothing is said of it
+    expect(warnings).not.toHaveBeenCalled();
+  });
+
+  it('a clean-up that fails is said, by the class of the error, and fails nothing', async () => {
+    const DB = new Proxy(env.DB, {
+      get(target, property) {
+        const value = Reflect.get(target, property) as unknown;
+        if (typeof value !== 'function') return value;
+        if (property !== 'prepare') return value.bind(target);
+        return (sql: string) => {
+          if (sql.startsWith('delete from "gallery_links"')) throw new Error('D1_ERROR: planted');
+          return target.prepare(sql);
+        };
+      },
+    });
+    await seed(route());
+    await compareGalleries({ ...env, DB }, NOW);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+    const lines = errors.mock.calls.map(String).join('\n');
+    expect(lines).toContain('gallery-clear-failed');
+    expect(lines).not.toContain('planted');
   });
 
   it('goes on after a domain that fails, and never throws', async () => {

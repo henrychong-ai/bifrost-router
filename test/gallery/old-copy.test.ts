@@ -5,10 +5,10 @@
 import { env } from 'cloudflare:test';
 import { GALLERY_MARK_OFF_NOTE } from '@bifrost/shared';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
-import { compareGalleries } from '../../src/gallery/compare';
+import { compareGalleries, REMOVALS_KEPT_MS } from '../../src/gallery/compare';
 import { SETTLED_AFTER_MS } from '../../src/gallery/store';
 import type { Bindings } from '../../src/types';
-import { clearAllRoutes } from '../helpers';
+import { clearAllRoutes, createAuditLogsTable } from '../helpers';
 import {
   brokenDb,
   call,
@@ -27,14 +27,14 @@ const stored = async (key = KEY) =>
   (await env.ROUTES.get(key, 'json')) as Record<string, unknown> | null;
 
 /** KV that still answers with `copy` for the link, as a location far away does. */
-const kvWith = (copy: unknown): { env: Partial<Bindings> } => ({
+const kvWith = (copy: unknown, key = KEY): { env: Partial<Bindings> } => ({
   env: {
     ROUTES: new Proxy(env.ROUTES, {
       get(target, property) {
         const value = Reflect.get(target, property) as unknown;
         if (typeof value !== 'function') return value;
         return (...args: unknown[]) =>
-          property === 'get' && args[0] === KEY
+          property === 'get' && args[0] === key
             ? Promise.resolve(JSON.stringify(copy))
             : value.apply(target, args);
       },
@@ -113,11 +113,62 @@ describe('a link taken off its page, while KV still answers with the marked copy
     expect(await listedPaths()).toEqual([]);
   });
 
+  it.each<[string, string, () => ReturnType<typeof call>, object]>([
+    [
+      'a switch',
+      'update',
+      () => update('/onboarding', { enabled: false }, kvWith(marked)),
+      { before: { showInGallery: true }, after: { enabled: false, showInGallery: false } },
+    ],
+    [
+      'a plain move',
+      'migrate',
+      () => call('POST', move, undefined, kvWith({ ...marked, enabled: false })),
+      { before: { showInGallery: true }, edited: { showInGallery: false } },
+    ],
+  ])(
+    'the audit row of %s shows that the mark went off with it',
+    async (_label, action, save, says) => {
+      await createAuditLogsTable();
+      await env.DB.prepare('DELETE FROM audit_logs').run();
+      await save();
+      const row = await env.DB.prepare('SELECT action, details FROM audit_logs').first<{
+        action: string;
+        details: string;
+      }>();
+      expect(row?.action).toBe(action);
+      expect(JSON.parse(row?.details ?? '{}')).toMatchObject(says);
+    },
+  );
+
+  it.each<[string, string, (body: object) => ReturnType<typeof call>]>([
+    ['an edit', '/onboarding', body => update('/onboarding', { ...body }, kvWith(marked))],
+    ['a move', '/start', body => call('POST', move, body, kvWith(marked))],
+  ])('a mark that %s sets itself stays, also on a link it disables', async (_label, path, save) => {
+    const again = { enabled: false, showInGallery: true, galleryTitle: 'Again' };
+    const answer = await save(again);
+    expect(answer).toMatchObject({ status: 200, body: { data: { showInGallery: true } } });
+    expect(answer.body.data).not.toHaveProperty('galleryNote');
+    expect((await update(path, { enabled: true })).status).toBe(200);
+    expect(await listedPaths()).toEqual([path]);
+  });
+
   it('sent back whole and disabled, much later, it does not bring the mark along', async () => {
     const version = (await rowOf('/onboarding'))?.version ?? 0;
     vi.spyOn(Date, 'now').mockReturnValue(version + SETTLED_AFTER_MS * 6);
     expect((await update('/onboarding', { ...marked, enabled: false })).status).toBe(200);
     expect(await stored()).toMatchObject({ enabled: false, showInGallery: false });
+  });
+
+  it('not even once the row of its removal is forgotten', async () => {
+    const version = (await rowOf('/onboarding'))?.version ?? 0;
+    const later = version + REMOVALS_KEPT_MS * 2;
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    await compareGalleries(env, later);
+    expect(await rowOf('/onboarding')).toBeNull();
+    expect(await update('/onboarding', marked)).toMatchObject(REFUSED);
+    const off = await update('/onboarding', { ...marked, enabled: false });
+    expect(off).toMatchObject({ status: 200, body: { data: { showInGallery: false } } });
   });
 
   it('a link read before, sent back whole at any time later, does not bring it back', async () => {
@@ -190,6 +241,16 @@ describe('an edit that is never refused for it', () => {
     const whole = { ...restored, showInGallery: true };
     expect((await update('/onboarding', whole)).status).toBe(200);
     expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
+  it('marking a link right after another edit, while KV still answers with the link before it', async () => {
+    await create(link({ path: '/onboarding-2', showInGallery: undefined }));
+    const before = await stored(`${DOMAIN}:/onboarding-2`);
+    await scheduler.wait(5);
+    await update('/onboarding-2', { statusCode: 301 });
+    const behind = kvWith(before, `${DOMAIN}:/onboarding-2`);
+    expect((await update('/onboarding-2', { showInGallery: true }, behind)).status).toBe(200);
+    expect(await listedPaths()).toContain('/onboarding-2');
   });
 
   it('a link made or seeded where another was taken off', async () => {

@@ -96,7 +96,8 @@ export const markOffNote = (isMarkOld: boolean): { galleryNote?: string } =>
  *   urgent. When a newer save took the link off, the mark is that of the old copy, and
  *   would list the link at its next edit: the answer is true, and it is saved without it.
  *
- * An unmarked result asks nothing.
+ * An unmarked result asks nothing. Nor is a mark that the edit sets itself the old
+ * copy's: it stays, and on a copy without one it is not held against the row at all.
  */
 export async function isMarkOfOldCopy(
   c: Context<AppEnv>,
@@ -107,19 +108,16 @@ export async function isMarkOfOldCopy(
   sent: unknown,
 ): Promise<boolean> {
   if (after.showInGallery !== true) return false;
-  const sentAt = isRecord(sent) ? sent['updatedAt'] : undefined;
-  const newerSave = await buildsOnOldCopy(
-    c.env,
-    domain,
-    normalizePath(path),
-    before,
-    typeof sentAt === 'number' ? sentAt : undefined,
-  );
+  const body = isRecord(sent) ? sent : {};
+  const sentAt = typeof body['updatedAt'] === 'number' ? body['updatedAt'] : undefined;
+  const setsMark = body['showInGallery'] === true && sentAt === undefined;
+  if (setsMark && before.showInGallery !== true) return false;
+  const newerSave = await buildsOnOldCopy(c.env, domain, normalizePath(path), before, sentAt);
   if (!newerSave) return false;
   if (listableEntry(c.env, domain, normalizePath(after.path), after) !== null) {
     throw new RouteSourceChangedError(ROUTE_COPY_TOO_OLD_MESSAGE);
   }
-  return newerSave === 'off';
+  return newerSave === 'off' && !setsMark;
 }
 
 /** Keep `work` running when the caller has gone; without a context (tests) it just runs. */

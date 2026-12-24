@@ -23,9 +23,11 @@
 import { GALLERY_MAX_LINKS } from '@bifrost/shared';
 import { routeAtKeyPath, scanRoutes } from '../kv/routes';
 import type { Bindings } from '../types';
+import { errorName } from '../utils/error-name';
 import { servedDomains } from './domains';
 import { isBeforeMigration, logGallery, logGalleryFailure } from './log';
 import {
+  clearOldRemovals,
   correctRowAt,
   type GalleryRow,
   listableEntry,
@@ -43,6 +45,12 @@ import {
  * with other jobs, and D1 allows an invocation 1,000 queries.
  */
 export const MAX_CORRECTIONS_PER_RUN = 300;
+
+/**
+ * How long a removal is remembered: far longer than a copy in KV, or a write to the
+ * list that is still on its way, can last.
+ */
+export const REMOVALS_KEPT_MS = 24 * 60 * 60 * 1000;
 
 type CompareEnv = Pick<Bindings, 'DB' | 'ROUTES' | 'ADMIN_API_DOMAIN'>;
 
@@ -125,7 +133,8 @@ async function findCorrections(env: CompareEnv, domain: string, now: number): Pr
  * Compare every gallery domain. One that fails is logged by class and tried
  * again at the next run; it never stops the others or fails the invocation.
  * One run writes at most MAX_CORRECTIONS_PER_RUN rows, the removals of every
- * domain before anything else; the next run finds the rest again.
+ * domain before anything else; the next run finds the rest again. Removals older
+ * than REMOVALS_KEPT_MS are forgotten, in one statement.
  */
 export async function compareGalleries(env: CompareEnv, now: number): Promise<void> {
   const found = new Map<string, Findings>();
@@ -134,7 +143,9 @@ export async function compareGalleries(env: CompareEnv, now: number): Promise<vo
     failed.add(domain);
     logGalleryFailure('gallery-compare-failed', domain, error);
   };
-  for (const domain of servedDomains(env)) {
+  const domains = servedDomains(env);
+  if (domains.length === 0) return;
+  for (const domain of domains) {
     try {
       found.set(domain, await findCorrections(env, domain, now));
     } catch (error) {
@@ -171,5 +182,10 @@ export async function compareGalleries(env: CompareEnv, now: number): Promise<vo
     }
     // Here and not at each view of the page
     if (notShown > 0) logGallery('warn', 'gallery-full', { domain, notShown });
+  }
+  try {
+    await clearOldRemovals(env.DB, now - REMOVALS_KEPT_MS);
+  } catch (error) {
+    logGallery('error', 'gallery-clear-failed', { error: errorName(error) });
   }
 }
