@@ -282,6 +282,23 @@ export async function createAuditLogsTable(): Promise<void> {
   `).run();
 }
 
+/**
+ * The `file_comments` table, matching `drizzle/0008_file_comments.sql`. A
+ * rename and a move read the note of their file and stop when they cannot, so a
+ * suite that drives either needs it.
+ */
+export async function createFileCommentsTable(): Promise<void> {
+  await env.DB.prepare(`
+    CREATE TABLE IF NOT EXISTS file_comments (
+      bucket TEXT NOT NULL,
+      key TEXT NOT NULL,
+      comment TEXT NOT NULL,
+      updated_by TEXT,
+      updated_at INTEGER DEFAULT (unixepoch()) NOT NULL,
+      PRIMARY KEY (bucket, key)
+    )`).run();
+}
+
 /** All four legacy per-feature recorder tables. */
 export async function createLegacyRecorderTables(): Promise<void> {
   await createLinkClicksTable();

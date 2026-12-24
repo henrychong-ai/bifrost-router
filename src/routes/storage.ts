@@ -14,6 +14,10 @@ import {
   R2UpdateMetadataRequestSchema,
   READ_ONLY_BUCKETS,
   STORAGE_LIST_MATERIALISE_CAP,
+  STORE_NOTE_CHANGED,
+  STORE_OBJECT_EXISTS,
+  STORE_WRITE_UNCONFIRMED,
+  sanitizeComment,
 } from '@bifrost/shared';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
@@ -21,11 +25,13 @@ import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { recordAuditLog } from '../db/analytics';
 import {
-  carryFileComment,
-  deleteFileComment,
+  copyFileComment,
+  deleteFileCommentAsRead,
   type FileCommentRecord,
   getFileComment,
+  getFileCommentOrUnreadable,
   listFileComments,
+  restoreFileComment,
   setFileComment,
 } from '../db/file-comments';
 import { ifRangeMatches } from '../handlers/r2';
@@ -42,6 +48,14 @@ import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
 import { validateR2Key } from '../utils/path-validation';
 import { writeBodyLimit } from '../utils/write-body-limit';
 import { checkPreviewImageNotInUse } from './route-preview-image';
+import {
+  auditWrite,
+  getActorInfo,
+  objectChanged,
+  stillThere,
+  storageRefusal,
+  unsavedNote,
+} from './storage-writes';
 
 const DEFAULT_R2_COPY_SIZE_LIMIT_MB = 100;
 
@@ -85,11 +99,17 @@ function isReadOnlyBucket(name: string): boolean {
 }
 
 /**
- * Attach a file comment record (if any) onto an R2ObjectInfo, in place.
+ * Attach a file comment record (if any) onto an R2ObjectInfo, in place, or say
+ * that it could not be read.
  * Centralises the field-copy so the list + meta handlers stay in sync.
  */
-function attachComment(info: R2ObjectInfo, fc: FileCommentRecord | null): R2ObjectInfo {
-  if (fc) {
+function attachComment(
+  info: R2ObjectInfo,
+  fc: FileCommentRecord | null | 'unreadable',
+): R2ObjectInfo {
+  if (fc === 'unreadable') {
+    info.commentUnreadable = true;
+  } else if (fc) {
     info.comment = fc.comment;
     info.commentUpdatedBy = fc.updatedBy;
     info.commentUpdatedAt = fc.updatedAt;
@@ -97,13 +117,18 @@ function attachComment(info: R2ObjectInfo, fc: FileCommentRecord | null): R2Obje
   return info;
 }
 
-function getActorInfo(c: { req: { header: (name: string) => string | undefined } }): {
-  login: string;
-  name: string | null;
-} {
-  const login = c.req.header('Tailscale-User-Login') || 'api-key';
-  const name = c.req.header('Tailscale-User-Name') || null;
-  return { login, name };
+/** Give the file at `to` the note of the file it was copied from, and take it from there. */
+async function carryNote(
+  db: D1Database,
+  from: { bucket: string; key: string },
+  to: { bucket: string; key: string },
+): Promise<void> {
+  const note = await getFileCommentOrUnreadable(db, from.bucket, from.key);
+  const leftover = await getFileCommentOrUnreadable(db, to.bucket, to.key);
+  if (note === 'unreadable' || leftover === 'unreadable') return;
+  if (await copyFileComment(db, to, note, leftover)) {
+    await deleteFileCommentAsRead(db, from.bucket, from.key, note);
+  }
 }
 
 /**
@@ -163,7 +188,7 @@ function createOnly(): Headers {
  * another writer created it while this upload ran.
  */
 function objectExistsRefusal(key: string) {
-  return { success: false, error: `Object already exists: ${key}`, code: 'STORE_OBJECT_EXISTS' };
+  return { success: false, error: `Object already exists: ${key}`, code: STORE_OBJECT_EXISTS };
 }
 
 // GET /buckets - List all R2 buckets
@@ -274,7 +299,7 @@ storageRoutes.get('/:bucket/objects', async c => {
       objs.map(o => o.key),
     );
     for (const obj of objs) {
-      attachComment(obj, commentMap.get(obj.key) ?? null);
+      attachComment(obj, commentMap ? (commentMap.get(obj.key) ?? null) : 'unreadable');
     }
     return objs;
   };
@@ -384,7 +409,7 @@ storageRoutes.get('/:bucket/meta/:key{.+}', async c => {
   // Attach the file comment (best-effort) for the detail panel.
   const info = attachComment(
     toR2ObjectInfo(obj),
-    await getFileComment(c.env.DB, bucketName, validation.sanitizedKey),
+    await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey),
   );
 
   return c.json({ success: true, data: info });
@@ -796,12 +821,14 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   if (commentProvided) {
     try {
       const commentActor = getActorInfo(c);
-      commentValue = await setFileComment(c.env.DB, {
+      const saved = await setFileComment(c.env.DB, {
         bucket: bucketName,
         key: validation.sanitizedKey,
         comment: commentsRaw,
         updatedBy: commentActor.login,
+        read: await getFileComment(c.env.DB, bucketName, validation.sanitizedKey),
       });
+      commentValue = saved === 'changed' ? null : (saved.stored?.comment ?? null);
     } catch (err) {
       console.error(
         JSON.stringify({
@@ -892,10 +919,12 @@ storageRoutes.delete('/:bucket/objects/:key{.+}', knownRequest([], { noBody: tru
   );
   if (check.refusal) return c.json(check.refusal, 409);
 
+  // The note goes with the file, so it does not appear on a later file at the key
+  const note = await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey);
   await bucket.delete(validation.sanitizedKey);
-
-  // Remove any comment row so it doesn't orphan / resurrect under a reused key.
-  await deleteFileComment(c.env.DB, bucketName, validation.sanitizedKey);
+  if (note !== 'unreadable') {
+    await deleteFileCommentAsRead(c.env.DB, bucketName, validation.sanitizedKey, note);
+  }
 
   try {
     const actor = getActorInfo(c);
@@ -1025,12 +1054,11 @@ storageRoutes.post('/:bucket/rename', knownRequest(), jsonWriteLimit, async c =>
   await bucket.delete(oldValidation.sanitizedKey);
 
   // Carry the comment to the new key (best-effort).
-  await carryFileComment(c.env.DB, {
-    fromBucket: bucketName,
-    fromKey: oldValidation.sanitizedKey,
-    toBucket: bucketName,
-    toKey: newValidation.sanitizedKey,
-  });
+  await carryNote(
+    c.env.DB,
+    { bucket: bucketName, key: oldValidation.sanitizedKey },
+    { bucket: bucketName, key: newValidation.sanitizedKey },
+  );
 
   try {
     const actor = getActorInfo(c);
@@ -1196,12 +1224,11 @@ storageRoutes.post('/:bucket/move', knownRequest(), jsonWriteLimit, async c => {
   await sourceBucket.delete(keyValidation.sanitizedKey);
 
   // Carry the comment to the destination bucket/key (best-effort).
-  await carryFileComment(c.env.DB, {
-    fromBucket: sourceBucketName,
-    fromKey: keyValidation.sanitizedKey,
-    toBucket: destBucketName,
-    toKey: destKeyValidation.sanitizedKey,
-  });
+  await carryNote(
+    c.env.DB,
+    { bucket: sourceBucketName, key: keyValidation.sanitizedKey },
+    { bucket: destBucketName, key: destKeyValidation.sanitizedKey },
+  );
 
   try {
     const actor = getActorInfo(c);
@@ -1332,13 +1359,15 @@ storageRoutes.put(
 
 // PUT /:bucket/comment/:key{.+} - Set or clear a file's free-text comment
 //
-// JSON body: { comment: string | null }
+// JSON body: { comment: string | null, expectedComment?: string | null }
 //
 // The note is stored in the D1 `file_comments` sidecar — NOT in R2 metadata —
-// so the edit is a single UPSERT with no object copy. Unlike the metadata
-// endpoint, this works regardless of file size (no copy-size guard) and an
-// empty/null comment clears the note.
-storageRoutes.put('/:bucket/comment/:key{.+}', knownRequest(), jsonWriteLimit, async c => {
+// so the edit copies no object. Unlike the metadata endpoint, this works
+// regardless of file size (no copy-size guard) and an empty/null comment clears
+// the note. With `expectedComment` (null: no note) only that note is
+// changed; without it, only the one this call read first. Refused with 409
+// STORE_NOTE_CHANGED otherwise.
+storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -1359,7 +1388,7 @@ storageRoutes.put('/:bucket/comment/:key{.+}', knownRequest(), jsonWriteLimit, a
   // is rejected rather than silently clearing the note — that keeps this
   // explicit-set endpoint from contradicting the "absent = preserve" semantics
   // the upload path uses.
-  const { comment } = await parseJsonBody(
+  const { comment, expectedComment } = await parseJsonBody(
     c,
     R2UpdateCommentRequestSchema,
     "comment update (send a string, or null/'' to clear)",
@@ -1372,47 +1401,81 @@ storageRoutes.put('/:bucket/comment/:key{.+}', knownRequest(), jsonWriteLimit, a
   }
 
   const before = await getFileComment(c.env.DB, bucketName, validation.sanitizedKey);
-  const actor = getActorInfo(c);
-  const updatedBy = actor.login;
-  // setFileComment throws on a D1 failure → surfaces as 500 so the caller knows
-  // the note did not save (unlike the best-effort lifecycle helpers).
-  const after = await setFileComment(c.env.DB, {
+  const noteChanged = () =>
+    storageRefusal(
+      c,
+      409,
+      STORE_NOTE_CHANGED,
+      `The note of ${validation.sanitizedKey} was changed meanwhile, so yours was not saved. Look at the current note, then try again.`,
+    );
+  const wanted = sanitizeComment(comment);
+  const answerNote = (note: FileCommentRecord | null) =>
+    c.json({
+      success: true,
+      data: {
+        bucket: bucketName,
+        key: validation.sanitizedKey,
+        comment: note?.comment ?? null,
+        commentUpdatedBy: note?.updatedBy ?? null,
+        commentUpdatedAt: note?.updatedAt ?? null,
+      },
+    });
+  if (expectedComment !== undefined && (before?.comment ?? null) !== expectedComment) {
+    // It says what was asked for already: the first try was applied, and only its
+    // answer was lost
+    return (before?.comment ?? null) === wanted ? answerNote(before) : noteChanged();
+  }
+  const updatedBy = getActorInfo(c).login;
+  // Throws on a D1 failure → a 500, so the caller knows the note did not save
+  const saved = await setFileComment(c.env.DB, {
     bucket: bucketName,
     key: validation.sanitizedKey,
     comment,
     updatedBy,
+    read: before,
   });
-
-  try {
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: 'r2_comment_update',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${bucketName}/${validation.sanitizedKey}`,
-        details: JSON.stringify({
-          bucket: bucketName,
-          key: validation.sanitizedKey,
-          comment: { before: before?.comment ?? null, after },
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
-    );
-  } catch {
-    // executionCtx not available in tests
-  }
-
-  return c.json({
-    success: true,
-    data: {
+  if (saved === 'changed') return noteChanged();
+  const recordNote = (outcome: Record<string, unknown> = {}) =>
+    auditWrite(c, 'r2_comment_update', `${bucketName}/${validation.sanitizedKey}`, {
       bucket: bucketName,
       key: validation.sanitizedKey,
-      comment: after,
-      commentUpdatedBy: after === null ? null : updatedBy,
-      commentUpdatedAt: after === null ? null : Math.floor(Date.now() / 1000),
-    },
+      comment: { before: before?.comment ?? null, after: saved.stored?.comment ?? null },
+      ...outcome,
+    });
+
+  // The note was written for the file seen above. One that was renamed, replaced
+  // or deleted since does not have it: the place gets back what it had
+  const there = await stillThere({
+    bucket: bucketName,
+    binding: bucket,
+    key: validation.sanitizedKey,
+    version: head.version,
   });
+  if (there !== 'yes') {
+    const text = wanted === null ? '' : ` ${unsavedNote(wanted)}`;
+    const undone =
+      there === 'no' &&
+      (await restoreFileComment(
+        c.env.DB,
+        { bucket: bucketName, key: validation.sanitizedKey },
+        saved.stored,
+        before,
+      ));
+    if (undone === 'restored') {
+      return objectChanged(c, validation.sanitizedKey, 'the note was not saved', text);
+    }
+    // A rename or a delete may have taken it along, or it is still here
+    recordNote({ unconfirmed: true });
+    return storageRefusal(
+      c,
+      500,
+      STORE_WRITE_UNCONFIRMED,
+      `${validation.sanitizedKey} may have been changed, renamed or deleted while its note was saved. Look where the note is before you save it again.${text}`,
+    );
+  }
+
+  recordNote();
+  return answerNote(saved.stored);
 });
 
 /**

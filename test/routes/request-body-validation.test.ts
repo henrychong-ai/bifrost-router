@@ -1,10 +1,10 @@
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createRoute, getRoute } from '../../src/kv/routes';
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv, Bindings } from '../../src/types';
-import { clearAllRoutes } from '../helpers';
+import { clearAllRoutes, createFileCommentsTable } from '../helpers';
 
 /** The record a single-route read found, else null (missing or invalid). */
 async function recordAt(...args: Parameters<typeof getRoute>) {
@@ -205,6 +205,8 @@ async function storedComment(): Promise<string | null> {
   return row?.comment ?? null;
 }
 
+beforeAll(createFileCommentsTable);
+
 describe('request-body validation (storage and route write endpoints)', () => {
   beforeEach(async () => {
     await clearAllRoutes();
@@ -333,16 +335,6 @@ describe('request-body validation (storage and route write endpoints)', () => {
   });
 
   it('comment: still sets a string and clears on null or an empty string', async () => {
-    await env.DB.prepare(
-      `CREATE TABLE IF NOT EXISTS file_comments (
-        bucket TEXT NOT NULL,
-        key TEXT NOT NULL,
-        comment TEXT NOT NULL,
-        updated_by TEXT,
-        updated_at INTEGER DEFAULT (unixepoch()) NOT NULL,
-        PRIMARY KEY (bucket, key)
-      )`,
-    ).run();
     await env.FILES_BUCKET.put('validation/comment.txt', 'x');
 
     const set = await send(realEnv, 'PUT', ENDPOINTS.comment.path, '{"comment":"a note"}');

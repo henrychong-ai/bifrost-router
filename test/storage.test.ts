@@ -6,17 +6,10 @@ import { adminRoutes } from '../src/routes/admin';
 import { getR2CopySizeLimit } from '../src/routes/storage';
 import type { AppEnv } from '../src/types';
 import { ALL_BUCKET_BINDINGS, CLOUDFLARE_ZONE_IDS, R2_BUCKET_CUSTOM_DOMAINS } from '../src/types';
-import { requestBodyText } from './helpers';
+import { createFileCommentsTable, requestBodyText } from './helpers';
 
 function createApp() {
   return new Hono<AppEnv>().route('/api', adminRoutes);
-}
-
-/** A D1 binding whose every statement fails with `message`. */
-function failingD1(message: string): D1Database {
-  const fail = () => Promise.reject(new Error(message));
-  const statement = { bind: () => statement, all: fail, raw: fail, first: fail, run: fail };
-  return { prepare: () => statement, batch: fail, exec: fail, dump: fail } as unknown as D1Database;
 }
 
 function createExecutionContext(): { ctx: ExecutionContext; settled: () => Promise<void> } {
@@ -41,6 +34,8 @@ function createExecutionContext(): { ctx: ExecutionContext; settled: () => Promi
  * Uses Cloudflare vitest pool workers with miniflare R2 bindings.
  * The storage routes are mounted under /api/storage/* via adminRoutes.
  */
+beforeAll(createFileCommentsTable);
+
 describe('storage routes', () => {
   const validApiKey = 'test-api-key-12345';
 
@@ -113,7 +108,13 @@ describe('storage routes', () => {
           lines.push(args.map(String).join(' '));
         });
       }
-      const failingDb = failingD1('D1_ERROR: comment-key-marker');
+      // The note at the key can be read, and the new one not written
+      const failingDb = {
+        prepare: (query: string) => {
+          if (!/^insert/i.test(query)) return env.DB.prepare(query);
+          throw new Error('D1_ERROR: comment-key-marker');
+        },
+      } as unknown as D1Database;
       const formData = new FormData();
       formData.append('file', new File(['content'], 'test.txt', { type: 'text/plain' }));
       formData.append('key', 'notes/comment-key-marker.txt');
@@ -1358,9 +1359,9 @@ describe('storage routes', () => {
       // stale bytes kept serving from every PoP until max-age expired.
       //
       // `recordAuditLog` swallows its own async failures, so a merely-broken DB
-      // would prove nothing. The DB binding here throws on the SECOND access —
-      // the comment cleanup earlier in the handler gets a working binding, the
-      // audit call does not — which reproduces the real coupling.
+      // would prove nothing. The DB binding here throws on the THIRD access —
+      // the note's read and cleanup earlier in the handler get a working
+      // binding, the audit call does not — which reproduces the real coupling.
       const app = createApp();
       await seedObject('files', 'purge/audit-fail.txt');
 
@@ -1368,7 +1369,7 @@ describe('storage routes', () => {
       const brokenEnv = Object.defineProperty({ ...purgeEnv }, 'DB', {
         get() {
           dbAccesses += 1;
-          if (dbAccesses > 1) throw new Error('D1 binding unavailable');
+          if (dbAccesses > 2) throw new Error('D1 binding unavailable');
           return env.DB;
         },
       });
@@ -1385,7 +1386,7 @@ describe('storage routes', () => {
       await settled();
 
       expect(response.status).toBe(200);
-      expect(dbAccesses).toBeGreaterThan(1);
+      expect(dbAccesses).toBeGreaterThan(2);
       expect(purgedUrls()).toContain('https://files.example.com/purge/audit-fail.txt');
     });
 

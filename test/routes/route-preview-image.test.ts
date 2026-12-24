@@ -33,6 +33,7 @@ import {
   clearAllRoutes,
   clearR2,
   createAuditLogsTable,
+  createFileCommentsTable,
   createSettlingExecutionContext,
 } from '../helpers';
 import { pngBytes } from '../image-bytes';
@@ -156,6 +157,8 @@ beforeEach(async () => {
 });
 
 afterEach(() => vi.restoreAllMocks());
+
+beforeAll(createFileCommentsTable);
 
 describe('measurePreviewImage', () => {
   it('an unknown, unconfigured or unbound bucket is unavailable, before any read', async () => {

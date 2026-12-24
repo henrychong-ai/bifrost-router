@@ -642,6 +642,12 @@ export interface R2ObjectInfo {
 
   /** Unix timestamp (seconds) of the last comment edit. */
   commentUpdatedAt?: number;
+
+  /**
+   * `true` when the comment could not be read: there may be one, so an
+   * edit must not start from an empty field.
+   */
+  commentUnreadable?: true;
 }
 
 /**

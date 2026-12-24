@@ -475,6 +475,15 @@ export {
   searchAndRankRoutes,
   tokeniseSearchText,
 } from './search.js';
+// The codes of storage answers a client acts on
+export {
+  STORE_MOVE_INCOMPLETE,
+  STORE_NOTE_CHANGED,
+  STORE_NOTE_UNREADABLE,
+  STORE_OBJECT_CHANGED,
+  STORE_OBJECT_EXISTS,
+  STORE_WRITE_UNCONFIRMED,
+} from './storage-codes.js';
 // Stored route records (v1.38.0): the one tolerant read shape for the Worker
 // guard and the dashboard, the listing row of an unreadable record, and the
 // R2 object a route serves (v1.41.1)

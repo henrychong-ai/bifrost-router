@@ -659,7 +659,9 @@ paths:
             `capped`. When the folder holds more than that, `capped` is true,
             `meta.totalIsExact` is false, `meta.total` is a floor and
             `meta.hasMore` turns false at the cap: entries past it cannot be
-            reached by paging, only by a narrower `prefix`.
+            reached by paging, only by a narrower `prefix`. An object whose note
+            could not be read has `commentUnreadable: true`; that does not mean
+            that there is none.
           content:
             application/json:
               schema:
@@ -674,7 +676,9 @@ paths:
         - $ref: '#/components/parameters/R2KeyPath'
       responses:
         '200':
-          description: Object metadata
+          description: >-
+            Object metadata, with `commentUnreadable: true` when its note could
+            not be read
         '404':
           description: Object not found
 
@@ -1005,8 +1009,7 @@ paths:
       description: >-
         Sets or clears the single editable plain-text note attached to an R2
         object. The note is stored in the D1 file_comments sidecar (not R2
-        metadata), so the edit is a single upsert with no object copy and works
-        regardless of file size. The `comment` field is required: send a string
+        metadata), so the edit copies no object and works regardless of file size. The `comment` field is required: send a string
         to set, or null / empty string to clear.
       tags: [Storage]
       parameters:
@@ -1025,6 +1028,13 @@ paths:
                   nullable: true
                   maxLength: 1000
                   description: Note text, or null / empty string to clear
+                expectedComment:
+                  type: string
+                  nullable: true
+                  description: >-
+                    The note the caller saw, null for none. Another note there
+                    is not changed. Without this field, the note the call reads
+                    first is the one it changes
       responses:
         '200':
           description: Comment set or cleared
@@ -1034,8 +1044,24 @@ paths:
           description: Read-only bucket
         '404':
           description: Object not found
+        '409':
+          description: >-
+            Nothing is saved. The note is not the one `expectedComment` names,
+            or was changed while this call ran (`error: STORE_NOTE_CHANGED`); or
+            the file was renamed, replaced or deleted meanwhile, and the place
+            has the note it had before (`error: STORE_OBJECT_CHANGED`). A note
+            that already says what was asked for is a 200.
         '413':
           description: 'A request body over 16 KB (`error: PAYLOAD_TOO_LARGE`)'
+        '500':
+          description: >-
+            With `error: STORE_WRITE_UNCONFIRMED`, the file may have been
+            renamed, replaced or deleted while its note was saved, so where the
+            note is now is not known.
+        '503':
+          description: >-
+            Nothing changes: the note as it is could not be read (`error:
+            STORE_NOTE_UNREADABLE`). Try again.
 
   /api/storage/{bucket}/purge-cache/{key}:
     post:

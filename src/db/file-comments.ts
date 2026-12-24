@@ -2,21 +2,26 @@
  * File comment persistence.
  *
  * A free-text note per R2 file, stored in the D1 `file_comments` sidecar keyed
- * by (bucket, key). Comment edits are a single UPSERT — no object copy, so they
- * work regardless of file size (unlike R2 custom metadata, which is copy-only
- * and capped at 8 KB).
+ * by (bucket, key). Comment edits copy no object, so they work regardless of
+ * file size (unlike R2 custom metadata, which is copy-only and capped at 8 KB).
+ *
+ * The time of a note's last edit does not say which file it belongs to: a rename
+ * carries an old time to a new file. So every write here names the note it was decided
+ * on, as it was read, and touches no other.
  *
  * Error policy:
- * - Reads (`getFileComment`, `listFileComments`) swallow errors and return
- *   null / an empty map so a D1 hiccup never breaks object listing or detail.
- * - `setFileComment` THROWS so the dedicated comment endpoint can report a save
- *   failure to the caller. Lifecycle callers use the best-effort variants below.
- * - Lifecycle helpers (`deleteFileComment`, `carryFileComment`) are best-effort
- *   (swallow + log) because the primary object operation has already happened.
+ * - A failed read is never "no note": `getFileComment` throws a retryable 503,
+ *   `listFileComments` returns null, and the listing and the details then say so
+ *   (`commentUnreadable`) and work as before.
+ * - `setFileComment` THROWS, so its caller can report that the note was not saved.
+ * - The helpers for a note that goes with its file (`deleteFileCommentAsRead`,
+ *   `copyFileComment`) log a failure and return it: the file has already been
+ *   written, and the answer says what happened to the note.
  */
 
-import { sanitizeComment } from '@bifrost/shared';
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { STORE_NOTE_UNREADABLE, sanitizeComment } from '@bifrost/shared';
+import { and, eq, inArray } from 'drizzle-orm';
+import { CodedHTTPException } from '../utils/coded-http-exception';
 import { errorName } from '../utils/error-name';
 import { createDb } from './index';
 import { fileComments } from './schema';
@@ -48,7 +53,8 @@ function logCommentError(message: string, error: unknown, bucket: string): void 
 }
 
 /**
- * Fetch the comment for a single (bucket, key). Returns null if none / on error.
+ * The comment for a single (bucket, key), null when there is none. One that cannot be
+ * read is not "none": a write that would lose it stops, with a retryable 503.
  */
 export async function getFileComment(
   db: D1Database,
@@ -66,8 +72,21 @@ export async function getFileComment(
     return { comment: row.comment, updatedBy: row.updatedBy, updatedAt: row.updatedAt };
   } catch (error) {
     logCommentError('Failed to read file comment', error, bucket);
-    return null;
+    throw new CodedHTTPException(
+      503,
+      STORE_NOTE_UNREADABLE,
+      'The note of this file could not be read, so nothing was changed. Please retry.',
+    );
   }
+}
+
+/** The comment, null when there is none, or `unreadable` (logged). */
+export function getFileCommentOrUnreadable(
+  db: D1Database,
+  bucket: string,
+  key: string,
+): Promise<FileCommentRecord | null | 'unreadable'> {
+  return getFileComment(db, bucket, key).catch(() => 'unreadable' as const);
 }
 
 /**
@@ -78,15 +97,16 @@ export async function getFileComment(
 const D1_KEY_CHUNK = 90;
 
 /**
- * Batch-fetch comments for many keys in one bucket. Returns a Map keyed by the
- * object key. Used to attach indicators to a listing without N round-trips.
- * Chunks the IN clause to stay under D1's 100-bound-parameter limit.
+ * Batch-fetch comments for many keys in one bucket. Returns a Map keyed by the object
+ * key, or null when they could not be read, which is not "none". Used to attach
+ * indicators to a listing without N round-trips. Chunks the IN clause to stay under
+ * D1's 100-bound-parameter limit.
  */
 export async function listFileComments(
   db: D1Database,
   bucket: string,
   keys: string[],
-): Promise<Map<string, FileCommentRecord>> {
+): Promise<Map<string, FileCommentRecord> | null> {
   const map = new Map<string, FileCommentRecord>();
   if (keys.length === 0) return map;
   try {
@@ -114,119 +134,183 @@ export async function listFileComments(
     }
   } catch (error) {
     logCommentError('Failed to list file comments', error, bucket);
+    return null;
   }
   return map;
 }
 
-/**
- * UPSERT a comment row keyed on (bucket, key). When `updatedAt` is omitted the
- * insert uses the column default and an update bumps it to now; pass an explicit
- * `updatedAt` to preserve the original edit time (used when carrying a comment).
- */
-async function upsertComment(
+/** Where a note is stored. */
+export interface NotePlace {
+  bucket: string;
+  key: string;
+}
+
+/** The row at a place, only while it is the note that was read. */
+const AS_READ = 'bucket = ? AND key = ? AND comment = ? AND updated_at = ? AND updated_by IS ?';
+const asRead = (place: NotePlace, read: FileCommentRecord) => [
+  place.bucket,
+  place.key,
+  read.comment,
+  read.updatedAt,
+  read.updatedBy,
+];
+
+/** Removes the note at `place` while it is the one that was `read`. */
+const removeAsRead = (db: D1Database, place: NotePlace, read: FileCommentRecord) =>
+  db.prepare(`DELETE FROM file_comments WHERE ${AS_READ}`).bind(...asRead(place, read));
+
+/** Stores a note at `place`, only where there is none. */
+const insertNote = (
   db: D1Database,
-  row: {
-    bucket: string;
-    key: string;
-    comment: string;
-    updatedBy: string | null;
-    updatedAt?: number;
-  },
-): Promise<void> {
-  await createDb(db)
-    .insert(fileComments)
-    .values({
-      bucket: row.bucket,
-      key: row.key,
-      comment: row.comment,
-      updatedBy: row.updatedBy,
-      ...(row.updatedAt !== undefined ? { updatedAt: row.updatedAt } : {}),
-    })
-    .onConflictDoUpdate({
-      target: [fileComments.bucket, fileComments.key],
-      set: {
-        comment: row.comment,
-        updatedBy: row.updatedBy,
-        updatedAt: row.updatedAt !== undefined ? row.updatedAt : sql`(unixepoch())`,
-      },
-    });
+  place: NotePlace,
+  note: { comment: string; updatedBy: string | null; updatedAt?: number },
+) =>
+  db
+    .prepare(
+      `INSERT INTO file_comments (bucket, key, comment, updated_by, updated_at)
+       VALUES (?, ?, ?, ?, coalesce(?, unixepoch())) ON CONFLICT DO NOTHING
+       RETURNING comment, updated_by, updated_at`,
+    )
+    .bind(place.bucket, place.key, note.comment, note.updatedBy, note.updatedAt ?? null);
+
+/** The note as it is stored after a write. */
+interface StoredNote {
+  comment: string;
+  updated_by: string | null;
+  updated_at: number;
 }
 
 /**
- * Set (or clear) the comment for a file. An empty / whitespace-only / null
- * comment deletes the row. THROWS on failure — callers that must report success
- * (the comment endpoint) let it propagate; best-effort callers catch it.
+ * Set or clear the note of a file, only over the one that was `read` (null: only
+ * where there is none). An empty, whitespace-only or null comment clears it.
+ * Answers the note as stored, or `changed` when another one is there by now,
+ * which stays. THROWS when the database fails, unless a look at the place shows
+ * that the write was applied all the same.
  */
 export async function setFileComment(
   db: D1Database,
-  params: {
-    bucket: string;
-    key: string;
+  params: NotePlace & {
     comment: string | null | undefined;
     updatedBy?: string | null;
+    read: FileCommentRecord | null;
   },
-): Promise<string | null> {
-  const sanitized = sanitizeComment(params.comment);
-
-  if (sanitized === null) {
-    await createDb(db)
-      .delete(fileComments)
-      .where(and(eq(fileComments.bucket, params.bucket), eq(fileComments.key, params.key)));
-    return null;
+): Promise<{ stored: FileCommentRecord | null } | 'changed'> {
+  const { read } = params;
+  const comment = sanitizeComment(params.comment);
+  const updatedBy = params.updatedBy ?? null;
+  try {
+    if (comment === null) {
+      // Nothing was there, so there is nothing to clear
+      if (!read) return { stored: null };
+      const { meta } = await removeAsRead(db, params, read).run();
+      return meta.changes > 0 ? { stored: null } : 'changed';
+    }
+    const write = read
+      ? db
+          .prepare(
+            `UPDATE file_comments SET comment = ?, updated_by = ?, updated_at = unixepoch()
+             WHERE ${AS_READ} RETURNING comment, updated_by, updated_at`,
+          )
+          .bind(comment, updatedBy, ...asRead(params, read))
+      : insertNote(db, params, { comment, updatedBy });
+    const row = await write.first<StoredNote>();
+    return row
+      ? {
+          stored: {
+            comment: row.comment,
+            updatedBy: row.updated_by,
+            updatedAt: row.updated_at,
+          },
+        }
+      : 'changed';
+  } catch (error) {
+    // The answer can be lost after the write was applied
+    const there = await getFileCommentOrUnreadable(db, params.bucket, params.key);
+    if (there !== 'unreadable' && (there?.comment ?? null) === comment) return { stored: there };
+    throw error;
   }
-
-  await upsertComment(db, {
-    bucket: params.bucket,
-    key: params.key,
-    comment: sanitized,
-    updatedBy: params.updatedBy ?? null,
-  });
-  return sanitized;
 }
 
 /**
- * Delete the comment row for a file (best-effort). Called after an object is
- * deleted so the note doesn't orphan / resurrect under a reused key.
+ * Delete the note at `place` as it was `read`: the note of a file that was just
+ * deleted, one that was at the key before a new file was stored there, or one
+ * that is taken back. The note of another file at the key stays, also one a
+ * rename carried there, and so does an edit made meanwhile. `other`: that note
+ * was not there; `failed`: the database did not say.
  */
-export async function deleteFileComment(
+export async function deleteFileCommentAsRead(
   db: D1Database,
   bucket: string,
   key: string,
-): Promise<void> {
+  read: FileCommentRecord | null,
+): Promise<'removed' | 'other' | 'failed'> {
+  if (!read) return 'other';
   try {
-    await createDb(db)
-      .delete(fileComments)
-      .where(and(eq(fileComments.bucket, bucket), eq(fileComments.key, key)));
+    const { meta } = await removeAsRead(db, { bucket, key }, read).run();
+    return meta.changes > 0 ? 'removed' : 'other';
   } catch (error) {
     logCommentError('Failed to delete file comment', error, bucket);
+    return 'failed';
   }
 }
 
 /**
- * Carry a comment from one (bucket, key) to another (best-effort). Called after
- * a rename (same bucket) or move (across buckets) so the note follows the file.
- * No-op when source == destination or when the source has no comment.
+ * Undo a write of {@link setFileComment}: put back the note that was `read`
+ * before it (null: none), only while the place still holds exactly what the
+ * write `stored` (null: cleared). `other`: something else is there by now, and
+ * stays; `failed`: the database did not say.
  */
-export async function carryFileComment(
+export async function restoreFileComment(
   db: D1Database,
-  params: { fromBucket: string; fromKey: string; toBucket: string; toKey: string },
-): Promise<void> {
-  if (params.fromBucket === params.toBucket && params.fromKey === params.toKey) return;
+  place: NotePlace,
+  stored: FileCommentRecord | null,
+  read: FileCommentRecord | null,
+): Promise<'restored' | 'other' | 'failed'> {
+  if (!stored && !read) return 'restored';
   try {
-    const existing = await getFileComment(db, params.fromBucket, params.fromKey);
-    if (!existing) return;
-    // Preserve the original edit time/attribution at the destination.
-    await upsertComment(db, {
-      bucket: params.toBucket,
-      key: params.toKey,
-      comment: existing.comment,
-      updatedBy: existing.updatedBy,
-      updatedAt: existing.updatedAt,
-    });
-    await createDb(db)
-      .delete(fileComments)
-      .where(and(eq(fileComments.bucket, params.fromBucket), eq(fileComments.key, params.fromKey)));
+    const undo = !read
+      ? removeAsRead(db, place, stored as FileCommentRecord)
+      : stored
+        ? db
+            .prepare(
+              `UPDATE file_comments SET comment = ?, updated_by = ?, updated_at = ? WHERE ${AS_READ}`,
+            )
+            .bind(read.comment, read.updatedBy, read.updatedAt, ...asRead(place, stored))
+        : insertNote(db, place, read);
+    const { meta } = await undo.run();
+    return meta.changes > 0 ? 'restored' : 'other';
   } catch (error) {
-    logCommentError('Failed to carry file comment', error, params.fromBucket);
+    logCommentError('Failed to restore file comment', error, place.bucket);
+    return 'failed';
+  }
+}
+
+/** Whether two reads of a place found the same note, or none. */
+export const sameNote = (a: FileCommentRecord | null, b: FileCommentRecord | null): boolean =>
+  a?.comment === b?.comment && a?.updatedAt === b?.updatedAt && a?.updatedBy === b?.updatedBy;
+
+/**
+ * Give the copy of a file its `note` (null: none), over nothing but the
+ * `leftover` read at its place before the copy was stored. In one transaction.
+ * False when the copy did not get it, as far as can be seen.
+ */
+export async function copyFileComment(
+  db: D1Database,
+  to: NotePlace,
+  note: FileCommentRecord | null,
+  leftover: FileCommentRecord | null,
+): Promise<boolean> {
+  if (!note && !leftover) return true;
+  try {
+    const results = await db.batch([
+      ...(leftover ? [removeAsRead(db, to, leftover)] : []),
+      ...(note ? [insertNote(db, to, note)] : []),
+    ]);
+    return !note || (results.at(-1)?.meta.changes ?? 0) > 0;
+  } catch (error) {
+    logCommentError('Failed to carry file comment', error, to.bucket);
+    // The answer can be lost after the write was applied
+    const there = await getFileCommentOrUnreadable(db, to.bucket, to.key);
+    return there !== 'unreadable' && sameNote(there, note);
   }
 }

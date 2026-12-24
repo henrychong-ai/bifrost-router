@@ -956,6 +956,9 @@ export const R2UpdateMetadataRequestSchema = z.object({
  */
 export const R2UpdateCommentRequestSchema = z.object({
   comment: CommentSchema.nullable(),
+  // Only this note is changed; null: only while there is none. Stored text, so
+  // its length is not judged here
+  expectedComment: z.string().nullish(),
 });
 
 /**

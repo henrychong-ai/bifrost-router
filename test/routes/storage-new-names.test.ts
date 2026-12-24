@@ -10,6 +10,7 @@ import {
   clearAllRoutes,
   clearR2,
   createAuditLogsTable,
+  createFileCommentsTable,
   createSettlingExecutionContext,
   seedR2Object,
 } from '../helpers';
@@ -51,9 +52,7 @@ beforeEach(async () => {
   await clearAllRoutes();
   await clearR2();
   await createAuditLogsTable();
-  await env.DB.prepare(
-    'CREATE TABLE IF NOT EXISTS file_comments (bucket TEXT NOT NULL, key TEXT NOT NULL, comment TEXT NOT NULL, updated_at INTEGER NOT NULL, updated_by TEXT, PRIMARY KEY (bucket, key))',
-  ).run();
+  await createFileCommentsTable();
   await seedR2Object('plain.txt', 'old', 'text/plain');
 });
 

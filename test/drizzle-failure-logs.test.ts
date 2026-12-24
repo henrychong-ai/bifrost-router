@@ -13,6 +13,7 @@ import {
 import { FeedbackUnreadableError, listFeedback } from '../src/db/feedback';
 import { getFileComment, listFileComments } from '../src/db/file-comments';
 import { linkClicks } from '../src/db/schema';
+import { CodedHTTPException } from '../src/utils/coded-http-exception';
 
 /**
  * A failed D1 statement through the REAL Drizzle adapter (v1.39.0). Drizzle
@@ -134,12 +135,16 @@ describe('a D1 failure through Drizzle logs no request data', () => {
     ['listFileComments', () => listFileComments(env.DB, 'files', [`docs/${MARKER}.pdf`])],
     ['listFeedback', () => listFeedback(env.DB, { status: 'open' })],
   ])('%s logs the failure as a class only', async (_name, call) => {
-    // Feedback answers a failed read with an error of its own (a 503)
+    // Feedback and a note answer a failed read with an error of their own (a 503)
     const thrown: unknown = await call().then(
       () => null,
       (error: unknown) => error,
     );
-    expect(thrown === null || thrown instanceof FeedbackUnreadableError).toBe(true);
+    expect(
+      thrown === null ||
+        thrown instanceof FeedbackUnreadableError ||
+        thrown instanceof CodedHTTPException,
+    ).toBe(true);
     expect(String(thrown)).not.toMatch(/Failed query|params|no such table/);
     const failures = output.filter(line => line.includes('"errorName"'));
     expect(failures.length).toBeGreaterThan(0);

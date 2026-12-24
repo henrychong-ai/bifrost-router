@@ -13,6 +13,7 @@ import {
   clearAllRoutes,
   clearR2,
   createAuditLogsTable,
+  createFileCommentsTable,
   createSettlingExecutionContext,
   seedR2Object,
 } from '../helpers';
@@ -93,6 +94,7 @@ beforeEach(async () => {
   await clearAllRoutes();
   await clearR2();
   await createAuditLogsTable();
+  await createFileCommentsTable();
 });
 
 describe('every write of the Admin API', () => {
