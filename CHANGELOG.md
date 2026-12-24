@@ -6,6 +6,64 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.56.0 (2026-12-24) — Link galleries, and pictures of files on cards
+
+**Why:** a link domain answered its bare address with a 404, and a card for a PDF or a film showed the same image for every link. A domain can now show one public page with the links you choose, and a card the first page of its PDF or a moment of its film. MINOR under the Versioning rule: two new features, **both off by default.** Until you name a domain for them, visitors, cards and links behave as in v1.55.0; the one cost is a list request to R2 for each file that is deleted, replaced or moved out of a bucket with a custom domain. **One migration,** `drizzle/0014_link_galleries.sql`; no new secret, variable or permission. The stdio MCP server's tools gain fields.
+
+**After upgrading:**
+
+1. **Apply migration `0014` to each environment before you deploy the Worker there** (`pnpm run db:migrate:v14:prod`, `pnpm run db:migrate:v14:dev`). It adds two empty tables. A Worker that runs first serves no gallery, and nothing else changes.
+2. Deploy the Worker (`pnpm run deploy`, or your own pipeline), then rebuild the dashboard: a new dashboard on an older Worker shows a Link Gallery page that cannot be read.
+3. Rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it (`/mcp` in Claude Code).
+
+- If you use API Shield, upload `openapi/bifrost-api.yaml` again.
+- If a script of yours writes objects under `previews/auto/` in a bucket with a custom domain, give them another folder: those names are refused now.
+- To have a gallery, follow README, "Optional: Link galleries". To put pictures of files on cards, follow README, "Optional: Link previews for file routes", step 7. **Pictures publish content of your files:** read that step first. It also says why pictures need the API token that purges Cloudflare's cache.
+
+### Added
+
+- **Link galleries (off by default):** one public page at the root of a link domain, listing only the links somebody marked for it, in groups, one of them first as "Start here". It never shows what a link opens.
+  - **Off in three ways as shipped.** No domain is named in `GALLERY_SITES` (`shared/src/gallery-config.ts`), a named domain is off until you switch its page on, and search engines have a switch of their own.
+  - **Never on a website's own domain.** A bare domain (also one under a usual two-part ending, such as `example.co.uk`), a domain with a website behind a service binding, one with other supported domains below it, and the Admin API's host cannot have one, whatever the configuration says. An enabled link at `/` wins over the page.
+  - **One object per domain says how the page looks:** name, colours for light and dark, typeface, picture, website and footer links. The example is neutral, has no picture and asks no other host for anything.
+  - **What can never be listed:** a disabled link, a wildcard, a link to the Admin API, a private network or a private address, and a link whose target looks like it carries a credential, also an acknowledged one. A write that marks one is refused with 400.
+  - **A link taken off is gone at the next load, and stays off.** The page is never stored, and each entry is held against its stored link when the page is made. An edit or move that would put the link back because it was built on an older copy is refused with 409 `ROUTE_SOURCE_CHANGED`, nothing saved. One that leaves the link off the page, such as disabling it, is always saved; the mark of an older copy is switched off with it, and the answer says so. The limit: if the database does not answer, the change is saved all the same, and a note in the answer says that the page follows; it does so after about a minute. An edit made in that time is not held against anything.
+  - **A listed link that is pointed at another public target stays listed** under the title it has.
+  - **Other links do not depend on it.** A save never fails because of the gallery. While a page is on and its list cannot be read, or it has nothing to show, visitors are sent to the website you named.
+- **Six route fields,** `showInGallery`, `galleryTitle`, `galleryDescription`, `galleryGroup`, `galleryKind` and `galleryFeatured`, in create, update, seed, migrate and the MCP tools `create_route` and `update_route`. A transfer to another domain drops them. At most 100 links per domain are listed. On a domain without a gallery a new mark is refused; one a link has already, or a seed brings, is kept and does nothing, and the answer says so.
+- **`GET /api/gallery`, `GET /api/gallery/preview` and `PUT /api/gallery/settings`.** A change of a switch is in the audit log as `gallery_settings_update`.
+- **Dashboard:** a Link Gallery page with the switches, the listed links and a preview of the page on a desktop or phone, light or dark; a Link gallery section in the route dialog; a chapter in the User Guide.
+- The half-hourly cron also compares the list with the routes and puts right what a failed write or a change made directly in KV left behind.
+- **A picture of the file on the card (off by default),** on domains named in `AUTOMATIC_PICTURE_DOMAINS` (`shared/src/automatic-picture.ts`, shipped empty). The dashboard draws the first page of a PDF, or a moment of a film that shows something, for a link you make or point at another file, and offers one for other links.
+  - **Nobody publishes one without having seen it.** On save the dialog shows the picture, large, and says that it becomes public. It is stored only with the answer "Save with this picture", which can be given once this very image has loaded and stood still for a moment.
+  - **Its name is made of the file and of the image,** `previews/auto/v2-<file>-<background>-<image>.jpg`, and the Worker checks both on upload. An earlier name can never show another image, or a picture of another file.
+  - **It goes with its file:** when that is deleted, replaced or moved to another bucket, when the link drops it, and when the save it was made for is cancelled or refused. The removal is tried again when it fails, and is in the audit log. After a storage write whose outcome is not known, the pictures stay only while the file is still there unchanged. A picture that could not be removed, or whose address could not be purged, is listed by `GET /api/storage/pictures-left`, and on the Dashboard and Storage pages. A removal cannot call back what a chat app has fetched already.
+  - **The question is asked by the dashboard.** Whoever holds the admin API key can store any image under such a name, as with other preview images.
+  - **A link is never written by itself.** One that names a picture that is gone, or of an earlier file, shows the domain's image and can be edited as before.
+  - **A save does not depend on it.** A picture that cannot be drawn in 30 seconds, stored in 10, or used, is left out, and the page says so. A PDF over 25 MB, an empty first page and a film that is black at its start, quarter and middle give none.
+- `pictureOf` in the upload form: the key of the file a picture is of. New answers: 409 `STORE_OBJECT_CHANGED` when that file is another one by now, and 503 when that could not be confirmed.
+
+### Changed
+
+- **The save time of a link (`updatedAt`) is always later than the one before it,** also when that was written by a machine whose clock is ahead.
+- In development, an unhandled error no longer quotes a failed database statement in its answer.
+- The answer to a route write can carry `galleryNote`. A route sent back whole with it is accepted, as with the other fields the server sets.
+- **Names under `previews/auto/`** in a bucket with a custom domain are kept for these pictures: an upload without `pictureOf`, a rename or move to such a name, and new metadata there answer 400.
+- A picture of the link's file is the one preview image that needs no `previewTitle`. An empty `previewTitle` clears it with the other fields, unless the same request names it.
+- When a save changes a link's path and adds a picture, one dialog asks about both.
+- MCP `get_route` names a preview image also when the route has no preview title.
+
+### Documents
+
+- New: `docs/link-galleries.md`. README.md: the steps for both, the endpoints, the migration. AGENTS.md: what to keep when you change either. The User Guide: a chapter on link galleries, and the picture of a file in "Files & storage". `openapi/bifrost-api.yaml`: the new operations and fields. TODO.md: a file changed directly in Cloudflare, or deleted by storage more than five seconds after an answer was lost, leaves its picture at its address.
+
+### Tests
+
+- New, for the galleries: `test/gallery/**` (against the real migration, and without it), `test/openapi-gallery.test.ts`, `shared/src/gallery.test.ts`, `shared/src/gallery-config.test.ts`, `shared/src/private-names.test.ts`, and in `admin/src`: `pages/gallery.test.tsx`, `pages/routes-gallery.acceptance.test.tsx`, `hooks/use-gallery.test.tsx`, `lib/api-client.gallery.test.ts`, `lib/route-gallery-form.test.ts`, `lib/gallery-note.test.ts`, `lib/gallery-preview.test.ts`.
+- For the pictures: `test/routes/automatic-pictures.test.ts`, `test/routes/route-picture.test.ts`, `test/openapi-pictures.test.ts`, `shared/src/automatic-picture.test.ts`, and in `admin/src`: `pages/routes-automatic-picture.test.tsx`, `lib/automatic-picture.test.ts`, `components/save-with-picture-dialog.test.tsx`, `components/pictures-left-warning.test.tsx`. The drawing itself is stubbed in them.
+
+Dashboard start-up code: 621.2 KiB gzip (ceiling 672.0 KiB); on-demand files 2346.5 KiB gzip (ceiling 2528.0 KiB).
+
 ## v1.55.0 (2026-12-24) — Node 26, and checks that do not depend on the machine
 
 **Why:** Node 26 is the long-term release now. Some checks also failed on a busy machine with unchanged code, and a test of most suites could have sent a real request unnoticed. **This is a breaking change for people who build and deploy on Node 24:** that is no longer supported or tested, except for the MCP server. MINOR under the Versioning rule. The Worker, the dashboard and the MCP server behave as in v1.54.0. **No migration;** no new secret, variable or permission.
