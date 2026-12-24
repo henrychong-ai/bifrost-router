@@ -1061,6 +1061,12 @@ export const R2ObjectKeyInputSchema = z.object({
   key: z.string().min(1).describe('Object key (path) within the bucket'),
 });
 
+/** `purge_cache`: a read-only bucket is served at no address, so none is taken. */
+export const R2PurgeCacheInputSchema = z.object({
+  bucket: R2BucketSchema.describe('R2 bucket name (read-write only)'),
+  key: z.string().min(1).describe('Object key (path) to purge cache for'),
+});
+
 export const R2GetObjectInputSchema = z.object({
   bucket: AllR2BucketSchema.describe('R2 bucket name'),
   key: z.string().min(1).describe('Object key (path) within the bucket'),

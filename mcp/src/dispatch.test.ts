@@ -393,6 +393,12 @@ describe('an argument the tool does not know', () => {
     expect(Object.keys(WRITES).toSorted()).toEqual(writes.toSorted());
   });
 
+  it('purge_cache takes no read-only bucket and sends nothing', async () => {
+    const answer = await callTool(client, 'purge_cache', { ...file, bucket: 'bifrost-backups' });
+    expect(answer).toMatch(/^Error: invalid arguments for purge_cache: /);
+    expect(calls).toEqual([]);
+  });
+
   it.each(Object.entries(WRITES))('%s refuses it and sends nothing', async (name, args) => {
     expect(await callTool(client, name, { ...args, colour: 'red' })).toBe(
       `Error: invalid arguments for ${name}: Unknown argument: colour. Nothing was changed.`,

@@ -933,16 +933,18 @@ function StorageEditDialog({
                 </p>
               )}
               <UnreadableRoutesNote count={unreadableRoutes} />
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => void handlePurgeCache()}
-                disabled={purgeCacheMutation.isPending}
-                className="font-inter"
-              >
-                <RotateCcw className="mr-2 h-3.5 w-3.5" />
-                {purgeCacheMutation.isPending ? 'Purging...' : 'Purge Cache'}
-              </Button>
+              {!readOnly && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => void handlePurgeCache()}
+                  disabled={purgeCacheMutation.isPending}
+                  className="font-inter"
+                >
+                  <RotateCcw className="mr-2 h-3.5 w-3.5" />
+                  {purgeCacheMutation.isPending ? 'Purging...' : 'Purge Cache'}
+                </Button>
+              )}
             </div>
 
             {!readOnly && (
@@ -1851,13 +1853,15 @@ export function StoragePage() {
                             <Pencil className="mr-2 h-4 w-4" />
                             Edit
                           </DropdownMenuItem>
-                          <DropdownMenuItem
-                            className="font-inter"
-                            onClick={() => void handleRowPurgeCache(obj)}
-                          >
-                            <RotateCcw className="mr-2 h-4 w-4" />
-                            Purge Cache
-                          </DropdownMenuItem>
+                          {!readOnly && (
+                            <DropdownMenuItem
+                              className="font-inter"
+                              onClick={() => void handleRowPurgeCache(obj)}
+                            >
+                              <RotateCcw className="mr-2 h-4 w-4" />
+                              Purge Cache
+                            </DropdownMenuItem>
+                          )}
                           {!readOnly && (
                             <DropdownMenuItem
                               onClick={() =>

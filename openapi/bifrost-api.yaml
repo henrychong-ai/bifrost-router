@@ -1316,6 +1316,8 @@ paths:
                           URLs) were still purged
         '400':
           description: Unknown bucket
+        '403':
+          description: Read-only bucket; no address serves it
 
   /api/analytics/audit:
     get:

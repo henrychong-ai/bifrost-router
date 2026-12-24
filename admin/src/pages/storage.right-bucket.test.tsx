@@ -326,11 +326,15 @@ describe('an open dialog when the selected bucket changes', () => {
     state.list.mockResolvedValue(listing('brand.png'));
     await click('Choose assets');
     await until('the assets listing', () => container.textContent.includes('brand.png'));
+    // No address serves such a bucket, so there is no cache to purge either
+    expect(container.textContent).not.toContain('Purge Cache');
     await click('Edit');
     await act(async () => go('/storage?bucket=files'));
     await until('files selected', () => !container.textContent.includes('Read-only'));
+    expect(container.textContent).toContain('Purge Cache');
     expect(dialog().textContent).toContain('brand.png in assets');
     expect(dialog().textContent).not.toContain('Rename');
+    expect(dialog().textContent).not.toContain('Purge Cache');
   });
 });
 

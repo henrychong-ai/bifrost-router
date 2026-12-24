@@ -1241,6 +1241,22 @@ describe('storage routes', () => {
       purgeBodies = [];
     }
 
+    it('refuses Purge Cache on the read-only bucket, and asks nothing of Cloudflare', async () => {
+      const response = await createApp().fetch(
+        new Request('http://example.com/api/storage/bifrost-backups/purge-cache/a.txt', {
+          method: 'POST',
+          headers: authHeaders,
+        }),
+        purgeEnv,
+      );
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({
+        success: false,
+        error: 'Bucket is read-only: bifrost-backups',
+      });
+      expect(fetch).not.toHaveBeenCalled();
+    });
+
     it('purges the object URLs on delete', async () => {
       const app = createApp();
       await seedObject('files', 'purge/del.txt');

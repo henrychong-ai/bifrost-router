@@ -488,6 +488,7 @@ export {
   R2MoveRequestSchema,
   type R2ObjectKeyInput,
   R2ObjectKeyInputSchema,
+  R2PurgeCacheInputSchema,
   type R2RenameInput,
   R2RenameInputSchema,
   R2RenameRequestSchema,

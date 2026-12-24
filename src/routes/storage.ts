@@ -1457,6 +1457,7 @@ storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteL
  *
  * Requires CLOUDFLARE_API_TOKEN with Zone > Cache Purge permission.
  * Gracefully degrades without it (returns URLs but purged=0).
+ * No address serves a read-only bucket, so there is nothing to purge: 403.
  */
 storageRoutes.post(
   '/:bucket/purge-cache/:key{[\\s\\S]+}',
@@ -1465,6 +1466,9 @@ storageRoutes.post(
     const bucketName = c.req.param('bucket') as AllR2BucketName;
     const key = c.req.param('key');
 
+    if (isReadOnlyBucket(bucketName)) {
+      return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
+    }
     if (!ALL_R2_BUCKETS.includes(bucketName)) {
       return c.json({ success: false, error: `Unknown bucket: ${bucketName}` }, 400);
     }

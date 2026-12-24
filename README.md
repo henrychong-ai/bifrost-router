@@ -721,7 +721,7 @@ than sent). The admin API allows no CORS origin.
 | `POST` | `/api/storage/:bucket/rename` | Rename object within bucket (create-only; a link-preview image is refused, v1.48.0) |
 | `POST` | `/api/storage/:bucket/move` | Move object to different bucket (create-only; a link-preview image is refused, v1.48.0) |
 | `PUT` | `/api/storage/:bucket/metadata/:key` | Update object HTTP metadata |
-| `POST` | `/api/storage/:bucket/purge-cache/:key` | Purge CDN cache for R2 object |
+| `POST` | `/api/storage/:bucket/purge-cache/:key` | Purge CDN cache for R2 object (not of a read-only bucket: 403) |
 
 ### Analytics credential redaction (v1.36.0)
 
