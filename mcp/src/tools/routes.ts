@@ -34,7 +34,7 @@ function formatPreviewDetails(route: Route): string[] {
         ? ` (${route.previewImageWidth} x ${route.previewImageHeight})`
         : '';
     lines.push(
-      `Preview Image: ${route.previewImageBucket}/${storedText(route.previewImageKey)}${size}`,
+      `Preview Image: ${storedText(route.previewImageBucket)}/${storedText(route.previewImageKey)}${size}`,
     );
   }
   if (route.previewVideoWidth && route.previewVideoHeight) {
@@ -99,7 +99,7 @@ function formatRouteDetails(route: Route, domain: string): string {
   }
 
   if (route.type === 'r2') {
-    lines.push(`Bucket: ${route.bucket || 'files'}`);
+    lines.push(`Bucket: ${storedText(route.bucket || 'files')}`);
     lines.push(`Force Download: ${route.forceDownload === true ? 'Yes' : 'No'}`);
     lines.push(...formatPreviewDetails(route));
   }

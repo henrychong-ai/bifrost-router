@@ -6,8 +6,8 @@
  * a video file, the playback size. The Worker returns them as Open Graph and
  * Twitter Card tags ONLY to recognised link-preview fetchers
  * (`src/utils/preview-fetcher.ts`); everyone else receives the file exactly
- * as before. The feature is opt-in per route: nothing changes until a route
- * has a `previewTitle`.
+ * as before. Nothing changes until a route has a `previewTitle`, or an
+ * operator names its domain for automatic cards (`automatic-card.ts`).
  *
  * Operator configuration, all shipped empty so a fresh fork changes nothing:
  * - `R2_BUCKET_CUSTOM_DOMAINS` (`types.ts`): only a bucket with a custom

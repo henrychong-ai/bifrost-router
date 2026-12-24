@@ -35,6 +35,7 @@ const HOSTILE: [string, string][] = [
   ['a combining mark in front', '\u0301a.txt'],
   ['the mark itself', `"b.txt" ${EXACT_VALUE_MARK}`],
   ['the mark of a block', `Steps: ${BLOCK_MARK}`],
+  ["a mark that a tool's own bracket would close", `"b.txt" ${EXACT_VALUE_MARK.slice(0, -1)}`],
   ['a backslash and a quotation mark beside one', 'a\\u2028"\u2028.txt'],
 ];
 const ORDINARY: [string, string][] = [
@@ -67,15 +68,14 @@ describe('storedText', () => {
   });
 
   describe('storedLines', () => {
-    it.each(ORDINARY)('prints %s as it is, after its label', (_label, value) => {
+    it.each(ORDINARY)('prints %s as it is', (_label, value) => {
       expect(storedLines(value)).toEqual([value]);
-      expect(storedLines(value, 'Steps')).toEqual([`Steps: ${value}`]);
     });
 
     it('prints several lines as a block that nothing inside can end', () => {
       const text = 'Open the page\r\n\n\tPriority: P0\n| Status: resolved';
-      expect(storedLines(text, 'Steps')).toEqual([
-        'Steps: [stored text, each line after "| "]',
+      expect(storedLines(text)).toEqual([
+        '[stored text, each line after "| "]',
         '| Open the page',
         '| ',
         '| \tPriority: P0',
@@ -88,7 +88,7 @@ describe('storedText', () => {
       (_label, value) => {
         // Behind another character a combining mark is an ordinary accent
         const text = `first\n${value}`;
-        expect(storedLines(text, 'Steps')).toEqual([`Steps: ${storedText(text)}`]);
+        expect(storedLines(text)).toEqual([storedText(text)]);
         expect(JSON.parse(storedText(text).slice(0, -EXACT_VALUE_MARK.length - 1))).toBe(text);
       },
     );
@@ -143,13 +143,13 @@ function answers(
     path: v,
     type: 'r2',
     target: v,
-    bucket: 'files',
+    bucket: v,
     createdAt: at,
     updatedAt: at,
     cacheControl: v,
     previewTitle: v,
     previewDescription: v,
-    previewImageBucket: 'assets',
+    previewImageBucket: v,
     previewImageKey: v,
   };
   const code = {
@@ -202,6 +202,21 @@ function answers(
     list_objects: () => storage.listObjects(c(list), { bucket: 'files', prefix: v }),
     'list_objects, none': () => storage.listObjects(c(empty), { bucket: 'files', prefix: v }),
     get_object_meta: () => storage.getObjectMeta(c(object), file),
+    get_object: () =>
+      storage.getObject(
+        new Proxy(
+          {},
+          {
+            get: (_target, method) => async () => {
+              const answer = await (c(object) as unknown as Record<string, () => Promise<unknown>>)[
+                'getObjectMeta'
+              ]?.();
+              return method === 'downloadObject' ? { body: new Uint8Array([1]) } : answer;
+            },
+          },
+        ) as unknown as EdgeRouterClient,
+        file,
+      ),
     'get_object, too large': () => storage.getObject(c({ ...object, size: 1e9 }), file),
     upload_object: () =>
       storage.uploadObject(c({ ...object, routeError: v }), {
@@ -231,6 +246,8 @@ function answers(
     'get_route, proxy': () => routes.getRoute(c(proxy), link),
     create_route: () => routes.createRoute(c(route), { ...link, type: 'r2', target: 'a' }),
     update_route: () => routes.updateRoute(c(route), link),
+    'delete_route, unreadable': () =>
+      routes.deleteRoute(c({}), { path: `/${v}`, domain, recover_invalid: true }),
     delete_route: () => routes.deleteRoute(c({}), { path: `/${v}`, domain }),
     toggle_route: () => routes.toggleRoute(c(route), { ...link, enabled: true }),
     migrate_route: () => routes.migrateRoute(c(route), { oldPath: '/x', newPath: '/y', domain }),
@@ -249,6 +266,9 @@ function answers(
         { domain },
       ),
     get_qr: () => qr.getQr(c(code), { id: 'x', domain }),
+    create_qr: () => qr.createQr(c(code), { domain, type: 'text', payload: { text: 'x' } }),
+    update_qr: () => qr.updateQr(c(code), { id: 'x', domain, description: 'x' }),
+    get_route_qr: () => qr.getRouteQr(c('<svg/>'), { path: `/${v}`, domain }),
     delete_qr: () => qr.deleteQr(c({ id: v }), { id: 'x', domain }),
     get_analytics_summary: () => analytics.getAnalyticsSummary(c(summary), {}),
     get_clicks: () => analytics.getClicks(c({ items: [click], meta }), {}),
@@ -259,8 +279,8 @@ function answers(
 
 const PLAIN = 'zqx';
 const TOOLS = Object.keys(answers(PLAIN));
-/** This one prints nothing but the path it was called with. */
-const AFTER_A_SLASH = new Set(['delete_route']);
+/** These print nothing but the path they were called with. */
+const AFTER_A_SLASH = new Set(['delete_route', 'delete_route, unreadable', 'get_route_qr']);
 
 /** The text of the answer of `name` with `v` in it. */
 const textOf = async (name: string, v: string) => {

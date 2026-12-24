@@ -276,6 +276,10 @@ paths:
             replaced while the request ran, or (v1.40.0) is not at the
             `expectedUpdatedAt` the request sent (`error: ROUTE_SOURCE_CHANGED`;
             nothing moved)
+        '500':
+          description: >-
+            A write failed. The route may already stand in both places: look at both
+            before trying again
 
   /api/routes/transfer:
     post:
@@ -334,6 +338,10 @@ paths:
             cannot be read (`error: ROUTE_RECORD_INVALID`), or the source route was
             replaced while the request ran (`error: ROUTE_SOURCE_CHANGED`; nothing
             moved)
+        '500':
+          description: >-
+            A write failed. The route may already stand in both places: look at both
+            before trying again
 
   /api/routes/normalize-case:
     post:

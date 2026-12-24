@@ -31,7 +31,7 @@ export const EXACT_VALUE_MARK = '[exact value as JSON]';
 /** Starts every line of a block of stored text. */
 export const BLOCK_PREFIX = '| ';
 
-/** The heading of a block of stored text, after its label if it has one. */
+/** The heading of a block of stored text. */
 export const BLOCK_MARK = `[stored text, each line after "${BLOCK_PREFIX}"]`;
 
 /**
@@ -59,10 +59,13 @@ export const exactJson = (value: unknown): string =>
     isHidden(found) ? escaped(found) : found,
   );
 
+/** The marks without their closing bracket: a tool's own bracket after a value would complete one. */
+const MARK_STARTS = [EXACT_VALUE_MARK, BLOCK_MARK].map(mark => mark.slice(0, -1));
+
 /** Whether a stored value can print as it is, and be taken for nothing else. */
 function printsAsItIs(value: string): boolean {
   if (COMBINING_MARK.test(value)) return false;
-  if ([EXACT_VALUE_MARK, BLOCK_MARK].some(mark => value.includes(mark))) return false;
+  if (MARK_STARTS.some(start => value.includes(start))) return false;
   return !(value.match(EMOJI_OR_HIDDEN) ?? []).some(isHidden);
 }
 
@@ -95,20 +98,20 @@ export const quotedText = (value: string): string =>
 
 /**
  * A stored text that may have several lines, such as a note, as
- * the lines of an answer, after `label` if one is given. A value of one line
+ * the lines of an answer. A value of one line
  * prints as `storedText` prints it. One of several lines is a block: a heading
  * with `BLOCK_MARK`, then each line behind `BLOCK_PREFIX`. Nothing inside can
  * end the block, because a line of the tool's own never starts with that
  * prefix. Line breaks are LF or CRLF, and tabs stay; any other hidden character
- * makes it one JSON string (`storedText`), so nothing is lost or hidden.
+ * makes it one JSON string (`storedText`), so nothing is hidden, and only the kind
+ * of line break is lost.
  */
-export function storedLines(stored: unknown, label?: string): string[] {
+export function storedLines(stored: unknown): string[] {
   const value = String(stored);
   const lines = value.split(/\r?\n/);
-  const heading = label === undefined ? '' : `${label}: `;
   const readable = lines.every(line => printsAsItIs(line.replaceAll('\t', ' ')));
-  if (lines.length === 1 || !readable) return [`${heading}${storedText(value)}`];
-  return [`${heading}${BLOCK_MARK}`, ...lines.map(line => `${BLOCK_PREFIX}${line}`)];
+  if (lines.length === 1 || !readable) return [storedText(value)];
+  return [BLOCK_MARK, ...lines.map(line => `${BLOCK_PREFIX}${line}`)];
 }
 
 /** What the MCP server tells a client as it connects. */

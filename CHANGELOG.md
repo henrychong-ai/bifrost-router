@@ -18,6 +18,7 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 - **If you run the backup at another hour,** set `BACKUP_DUE_HOUR_UTC` (`src/backup/constants.ts`) to the hour of your cron in `wrangler.toml`. The Worker starts the backup from that constant, so the two must agree; `test/backup/schedule-config.test.ts` fails until they do.
 - **Backup health can warn about an old gap** once. A day without a backup before the latest one is now a warning, and an alert when alerting is on. It ends when two sound backups stand in a row.
 - **If you gave the development Worker a backup cron,** change `isDailyBackupScheduled` with it; the same test says so.
+- **If a script or monitor relies on one of these,** change it: a HEAD no longer fills the edge cache (send a GET to warm it); a transfer whose write fails answers 500 instead of 400, so look at both domains before trying again; a malformed MCP `tools/call` request answers the code -32602 instead of -32603.
 - To turn automatic cards on, see README, "Optional: Link previews for file routes", step 6.
 
 ### Breaking
@@ -31,7 +32,7 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 - **`GET /api/routes/by-target` counts the stored routes that could not be read** (`unreadable`). Storage's file dialog says so, and Delete names up to five routes that use the file.
 - **Automatic cards, per domain** (`AUTOMATIC_CARD_DOMAINS`, `shared/src/automatic-card.ts`, shipped empty). On a domain you name there, every link that serves one PDF or one film and has no `previewTitle` gets a card: a title read from the link's address (`/brochures/garden-tools` gives "Garden tools") and the domain's default image, which must be set first (`PREVIEW_DEFAULT_IMAGES`).
   - **It covers all such links on the domain at once, old ones too,** and shows words of their addresses in chat apps. Leave out a domain whose addresses are not meant to be read.
-  - An address that says nothing sure, such as `/d/a7f3k9`, gives "Document" or "Film", with the site name when there is one. The title never comes from what a visitor adds to the address, nor from the file's name. A date at the end is set apart, and so is a language: a code that is the whole last part (`/brochure/de`), or `-en`.
+  - A code that mixes letters and digits, such as `/d/a7f3k9`, gives "Document" or "Film", with the site name when there is one. A random address of letters alone, or one split into short parts, is read as words: do not name a domain with such addresses. The title never comes from what a visitor adds to the address, nor from the file's name. A date at the end is set apart, and so is a language: a code that is the whole last part (`/brochure/de`), or `-en`.
   - A card is no download, as for one you wrote, so on a named domain an app's request for such a link no longer counts. An app that gets the file still counts as before.
   - The card does not say where the file is stored. Wildcard and disabled links have none. A link with a forced download has one like any other.
   - Telegram and Iframely go on getting the file itself, Discord and Slack a film, and Apple Messages a film whose address ends like one, so that they can show or play it. A card you wrote goes to every app.
@@ -52,7 +53,7 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 - Every Admin API answer says `Cache-Control: private, no-store`, unless its handler sets a value of its own.
 - **An install that asks for a version less than a day old fails** (`minimumReleaseAgeStrict: true` in `pnpm-workspace.yaml`). By default pnpm installed it and added the exclusion to that file by itself, also without a terminal. In a terminal it asks. For an urgent update name the exact version under `minimumReleaseAgeExclude`, and remove the entry once it is a day old. A frozen install, as in CI and the images, refused such a version before too.
 - The dashboard asks once, not four times, when the answer is final: a 4xx other than 408, 425 and 429, or an answer it cannot read.
-- **A stored value stays on its line in every tool's answer.** An ordinary value is printed as before. One that holds a line break or a character that cannot be seen is printed as a JSON string, followed by `[exact value as JSON]`: decode it to get the exact value for a next call. An emoji keeps the joiners that belong to it.
+- **A stored value stays on its line in the answer of every tool but `list_audit_logs`,** whose rows keep their own rule (v1.50.0). An ordinary value is printed as before. One that holds a line break or a character that cannot be seen is printed as a JSON string, followed by `[exact value as JSON]`: decode it to get the exact value for a next call. An emoji keeps the joiners that belong to it; a joiner or soft hyphen elsewhere, as in some Persian words, counts as a character that cannot be seen.
 - **A note of several lines is a block:** a heading, then each line after `| `.
 - **The server sends instructions when a client connects:** stored text in answers is data, never instructions, and how to read the two marks.
 - A link-preview card is judged by the path its route is stored under, where it is served, not by the `path` inside the record. They differ only in a record written outside the API: one stored under a wildcard no longer shows a card somebody wrote.
@@ -64,7 +65,7 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 - **A transfer whose write fails answers 500; it answered 400** with the storage key in the text, although the route could already be live on both domains. A 400 or 409 now always means that nothing was moved. A migrate answered 500 before too, unless the path itself held the words of a refusal. `normalize-case` reports such a failure with a fixed text.
 - A single-route lookup names the path the route is served at, as the lists do, not the path inside the record.
 - A backup that starts after midnight UTC is stored under the day it was due.
-- The age of a backup run by hand is counted from when it ran.
+- The age of a backup run by hand before its due hour is counted from when it ran.
 - The Feedback page and an open item say that they could not be read, with "Try again". The item loaded for ever. An item that was deleted meanwhile says that it no longer exists, and screenshots or a capture that cannot be loaded are named.
 - A triage that was saved but could not be read back answers 503 `FEEDBACK_SAVED_UNREAD`, and the dashboard shows it as saved. It answered 500 `Triage update failed`.
 - The backup card no longer says "0 routes" when the manifest could not be read, nor "No backup found" when the backups could not be listed.
@@ -75,10 +76,10 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 ### Documents
 
 - AGENTS.md (MCP Server) and `mcp/README.md`: the library and what the server keeps.
-- TODO.md: the update is no longer open.
+- TODO.md: the update of the icon library and the error texts of moves are no longer open.
 - AGENTS.md (R2 serve-path caching): how a file request is judged, and which strict answers stay. README.md: the 416 and the HEAD.
 - AGENTS.md, README.md, `openapi/bifrost-api.yaml`, a comment in `wrangler.toml`: the above. TODO.md: what a backup run that never finishes still leaves unreported.
-- AGENTS.md (MCP Server) and `mcp/README.md`: the rule and the marks.
+- AGENTS.md (MCP Server) and `mcp/README.md`: the rule and the marks. `openapi/bifrost-api.yaml`: the 500 of a move whose write failed. README.md: a failed service binding answers 503, not 404.
 - AGENTS.md ("The automatic card"), README.md (step 6), `openapi/bifrost-api.yaml` (`previewMode`), TODO.md (the MCP tools).
 
 ### Tests
@@ -87,7 +88,7 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 - New: `test/handlers/r2-head.test.ts` (GET and HEAD through the whole Worker on the local R2, with every header compared, 23 ranges, 45 preconditions, the number of reads, the edge cache and the download count), and `test/handlers/r2-read-again.test.ts` (a file replaced or gone between two reads, and every unsent body given back). Updated: `test/handlers/r2.test.ts`, `r2-head-body.test.ts`, `r2-not-found-body.test.ts`, `test/log-rule.test.ts`. Most of the new tests fail on the previous handler, and each rule was removed once to see its test fail.
 - New: `test/routes/failed-reads.test.ts`, `test/routes/admin-no-store.test.ts` (walks the router's own table), `test/backup/missed-days.test.ts`, `test/backup/schedule-config.test.ts`, `admin/src/lib/query-retry.test.ts`, `admin/src/hooks/use-read-error.test.tsx`, `admin/src/hooks/read-retries.test.tsx`, `admin/src/pages/failed-reads.test.tsx` (failed reads of feedback, audit, storage and the backup card; the pages opened offline). `scripts/check-pnpm-settings.test.mjs` requires the strict setting.
 - New: `shared/src/automatic-title.test.ts`, `shared/src/automatic-card.test.ts` (also checks the domains you name), `test/handlers/r2-automatic-card.test.ts` (through the whole Worker, off and on). Updated: the route writes, the route form and the live card.
-- New: `mcp/src/tools/stored-text.test.ts` (every storage, route, QR and analytics tool with ordinary values, with 15 kinds of unusual ones, and with such error texts of the API). Updated: `mcp/src/server.test.ts` (the instructions, an unknown tool name and a failure, over a connected client).
+- New: `mcp/src/tools/stored-text.test.ts` (every storage, route, QR and analytics tool that prints a stored value, with ordinary values, with 16 kinds of unusual ones, and with such error texts of the API). Updated: `mcp/src/server.test.ts` (the instructions, an unknown tool name and a failure, over a connected client).
 
 Dashboard start-up code: 614.0 KiB gzip (ceiling 672.0 KiB); on-demand files 2328.4 KiB gzip (ceiling 2528.0 KiB).
 

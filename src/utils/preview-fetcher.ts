@@ -12,8 +12,9 @@
  * the list costs a bare link (today's behaviour), never a broken download.
  *
  * The user agent can be spoofed. That is acceptable because the document
- * only repeats public information the route's owner wrote for the card, and
- * a browser navigation (`Sec-Fetch-Mode: navigate` with
+ * only repeats what the route's owner wrote for the card, or, on a domain with
+ * automatic cards, words of the link's own public address, and a browser
+ * navigation (`Sec-Fetch-Mode: navigate` with
  * `Sec-Fetch-Dest: document`) always gets the file.
  *
  * List reviewed 24 November 2026 against each platform's published
