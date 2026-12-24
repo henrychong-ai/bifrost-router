@@ -6,6 +6,33 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.57.0 (2026-12-24) — Links that stay off their gallery, and a limit on answers
+
+**Why:** a few cases were left in which a link gallery could list a link again after it was gone, and the API client of the MCP server read an answer of any size. MINOR under the Versioning rule: **one breaking change** for scripts that send a whole link back, see "Breaking". The rest are fixes. **No migration;** no new secret, variable or permission.
+
+**After upgrading:** deploy the Worker, rebuild the dashboard, then rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it.
+
+### Breaking
+
+- **A link that is sent back whole is compared with the stored link.** With a mark and an `updatedAt` older than that of the stored link, it is refused with 409 `ROUTE_SOURCE_CHANGED` when it would put the link on its gallery page, also when the link never was on it. Read the link again and send your change. This is for links on a domain with a gallery only.
+
+### Fixed
+
+- **A link that was just marked and then deleted, moved or unmarked cannot come back to its gallery.** KV can answer with a copy from before the mark. A delete, move or save that was made on such a copy left nothing in the gallery's list, so the entry of the earlier save could still arrive and be listed until the half-hourly comparison. Every such write now leaves a row that says the link is off; the comparison forgets those rows after a day.
+- **A mark that an edit sets itself stays.** Set together with `enabled: false`, right after somebody else had taken the link off, it was dropped as if it were the old one.
+- **The audit log shows when a mark went off with an edit.** Switching a link off, or moving it without changes, can take an old mark off too. That row now shows the link before and after; a switch is then listed as an update.
+- **The API client reads at most 32 MiB of a JSON answer.** It is used by the MCP server. A longer answer ends with an error that says so, and that a change may have been carried out. File downloads, QR images and the changelog are not counted.
+- **A link is handled by the path of the key it is stored at,** also where the path inside its record is another one, which only a record written outside the API can have. A wildcard redirect or proxy with such a record lost the rest of the visitor's path, or answered 404. Cards went by the key before.
+- **The button of the backup status, and "Try again" at a note that could not be read, keep the keyboard focus** while they read.
+
+### Tests
+
+- The route dialog is closed in every way while a link is being written with a picture of its file: the picture stays when the link was written, or when nobody knows, and goes when it was refused.
+
+### Operations
+
+- Dashboard start-up code: 620.6 KiB gzip (ceiling 672.0 KiB); on-demand files 2341.8 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.56.0 (2026-12-24) — Link galleries, and pictures of files on cards
 
 **Why:** a link domain answered its bare address with a 404, and a card for a PDF or a film showed the same image for every link. A domain can now show one public page with the links you choose, and a card the first page of its PDF or a moment of its film. MINOR under the Versioning rule: two new features, **both off by default.** Until you name a domain for them, visitors, cards and links behave as in v1.55.0; the one cost is a list request to R2 for each file that is deleted, replaced or moved out of a bucket with a custom domain. **One migration,** `drizzle/0014_link_galleries.sql`; no new secret, variable or permission. The stdio MCP server's tools gain fields.
