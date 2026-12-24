@@ -1,6 +1,6 @@
 {
   "name": "@bifrost/mcp",
-  "version": "1.58.0",
+  "version": "1.59.0",
   "description": "MCP server for Bifrost - AI-powered route management",
   "type": "module",
   "main": "./dist/index.js",

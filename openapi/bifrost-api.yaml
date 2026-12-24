@@ -24,7 +24,7 @@ info:
     written straight to KV may hold an extra field or a `null`, and an older
     contact card a website that is refused now (such as `ftp://`); those are
     refused until they are corrected.
-  version: 1.58.0
+  version: 1.59.0
   contact:
     name: Bifrost Maintainers
     url: https://example.com

@@ -6,6 +6,51 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.59.0 (2026-12-24) — TypeScript 7, and an audit log that says more
+
+**Why:** TypeScript 7 checks this repository in about a second, so the tests are type-checked now too. And the audit log did not say whether the cache was cleared after a file change, nor find a moved file by its old place. MINOR under the Versioning rule: new audit entries and a new command. The Worker, the dashboard and the MCP server run the same JavaScript as if built with TypeScript 6. **No migration;** no new secret, variable or permission.
+
+**After upgrading:**
+
+1. Run `pnpm install` once in the checkout.
+2. Deploy the Worker, rebuild the dashboard, then rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it.
+
+**If you changed the code of your copy:**
+
+- **A script of yours that uses the compiler** (`import ts from 'typescript'`, `ts.createSourceFile`) stops working: version 7 has another programming interface. Read source code with `parseSource(fileName, text)` from `scripts/check-boundary-reads.mjs`, and take the node tests from `typescript/ast`.
+- **A `tsconfig.json` of yours** must not set `baseUrl`. TypeScript 7 refuses it.
+- **Tests you added under `test/`** are type-checked by `pnpm run typecheck`, and so by CI. Expect errors in them the first time. AGENTS.md, "TypeScript configuration", says what the tests can use.
+- **Ticket keys in your `TODO.md` or `CHANGELOG.md`** now fail `pnpm run public:check`. README.md, "Public sanitisation in a fork", says what a private copy does.
+
+### Added
+
+- **The cache purge that follows a file change is in the audit log:** one `r2_cache_purge` entry for an upload that replaces a file, a delete, a rename, a move or a change of its settings, marked `automatic`, with how many addresses were purged, failed, or belong to a domain without a zone id. The Audit page says it in words. There is no entry when no address was due, or when no `CLOUDFLARE_API_TOKEN` is set.
+- **A renamed or moved file is found in the audit log by its old place too,** on the Audit page and with the MCP tool `list_audit_logs`, whose entry ends with where the file came from.
+- **`pnpm run check:affected`,** a quick check while you work: the static checks, and the tests that your uncommitted changes can reach (`--since <ref>` for a whole branch). It never replaces `pnpm run check`.
+- The log of a failed backup names the step it failed at: `list`, `read`, `archive` or `manifest`.
+
+### Changed
+
+- **TypeScript 7.1 in all four packages.** The compiler is a native program now. The JavaScript it builds for `shared` and the MCP server is byte for byte the same; the type declarations differ in quotes, order and spelling only.
+- **The root tests are type-checked, with no error allowed.** `pnpm run typecheck` covers them, as strictly as the Worker.
+- **CI checks a Dependabot branch once,** by its pull request. Before, the push ran the same checks a second time. All other branches, and pull requests from forks, are checked as before. If a branch protection of yours requires the check of the push, it is the same check name. `ci-cd.yml.example` does the same.
+
+### Fixed
+
+- **The MCP tool `get_object` returns whole files only.** A file that was replaced while it was read, or that did not arrive whole, is an error that says so, not a mixture. Never more than the size it described is read.
+- **The dashboard reads at most 32 MiB of a JSON answer,** as the MCP server's client does since v1.57.0. A longer one ends with an error that says so, and is not asked for again.
+- A purge request that gets no answer counts as failed, and the remaining addresses are still sent. Before, it ended the whole purge, and Purge Cache answered with a 500.
+- **Purge Cache is refused on a read-only bucket** (403), and the Storage page no longer offers it there. No address serves the backup bucket, so there was nothing to purge.
+- **The script checks also run in a symlinked directory.** Seven of them did nothing there, and passed.
+- The public check no longer stops at a file that is deleted and not yet staged.
+
+### Operations
+
+- **The public check reads the files of every commit, not only the last state.** A private value that one commit adds and a later one removes is public once both are pushed, so CI and the push hook refuse it now. In a clone with a list of extra terms, the commit hook checks what is staged as well.
+- **`TODO.md` and `CHANGELOG.md` may hold no ticket key** (capitals, a hyphen, a number). RFC and CVE numbers and the like are allowed. AGENTS.md says what `TODO.md` never holds.
+- `TODO.md` was checked item by item against the code and against that list: 51 items are left of 77.
+- Dashboard start-up code: 621.0 KiB gzip (ceiling 672.0 KiB); on-demand files 2342.0 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.58.0 (2026-12-24) — A move never loses the link
 
 **Why:** a move to another path could lose the link. MINOR under the Versioning rule: the answer to a move that stops half-way has a new code. **No migration;** no new secret, variable or permission. **Upgrade soon:** v1.51.3 to v1.57.0 have this fault, and older ones may.
