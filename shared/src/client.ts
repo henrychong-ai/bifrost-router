@@ -88,14 +88,48 @@ function envelopeError(
 }
 
 /**
+ * The most of one JSON answer this client reads: one generous limit for every
+ * endpoint, far above a normal listing, so an answer that never ends cannot fill the
+ * memory. It counts the decoded bytes. The text answers (QR images, the changelog)
+ * and a file download are not JSON and not counted.
+ */
+export const MAX_JSON_ANSWER_BYTES = 32 * 1024 * 1024;
+
+/**
+ * The text of a body, read as it arrives and given up with an
+ * {@link AnswerTooLargeError} once it passes {@link MAX_JSON_ANSWER_BYTES}. One that
+ * breaks off is empty text.
+ */
+async function readBodyText(response: Response): Promise<string> {
+  if (!response.body) return response.text().catch(() => '');
+  const reader = response.body.getReader();
+  // As `text()` decodes: UTF-8, invalid bytes replaced, a byte-order mark dropped
+  const decoder = new TextDecoder();
+  let received = 0;
+  let text = '';
+  for (;;) {
+    const chunk = await reader.read().catch(() => null);
+    if (chunk === null) return '';
+    if (chunk.done) return text + decoder.decode();
+    received += chunk.value.byteLength;
+    if (received > MAX_JSON_ANSWER_BYTES) {
+      // Not awaited: a cancel that fails or hangs must not hide the verdict
+      void reader.cancel().catch(() => {});
+      throw new AnswerTooLargeError(response.status);
+    }
+    text += decoder.decode(chunk.value, { stream: true });
+  }
+}
+
+/**
  * A response body: parsed as unknown when it is JSON, else its text (v1.38.0).
  * The parser's message is dropped; a body that cannot be read at all is empty
- * text.
+ * text. Throws only for one that is too large ({@link readBodyText}).
  */
 async function readBody(
   response: Response,
 ): Promise<{ json: true; value: unknown } | { json: false; text: string }> {
-  const text = await response.text().catch(() => '');
+  const text = await readBodyText(response);
   try {
     const value: unknown = JSON.parse(text);
     return { json: true, value };
@@ -173,6 +207,20 @@ export class EdgeRouterError extends Error {
   ) {
     super(message);
     this.name = 'EdgeRouterError';
+  }
+}
+
+/**
+ * An answer over {@link MAX_JSON_ANSWER_BYTES}: a fixed text and the answer's status.
+ * It was not read to its end, so whether a write was carried out is not known.
+ */
+export class AnswerTooLargeError extends EdgeRouterError {
+  constructor(status: number) {
+    super(
+      `Response too large (HTTP ${status}): over ${MAX_JSON_ANSWER_BYTES / 1024 ** 2} MiB, so it was not read. For a listing, ask for less with a search, a filter or a smaller limit. A change may have been carried out: check before you repeat it`,
+      status,
+    );
+    this.name = 'AnswerTooLargeError';
   }
 }
 

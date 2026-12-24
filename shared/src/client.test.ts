@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  AnswerTooLargeError,
   AuditLogPageError,
   AuditLogRequestError,
   createClientFromEnv,
   EdgeRouterClient,
   EdgeRouterError,
+  MAX_JSON_ANSWER_BYTES,
 } from './client.js';
 
 /** A fetch whose responses are stand-ins carrying only the fields the client reads. */
@@ -1219,5 +1221,129 @@ describe('EdgeRouterClient credential-target acknowledgement and changelog', () 
       expect.objectContaining({ method: 'GET' }),
     );
     expect(markdown).toMatch(/^# Changelog/);
+  });
+});
+
+const failureOf = (call: Promise<unknown>) => call.catch((error: unknown) => error);
+
+describe('the size limit on JSON answers', () => {
+  const MIB = 1024 * 1024;
+  const fetchMock = vi.fn<typeof fetch>();
+  const client = new EdgeRouterClient({
+    baseUrl: 'https://test.example.com',
+    apiKey: 'k',
+    fetch: fetchMock,
+  });
+  beforeEach(() => fetchMock.mockReset());
+
+  /** `{"success":true,"data":"aaa…"}` of exactly `bytes` bytes, in chunks of 1 MiB. */
+  function answerOf(bytes: number, init: ResponseInit = {}) {
+    const head = '{"success":true,"data":"';
+    const tail = '"}';
+    let left = bytes - head.length - tail.length;
+    const state = { cancelled: false, sent: 0 };
+    const send = (controller: ReadableStreamDefaultController<Uint8Array>, text: string) => {
+      state.sent += text.length;
+      controller.enqueue(new TextEncoder().encode(text));
+    };
+    const body = new ReadableStream<Uint8Array>({
+      start: controller => send(controller, head),
+      pull(controller) {
+        const size = Math.min(left, MIB);
+        left -= size;
+        if (size > 0) send(controller, 'a'.repeat(size));
+        if (left > 0) return;
+        send(controller, tail);
+        controller.close();
+      },
+      cancel() {
+        state.cancelled = true;
+      },
+    });
+    return { response: new Response(body, init), state };
+  }
+
+  it('reads an answer of exactly the limit, 32 MiB', async () => {
+    expect(MAX_JSON_ANSWER_BYTES).toBe(32 * MIB);
+    fetchMock.mockResolvedValueOnce(answerOf(MAX_JSON_ANSWER_BYTES).response);
+    const data = (await client.getObjectMeta('files', 'a')) as unknown as string;
+    expect(data).toHaveLength(MAX_JSON_ANSWER_BYTES - '{"success":true,"data":""}'.length);
+  });
+
+  it.each<[string, () => Promise<unknown>, number]>([
+    ['a request', () => client.listRoutes('example.com'), 200],
+    [
+      'an upload',
+      () => client.uploadObject('files', 'a.pdf', new Blob(['x']), 'application/pdf'),
+      201,
+    ],
+    ['a refused request for a text', () => client.getChangelogMarkdown(), 500],
+  ])('refuses one byte more, on %s', async (_label, call, status) => {
+    fetchMock.mockResolvedValueOnce(answerOf(MAX_JSON_ANSWER_BYTES + 1, { status }).response);
+    const error = await failureOf(call());
+    expect(error).toBeInstanceOf(AnswerTooLargeError);
+    expect(error).toBeInstanceOf(EdgeRouterError);
+    expect(error).toMatchObject({
+      status,
+      message: `Response too large (HTTP ${status}): over 32 MiB, so it was not read. For a listing, ask for less with a search, a filter or a smaller limit. A change may have been carried out: check before you repeat it`,
+    });
+  });
+
+  it('stops reading an answer that goes on, and ends it', async () => {
+    const { response, state } = answerOf(200 * MIB);
+    fetchMock.mockResolvedValueOnce(response);
+    expect(await failureOf(client.listRoutes('example.com'))).toBeInstanceOf(AnswerTooLargeError);
+    expect(state.cancelled).toBe(true);
+    expect(state.sent).toBeLessThan(MAX_JSON_ANSWER_BYTES + 4 * MIB);
+  });
+
+  it('reports the limit even when ending the answer fails', async () => {
+    const chunk = new Uint8Array(MIB).fill(97);
+    const body = new ReadableStream<Uint8Array>({
+      pull: controller => controller.enqueue(chunk),
+      cancel: () => Promise.reject(new Error('cancel failed')),
+    });
+    fetchMock.mockResolvedValueOnce(new Response(body));
+    expect(await failureOf(client.listRoutes('example.com'))).toBeInstanceOf(AnswerTooLargeError);
+  });
+
+  it('leaves the audit log its own fixed error, with the status only', async () => {
+    fetchMock.mockResolvedValueOnce(answerOf(MAX_JSON_ANSWER_BYTES + 1).response);
+    const error = await failureOf(client.listAuditLogs({ days: 30, limit: 50, offset: 0 }));
+    expect(error).toBeInstanceOf(AuditLogRequestError);
+    expect(error).toMatchObject({ message: 'Audit log request failed', status: 200 });
+  });
+
+  it('does not count a text answer', async () => {
+    fetchMock.mockResolvedValueOnce(new Response(new Uint8Array(MAX_JSON_ANSWER_BYTES + 1)));
+    expect(await client.getChangelogMarkdown()).toHaveLength(MAX_JSON_ANSWER_BYTES + 1);
+  });
+
+  it('reads text split inside a character, and a byte-order mark', async () => {
+    const bytes = new TextEncoder().encode('\ufeff{"success":true,"data":"Zoë 🌸"}');
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const byte of bytes) controller.enqueue(Uint8Array.of(byte));
+        controller.close();
+      },
+    });
+    fetchMock.mockResolvedValueOnce(new Response(body));
+    expect(await client.getObjectMeta('files', 'a')).toBe('Zoë 🌸');
+  });
+
+  it.each<[string, () => Response]>([
+    ['is empty', () => new Response(null)],
+    ['is cut short', () => new Response('{"succ')],
+    [
+      'breaks off',
+      () =>
+        new Response(
+          new ReadableStream({ pull: controller => controller.error(new Error('reset')) }),
+        ),
+    ],
+  ])('an answer that %s keeps its error', async (_label, answer) => {
+    fetchMock.mockResolvedValueOnce(answer());
+    const error = await failureOf(client.listRoutes('example.com'));
+    expect(error).toMatchObject({ message: expect.stringMatching(/^Failed to parse response/) });
   });
 });

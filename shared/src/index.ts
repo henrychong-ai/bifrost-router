@@ -70,11 +70,13 @@ export { canonicalJson } from './canonical-json.js';
 export type { AuditLogQueryOptions, EdgeRouterClientConfig } from './client.js';
 // Client
 export {
+  AnswerTooLargeError,
   AuditLogPageError,
   AuditLogRequestError,
   createClientFromEnv,
   EdgeRouterClient,
   EdgeRouterError,
+  MAX_JSON_ANSWER_BYTES,
 } from './client.js';
 // File comments (v1.26.0)
 export {
