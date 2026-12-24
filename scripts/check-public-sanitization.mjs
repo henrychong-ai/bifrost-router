@@ -57,6 +57,10 @@
  * Binary files: a file holding a NUL byte cannot be read as text, so it fails
  * unless it is on `PINNED_BINARY_FILES` with its exact SHA-256.
  *
+ * `TODO.md` and `CHANGELOG.md` get one rule more: no ticket key of a tracker
+ * (capitals, a hyphen, a number), except the public names of that shape in
+ * `PUBLIC_NUMBERED_NAMES`, such as RFC or CVE numbers.
+ *
  * Extra terms (optional, never committed): a clone may keep a list of its own
  * private names, one term per line, in `PUBLIC_CHECK_TERMS_FILE` or, when that
  * is unset, in `public-check-terms.txt` inside the clone's git directory
@@ -74,6 +78,12 @@
  * `--ci-commits` (CI: the commits a push or pull request adds, see
  * `ciRevListArgs`) check existing commits. Each applies the generic rules
  * (except the email-address rule) and the extra terms to the subject and body.
+ *
+ * Files in each commit: `--staged` (the husky `pre-commit` hook, off without a
+ * terms file, as `--pre-push` is) checks the files the next commit changes, as
+ * staged, and the commit modes check the files each commit changes, as they
+ * are in it. So a line that one commit adds and the next takes out is found:
+ * once both are pushed, it is public.
  *
  * Commit emails (opt-in, off by default, so a fork with ordinary git emails
  * is unaffected): with `PUBLIC_CHECK_COMMIT_EMAILS=noreply` in the
@@ -340,7 +350,47 @@ function genericRules(allowedAddresses = new Set()) {
   ];
 }
 
+/**
+ * The files that say what is planned and what shipped, where a reference to
+ * a private tracker slips in most easily. They get one rule more.
+ */
+const TRACKING_FILES = new Set(['TODO.md', 'CHANGELOG.md']);
+// Capitals, a hyphen and a number: the key of a ticket in most trackers.
+const TICKET_KEY = /(?<![a-z0-9-])([A-Z][A-Z0-9]{1,9})-\d{1,6}(?![a-z0-9])/gi;
+/** Names of the same shape that are public: standards, encodings, advisories. */
+const PUBLIC_NUMBERED_NAMES = new Set([
+  'AES',
+  'BCP',
+  'CESU',
+  'CVE',
+  'CWE',
+  'ECMA',
+  'FIPS',
+  'GMT',
+  'HTTP',
+  'IEC',
+  'IEEE',
+  'ISO',
+  'RFC',
+  'RSA',
+  'SHA',
+  'UTC',
+  'UTF',
+  'WCAG',
+]);
+
+function hasTicketKey(form) {
+  for (const [, name] of form.matchAll(TICKET_KEY)) {
+    if (name === name.toUpperCase() && !PUBLIC_NUMBERED_NAMES.has(name)) return true;
+  }
+  return false;
+}
+
 const FILE_RULES = genericRules();
+const TRACKING_FILE_RULES = [
+  ...FILE_RULES,
+  ['ticket key of a tracker (describe the work instead)', hasTicketKey],
+];
 const COMMIT_RULES = genericRules(GITHUB_SERVICE_ADDRESSES);
 const COMMIT_RULES_WITHOUT_EMAILS = COMMIT_RULES.filter(([rule]) => rule !== EMAIL_RULE);
 
@@ -507,7 +557,20 @@ function sha256(buffer) {
   return createHash('sha256').update(buffer).digest('hex');
 }
 
-export function sanitizationFindings(files, root = '.', { extraTerms = [] } = {}) {
+/**
+ * The findings of `files` (paths) and their paths. `read(file)` gives a
+ * file's bytes, from the disk under `root` by default, and `unnamed` is what
+ * a file is called whose path has a finding.
+ */
+export function sanitizationFindings(
+  files,
+  root = '.',
+  {
+    extraTerms = [],
+    read = file => readFileSync(resolve(root, file)),
+    unnamed = 'candidate file',
+  } = {},
+) {
   const findings = [];
   files.forEach((file, index) => {
     // A path is as public as the content. A path with a finding is never
@@ -516,13 +579,13 @@ export function sanitizationFindings(files, root = '.', { extraTerms = [] } = {}
     const pathFindings = contentFindings(file, { extraTerms }).map(finding =>
       finding.replace(/^line 1: /, 'path: '),
     );
-    const label = pathFindings.length > 0 ? `candidate file #${index + 1}` : file;
+    const label = pathFindings.length > 0 ? `${unnamed} #${index + 1}` : file;
     for (const finding of pathFindings) findings.push(`${label}: ${finding}`);
     if (FORBIDDEN_PATHS.some(pattern => pattern.test(file))) {
       findings.push(`${label}: forbidden private-only path`);
       return;
     }
-    const buffer = readFileSync(resolve(root, file));
+    const buffer = read(file);
     if (buffer.includes(0)) {
       const pinned = PINNED_BINARY_FILES.get(file);
       if (pinned === undefined) findings.push(`${label}: binary file that is not pinned`);
@@ -534,6 +597,7 @@ export function sanitizationFindings(files, root = '.', { extraTerms = [] } = {}
     for (const finding of contentFindings(buffer.toString('utf8'), {
       extraTerms,
       identifierAllowed,
+      rules: TRACKING_FILES.has(file) ? TRACKING_FILE_RULES : FILE_RULES,
     })) {
       findings.push(`${label}: ${finding}`);
     }
@@ -712,7 +776,7 @@ export function prePushRevListArgs(input, hasCommit, upstreamExists) {
 }
 
 function git(args, cwd) {
-  return execFileSync('git', args, { cwd, encoding: 'utf8' });
+  return execFileSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 1024 ** 3 });
 }
 
 function gitHasCommit(rev, cwd) {
@@ -727,7 +791,48 @@ function gitHasCommit(rev, cwd) {
   }
 }
 
-/** Findings for every commit `git rev-list <revListArgs>` names. */
+/** A blob's bytes: `<commit>:<path>`, or `:<path>` for what is staged. */
+function blob(name, cwd) {
+  return execFileSync('git', ['cat-file', 'blob', name], { cwd, maxBuffer: 1024 ** 3 });
+}
+
+/** The findings of files as git holds them: `revision` is a commit, or '' for the index. */
+function blobFindings(files, revision, { cwd, extraTerms, unnamed }) {
+  const read = file => blob(`${revision}:${file}`, cwd);
+  const findings = sanitizationFindings(files, '.', { extraTerms, read, unnamed });
+  if (files.includes('wrangler.toml')) {
+    findings.push(...wranglerIdentifierFindings(read('wrangler.toml').toString('utf8')));
+  }
+  return findings;
+}
+
+/**
+ * The files a commit adds or changes, as they are in it. A merge names only
+ * those that are unlike every parent: the rest came with a commit of its own.
+ */
+function filesOfCommit(sha, cwd) {
+  const args = ['--no-commit-id', '--name-only', '--no-renames', '--diff-filter=d', '-z'];
+  return git(['diff-tree', '-r', '-c', '--root', ...args, sha], cwd)
+    .split('\0')
+    .filter(Boolean);
+}
+
+/** The findings of what is staged: the files the next commit adds or changes. */
+export function stagedFindings({ cwd = process.cwd(), extraTerms = [] } = {}) {
+  const files = git(
+    ['diff', '--cached', '--name-only', '--no-renames', '--diff-filter=d', '-z'],
+    cwd,
+  )
+    .split('\0')
+    .filter(Boolean);
+  return { files, findings: blobFindings(files, '', { cwd, extraTerms, unnamed: 'staged file' }) };
+}
+
+/**
+ * Findings for every commit `git rev-list <revListArgs>` names: its message,
+ * its identities, and the files it changes as they are in that commit. A line
+ * that a later commit takes out again is still public once both are pushed.
+ */
 export function commitRangeFindings(
   revListArgs,
   { cwd = process.cwd(), extraTerms = [], checkEmails = false } = {},
@@ -747,6 +852,11 @@ export function commitRangeFindings(
         { message, authorName, authorEmail, committerName, committerEmail },
         { extraTerms, checkEmails },
       ),
+      ...blobFindings(filesOfCommit(sha, cwd), sha, {
+        cwd,
+        extraTerms,
+        unnamed: 'changed file',
+      }).map(finding => `commit ${sha.slice(0, 12)}: ${finding}`),
     );
   }
   return { count: shas.length, findings };
@@ -812,16 +922,21 @@ function treeFindings(terms) {
 function run(argv) {
   const [mode, ...rest] = argv;
   const termsFile = loadTermsFile();
-  if (mode === '--pre-push' && rest.length === 0 && termsFile === null) {
+  const hook = { '--pre-push': 'pre-push', '--staged': 'pre-commit' }[mode];
+  if (hook !== undefined && rest.length === 0 && termsFile === null) {
     // Inert unless the clone opted in with a terms file, so a fork that
-    // commits its own real values can always push.
-    console.log('No extra terms file: the pre-push public check is off.');
+    // commits its own real values can always commit and push.
+    console.log(`No extra terms file: the ${hook} public check is off.`);
     return 0;
   }
   const checkEmails = mode === undefined ? false : commitEmailsChecked(process.env, termsFile);
   if (termsFile === null) console.log('No extra terms file: only the generic rules ran.');
   else console.log(`Extra terms file: ${termsFile.terms.length} terms.`);
   const terms = termsFile?.terms ?? [];
+  if (mode === '--staged' && rest.length === 0) {
+    const { files, findings } = stagedFindings({ extraTerms: terms });
+    return report(findings, `Public sanitization passed (${files.length} staged files).`);
+  }
   if (mode !== undefined) {
     console.log(
       checkEmails
@@ -881,7 +996,7 @@ function run(argv) {
     );
   }
   console.error(
-    'Usage: check-public-sanitization.mjs [--commit-msg <file> | --commits <rev-list args> | --ci-commits | --pre-push]',
+    'Usage: check-public-sanitization.mjs [--staged | --commit-msg <file> | --commits <rev-list args> | --ci-commits | --pre-push]',
   );
   return 1;
 }

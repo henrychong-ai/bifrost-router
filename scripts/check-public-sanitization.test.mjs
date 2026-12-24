@@ -37,6 +37,7 @@ import {
   publicCandidateFiles,
   sanitizationFindings,
   singleLabelHostFindings,
+  stagedFindings,
   TermsFileError,
   wranglerIdentifierFindings,
 } from './check-public-sanitization.mjs';
@@ -60,6 +61,7 @@ const SINGLE_LABEL_ENCODED = glue('https%3A%2F', '%2Fapp');
 // A random-looking 32-hex value and UUID, split so this file holds neither.
 const CLOUD_HEX = glue('a1b2c3d4', 'e5f60718', '293a4b5c', '6d7e8f90');
 const CLOUD_UUID = glue('3f2a9c1e', '-7b4d-4e8a-9c2f-', '1a2b3c4d5e6f');
+const TICKET = glue('ABC', '-123');
 const GITHUB_NOREPLY = glue('noreply', '@', 'github.com');
 const GITHUB_SUPPORT = glue('support', '@', 'github.com');
 
@@ -816,6 +818,118 @@ test('a commit range is checked commit by commit, by short hash', () => {
   const clean = runScanner(dir, ['--commits', `${base}..${base}`]);
   assert.equal(clean.status, 0, clean.stderr);
   assert.match(clean.stdout, /passed \(0 commits\)/);
+});
+
+/** The findings of `text` as the content of `file`, without a file on disk. */
+const inFile = (file, text) => sanitizationFindings([file], '.', { read: () => Buffer.from(text) });
+const TICKET_FINDING = 'ticket key of a tracker (describe the work instead)';
+
+test('TODO.md is read like the code: in the tree, as staged, and in each commit', () => {
+  assert.ok(publicCandidateFiles(REPO_ROOT).includes('TODO.md'));
+  const { dir, run } = scratchRepo({ 'TODO.md': 'clean\n' });
+  const base = run('rev-parse', 'HEAD').trim();
+  writeFileSync(join(dir, 'TODO.md'), glue('clean\nsee ', MAC_HOME, '\n'));
+  const finding = 'TODO.md: line 2: home-directory path';
+  assert.deepEqual(sanitizationFindings(publicCandidateFiles(dir), dir), [finding]);
+  assert.deepEqual(stagedFindings({ cwd: dir }), { files: [], findings: [] });
+  run('add', 'TODO.md');
+  // What is staged counts, not what the working tree holds by now
+  writeFileSync(join(dir, 'TODO.md'), 'clean again\n');
+  assert.deepEqual(stagedFindings({ cwd: dir }), { files: ['TODO.md'], findings: [finding] });
+  run('commit', '--quiet', '-m', '[docs] a');
+  const bad = run('rev-parse', 'HEAD').trim();
+  run('commit', '--quiet', '-am', '[docs] b');
+  // The tree is clean again, and the commit in between is still found
+  assert.deepEqual(sanitizationFindings(publicCandidateFiles(dir), dir), []);
+  assert.deepEqual(commitRangeFindings([`${base}..HEAD`], { cwd: dir }).findings, [
+    `commit ${bad.slice(0, 12)}: ${finding}`,
+  ]);
+  const ci = runScanner(dir, ['--ci-commits'], {
+    EVENT_NAME: 'push',
+    PUSH_BEFORE: base,
+    GITHUB_SHA: run('rev-parse', 'HEAD').trim(),
+  });
+  assert.equal(ci.status, 1);
+  assert.ok(ci.stderr.includes(finding), ci.stderr);
+});
+
+test('a commit is checked for its paths, its Wrangler ids and its merge conflicts too', () => {
+  const { dir, run } = scratchRepo({ 'wrangler.toml': 'name = "x"\n', 'a.md': 'a\n' });
+  const base = run('rev-parse', 'HEAD').trim();
+  const check = () => commitRangeFindings([`${base}..HEAD`], { cwd: dir }).findings;
+  const short = () => run('rev-parse', 'HEAD').trim().slice(0, 12);
+  // A clean merge repeats nothing of what its commits brought
+  run('checkout', '--quiet', '-b', 'side');
+  writeFileSync(join(dir, 'a.md'), 'side\n');
+  run('commit', '--quiet', '-am', '[docs] side');
+  run('checkout', '--quiet', '-b', 'other', base);
+  writeFileSync(join(dir, 'a.md'), 'other\n');
+  run('commit', '--quiet', '-am', '[docs] other');
+  assert.throws(() => run('merge', '--quiet', 'side'));
+  writeFileSync(join(dir, 'a.md'), glue(MAC_HOME, '\n'));
+  run('commit', '--quiet', '-am', '[docs] merge');
+  assert.deepEqual(check(), [`commit ${short()}: a.md: line 1: home-directory path`]);
+  // A deleted file is not read; a path with a finding is not printed
+  run('checkout', '--quiet', '-B', 'paths', base);
+  run('rm', '--quiet', 'a.md');
+  const named = glue('vps', '-7.md');
+  writeFileSync(join(dir, named), 'x\n');
+  writeFileSync(join(dir, 'wrangler.toml'), 'id = "real-namespace"\n');
+  run('add', '.');
+  assert.deepEqual(stagedFindings({ cwd: dir }).findings, [
+    'staged file #1: path: numbered private host',
+    'wrangler.toml: line 1: non-placeholder id',
+  ]);
+  run('commit', '--quiet', '-m', '[docs] paths');
+  assert.deepEqual(check(), [
+    `commit ${short()}: changed file #1: path: numbered private host`,
+    `commit ${short()}: wrangler.toml: line 1: non-placeholder id`,
+  ]);
+});
+
+test('TODO.md and CHANGELOG.md hold no ticket key, and standards are not one', () => {
+  for (const file of ['TODO.md', 'CHANGELOG.md']) {
+    for (const text of [
+      TICKET,
+      `(${TICKET})`,
+      `**${TICKET}:** fix`,
+      `_${TICKET}_`,
+      glue('AB1', '-7.'),
+      glue('ABC', BS, '-123'),
+      glue('https://tracker.example/browse/', TICKET),
+      `RFC-2606 and ${TICKET}`,
+    ]) {
+      assert.deepEqual(inFile(file, text), [`${file}: line 1: ${TICKET_FINDING}`], text);
+    }
+    for (const text of [
+      'CVE-2026-1234, RFC-2606, ISO-8601, UTF-8, UTF-16LE, SHA-256, CESU-8, UTC-5',
+      'abc-123, v1-2, X-1, one-2, ES2022, 2026-12-24, ABC-DEF, ABC-12x',
+    ]) {
+      assert.deepEqual(inFile(file, text), [], text);
+    }
+  }
+  // Elsewhere a key can be a test value or a product's name
+  assert.deepEqual(inFile('src/a.ts', TICKET), []);
+  assert.deepEqual(inFile('docs/TODO.md', TICKET), []);
+});
+
+test('husky checks what is staged, in a clone with a terms file only', () => {
+  const { dir, run } = scratchRepo({ 'TODO.md': 'clean\n' });
+  writeFileSync(join(dir, 'TODO.md'), 'hidden-name\n');
+  run('add', 'TODO.md');
+  const off = runScanner(dir, ['--staged']);
+  assert.equal(off.status, 0, off.stderr);
+  assert.match(off.stdout, /^No extra terms file: the pre-commit public check is off\.$/m);
+  writeFileSync(join(dir, '.git', 'public-check-terms.txt'), 'hidden-name\n');
+  const on = runScanner(dir, ['--staged']);
+  assert.equal(on.status, 1);
+  assert.match(on.stderr, /- TODO\.md: line 1: extra term \(terms file line 1\)/);
+  assert.ok(!on.stderr.includes('hidden-name'));
+  run('reset', '--quiet', '--hard');
+  assert.match(runScanner(dir, ['--staged']).stdout, /passed \(0 staged files\)/);
+  const hook = readFileSync(join(REPO_ROOT, '.husky/pre-commit'), 'utf8');
+  assert.match(hook, /^npx lint-staged \|\| exit 1$/m);
+  assert.match(hook, /^node scripts\/check-public-sanitization\.mjs --staged$/m);
 });
 
 test('the commit-msg mode checks the message file and both identities', () => {

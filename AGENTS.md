@@ -60,7 +60,17 @@ findings use that label too. **Binary files:** a file
 holding a NUL byte cannot be scanned as text, so it fails unless
 `PINNED_BINARY_FILES` lists it with its exact SHA-256 (today the
 dashboard's four bundled fonts and the README logo); add a binary file only
-after checking it by hand (metadata included), with its pin.
+after checking it by hand (metadata included), with its pin. **`TODO.md` and
+`CHANGELOG.md`** get one rule more: no ticket key (capitals, a hyphen, a
+number). Public names of that shape, such as RFC or CVE numbers, are in
+`PUBLIC_NUMBERED_NAMES`; add one there when it is missing.
+
+**Files are checked three times:** in the working tree (`public:check`, in
+`check` and CI), as staged (`.husky/pre-commit`, `--staged`, only in a clone
+with an extra terms file, as the push hook below), and as they are in each
+commit that a push or pull request adds (CI and `.husky/pre-push`). So a line
+that one commit adds and a later one removes is refused too: fold the two
+commits together, because both would be public.
 
 **Extra terms for your own private names (any fork).** The public check
 carries no private names. A clone may keep its own list in
@@ -89,7 +99,7 @@ committer names. `.husky/commit-msg` checks each message as it is written
 strips from it (those starting with the comment character, `#` unless
 `core.commentChar` says otherwise: the template's branch and file list); a
 stored commit keeps every line, so `--commits` checks them all. CI checks the
-commits a push or pull request adds (`--ci-commits`: a pull request's base to
+commits a push or pull request adds, their messages and the files they change (`--ci-commits`: a pull request's base to
 head, a push's previous tip to its new one, a new branch's commits not on the
 default branch; after a force-push whose previous tip is not present, the
 commits not on the default branch, or, on the default branch itself, a
@@ -115,13 +125,25 @@ setting is an error, never a silent off.
 
 **Open work is tracked in [TODO.md](./TODO.md)**, grouped by priority, one item per line with enough context to act on it. Update it in the same change that opens or closes an item; the CHANGELOG records what shipped, not what is still open.
 
+**`TODO.md` is public like the code, and fit for the public at all times.**
+Before each commit hold every new or changed item against this list. It has:
+- no person, company, or product of the people behind a deployment;
+- no private repository, host, domain, network, account, bucket or local path;
+- no ticket key, and no date or story of a private decision ("the owner decided
+  on …" is fine, without a name);
+- nothing that shows how a particular deployment is set up;
+- no weakness that could be used before its fix has shipped (next paragraph).
+
+An item that makes sense only for a particular deployment, and every private
+follow-up, goes to that deployment's private tracker, never into this file.
+
 **No open exploitable weakness is published.** A weakness that someone could
 exploit on a default deployment of this template, and that is not yet fixed,
 is never written in `TODO.md`, the CHANGELOG, a commit message or any other
 file in this repository until its fix ships. It is tracked privately until
 then, and the fix's own CHANGELOG entry describes it. Defence-in-depth items,
 and limits that only someone holding the admin key can reach, may be listed
-in `TODO.md`.
+in `TODO.md`. In doubt, leave it out.
 
 **No `plans/` directory:** do not create a `plans/` dir or commit planning / design / strategy docs in this repo — planning artefacts are kept out of this public template. (Reference docs that ship with the product belong in `docs/`; the existing `mcp/PLAN.md` is a sanitised package design note, not a planning dir.)
 
@@ -214,7 +236,7 @@ pnpm run deploy
 
 | Trigger | Actions |
 |---------|---------|
-| Push to any branch / PR | Gitleaks → Public sanitisation → Commit-message sanitisation (the commits the run adds) → Lint → Boundary-read gate → Name-keyed read gate → Format → Typecheck → Tests + coverage → Runtime types → Dashboard build → changelog and dashboard size gates → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
+| Push to any branch / PR | Gitleaks → Public sanitisation → Commit sanitisation (messages and files of the commits the run adds) → Lint → Boundary-read gate → Name-keyed read gate → Format → Typecheck → Tests + coverage → Runtime types → Dashboard build → changelog and dashboard size gates → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
 | Version tag (`v1.2.3`) | No run, and no deployment is enabled by default. The run for the tag's branch tests the same commit: trust the tag only once that run has finished green, and re-run it if it failed or was cancelled. Other tags still run CI |
 | Manual dispatch | Same CI checks |
 

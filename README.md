@@ -495,12 +495,12 @@ development Wrangler dry-runs on branch pushes (a Dependabot branch by its PR on
 pushes (v1.2.3) are skipped, and other tags still run it. It does not deploy.
 
 **Public sanitisation in a fork.** The "Public sanitization gate" and
-"Commit-message sanitization gate" steps (`pnpm run public:check`, see
+"Commit sanitization gate" steps (`pnpm run public:check`, see
 [CONTRIBUTING.md](./CONTRIBUTING.md)) exist to keep a public repository free of
 private values. If your fork is public, keep them. If it is a private
-deployment that commits its real Cloudflare identifiers or its own binary
-files, the check fails by design: remove those two steps from your
-`.github/workflows/ci.yml`.
+deployment that commits its real Cloudflare identifiers, its own binary files
+or ticket keys in `TODO.md` or `CHANGELOG.md`, the check fails by design:
+remove those two steps from your `.github/workflows/ci.yml`.
 
 ### Optional: External R2 operations audit capture (v1.28.0)
 

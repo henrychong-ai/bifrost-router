@@ -3,6 +3,7 @@
 # Husky pre-commit hook
 #   1) gitleaks   — block secrets / .env files in staged changes (CI enforces too)
 #   2) lint-staged — lint/format only the staged files
+#   3) public check — what is staged, TODO.md included (scripts/check-public-sanitization.mjs)
 
 # -- Secret scan (gitleaks) --------------------------------------------------
 if command -v gitleaks >/dev/null 2>&1; then
@@ -21,4 +22,8 @@ else
 fi
 
 # -- Lint/format staged files ------------------------------------------------
-npx lint-staged
+npx lint-staged || exit 1
+
+# -- Public check on what is staged ------------------------------------------
+# Off in a clone without an extra terms file, as in .husky/pre-push.
+node scripts/check-public-sanitization.mjs --staged
