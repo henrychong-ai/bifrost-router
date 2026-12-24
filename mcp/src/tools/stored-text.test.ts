@@ -147,6 +147,7 @@ function answers(
     createdAt: at,
     updatedAt: at,
     cacheControl: v,
+    previewMode: v,
     previewTitle: v,
     previewDescription: v,
     previewImageBucket: v,

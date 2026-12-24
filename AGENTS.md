@@ -710,7 +710,7 @@ domain's default image. Nothing is stored.
   preview field (`PREVIEW_NONE_ERROR`), so clear the title in the same request.
   Clearing the title leaves it; writing a title without a mode clears it. The
   mode alone never refuses a write, on any route type. A mode this version does
-  not know gives no automatic card. The MCP tools do not offer it.
+  not know gives no automatic card.
 - **Dashboard:** the form offers the choice on a named domain, or when one is
   stored; the live card says that it is automatic and which apps get the file.
 - Tests: `shared/src/automatic-{title,card}.test.ts` (the second checks the

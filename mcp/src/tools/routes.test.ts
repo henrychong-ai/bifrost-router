@@ -143,6 +143,32 @@ describe('Route tool handlers', () => {
       expect(result).toContain('Preview Video Size: 1920 x 1080');
     });
 
+    it('the choice of no card is sent by both tools, and shown', async () => {
+      const plain = { ...previewRoute, previewTitle: undefined, previewMode: 'none' };
+      vi.mocked(mockClient.createRoute).mockResolvedValue(plain);
+      vi.mocked(mockClient.updateRoute).mockResolvedValue(plain);
+      vi.mocked(mockClient.listRoutes).mockResolvedValue([plain, mockRoute]);
+      const at = { path: '/briefing', domain: 'links.example.com' };
+      const created = await createRoute(mockClient, {
+        ...at,
+        type: 'r2',
+        target: 'docs/briefing.pdf',
+        previewMode: 'none',
+      });
+      expect(vi.mocked(mockClient.createRoute).mock.calls[0]?.[0]).toMatchObject({
+        previewMode: 'none',
+      });
+      expect(created).toContain('Preview Mode: none');
+      expect(created).not.toContain('Preview Title');
+      await updateRoute(mockClient, { ...at, previewMode: '' });
+      expect(vi.mocked(mockClient.updateRoute).mock.calls[0]?.[1]).toMatchObject({
+        previewMode: '',
+      });
+      const list = await listRoutes(mockClient, { domain: 'links.example.com' });
+      expect(list).toContain('docs/briefing.pdf [preview mode: none]');
+      expect(list.match(/preview mode/g)).toHaveLength(1);
+    });
+
     it('create and update forward every preview field by name', async () => {
       vi.mocked(mockClient.createRoute).mockResolvedValue(previewRoute);
       vi.mocked(mockClient.updateRoute).mockResolvedValue(previewRoute);

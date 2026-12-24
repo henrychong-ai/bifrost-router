@@ -2,7 +2,7 @@
  * Route management tool handlers for MCP server
  */
 
-import type { EdgeRouterClient, InvalidRouteRow, Route } from '@bifrost/shared';
+import type { EdgeRouterClient, InvalidRouteRow, PreviewMode, Route } from '@bifrost/shared';
 import { isInvalidRouteRow, SUPPORTED_DOMAINS_LIST } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
 import { errorText, quotedText, storedText } from './stored-text.js';
@@ -19,13 +19,15 @@ function formatRoute(route: Route): string {
   const statusCode = route.statusCode ? ` (${route.statusCode})` : '';
   // v1.48.0: a route with link-preview details says so, with its title
   const preview = route.previewTitle ? ` [link preview: ${storedText(route.previewTitle)}]` : '';
-  return `${status} ${storedText(route.path)} → ${route.type}${statusCode} → ${storedText(route.target)}${preview}`;
+  const mode = route.previewMode ? ` [preview mode: ${storedText(route.previewMode)}]` : '';
+  return `${status} ${storedText(route.path)} → ${route.type}${statusCode} → ${storedText(route.target)}${preview}${mode}`;
 }
 
 /** The link-preview lines of a route's details (v1.48.0), empty when it has none. */
 function formatPreviewDetails(route: Route): string[] {
-  if (!route.previewTitle) return [];
-  const lines = [`Preview Title: ${storedText(route.previewTitle)}`];
+  const lines = route.previewMode ? [`Preview Mode: ${storedText(route.previewMode)}`] : [];
+  if (!route.previewTitle) return lines;
+  lines.push(`Preview Title: ${storedText(route.previewTitle)}`);
   if (route.previewDescription)
     lines.push(`Preview Description: ${storedText(route.previewDescription)}`);
   if (route.previewImageBucket && route.previewImageKey) {
@@ -174,6 +176,7 @@ export async function createRoute(
     hostHeader?: string | undefined;
     forceDownload?: boolean | undefined;
     bucket?: string | undefined;
+    previewMode?: '' | PreviewMode | undefined;
     previewTitle?: string | undefined;
     previewDescription?: string | undefined;
     previewImageBucket?: string | undefined;
@@ -214,6 +217,7 @@ export async function createRoute(
           | undefined,
         // v1.48.0: link-preview fields, each forwarded by name (a field left
         // out here would be silently dropped)
+        previewMode: args.previewMode,
         previewTitle: args.previewTitle,
         previewDescription: args.previewDescription,
         previewImageBucket: args.previewImageBucket,
@@ -247,6 +251,7 @@ export async function updateRoute(
     hostHeader?: string | undefined;
     forceDownload?: boolean | undefined;
     bucket?: string | undefined;
+    previewMode?: '' | PreviewMode | undefined;
     previewTitle?: string | undefined;
     previewDescription?: string | undefined;
     previewImageBucket?: string | undefined;
@@ -287,6 +292,7 @@ export async function updateRoute(
           | undefined,
         // v1.48.0: link-preview fields, each forwarded by name (a field left
         // out here would be silently dropped)
+        previewMode: args.previewMode,
         previewTitle: args.previewTitle,
         previewDescription: args.previewDescription,
         previewImageBucket: args.previewImageBucket,

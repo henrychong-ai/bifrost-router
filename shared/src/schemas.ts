@@ -436,18 +436,19 @@ export const previewInputShape = {
   ),
 };
 
+/** What `previewMode` does, with the same words in the tool catalogue. */
+export const PREVIEW_MODE_DESCRIPTION =
+  'none: no link-preview card, apps get the bare file; refused beside other preview fields, so on a route that has a title send an empty previewTitle too. An empty value goes back to an automatic card, where the deployment has them on';
+
 /**
  * How a link is previewed when nobody wrote a card for it: `none`, or '' to
- * clear a stored one. Apart from {@link previewInputShape}: the MCP tools do
- * not offer it.
+ * clear a stored one.
  */
 export const previewModeShape = {
   previewMode: z
     .enum(['', ...PREVIEW_MODES])
     .optional()
-    .describe(
-      'none: no link-preview card, apps get the bare file. An empty value goes back to an automatic card, where the deployment has them on',
-    ),
+    .describe(PREVIEW_MODE_DESCRIPTION),
 };
 
 /** The video size fields of a create: positive whole numbers. */
@@ -654,6 +655,7 @@ export const CreateRouteToolInputSchema = z.object({
   bucket: R2BucketSchema.optional().describe(
     'R2 bucket for file serving (R2 only, default: "files")',
   ),
+  ...previewModeShape,
   ...previewInputShape,
   previewVideoWidth: mcpNumber(PreviewVideoDimensionSchema)
     .optional()
@@ -681,6 +683,7 @@ export const UpdateRouteToolInputSchema = z.object({
   ),
   forceDownload: mcpBoolean().optional().describe('New force download setting (R2 only)'),
   bucket: R2BucketSchema.optional().describe('R2 bucket for file serving (R2 only)'),
+  ...previewModeShape,
   ...previewInputShape,
   previewVideoWidth: mcpNumber(PreviewVideoDimensionSchema)
     .nullable()

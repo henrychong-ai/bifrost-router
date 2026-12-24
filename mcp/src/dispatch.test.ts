@@ -37,6 +37,11 @@ describe('callTool validates the raw arguments with the shared schema', () => {
     ['delete_route', { path: ['/x'], domain: DOMAIN }],
     ['toggle_route', { path: '/x', enabled: 'maybe', domain: DOMAIN }],
     ['create_route', { path: '/x', type: 'script', target: 'x', domain: DOMAIN }],
+    [
+      'create_route',
+      { path: '/x', type: 'r2', target: 'a.pdf', domain: DOMAIN, previewMode: 'automatic' },
+    ],
+    ['update_route', { path: '/x', domain: DOMAIN, previewMode: 'picture' }],
     ['migrate_route', { oldPath: '/a', newPath: 7, domain: DOMAIN }],
     ['get_qr', { id: 5, domain: DOMAIN }],
     ['list_objects', { bucket: 'not-a-bucket' }],

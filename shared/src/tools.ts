@@ -10,6 +10,7 @@
 import {
   PREVIEW_DESCRIPTION_MAX_LENGTH,
   PREVIEW_IMAGE_KEY_MAX_LENGTH,
+  PREVIEW_MODES,
   PREVIEW_TITLE_MAX_LENGTH,
   PREVIEW_VIDEO_DIMENSION_MAX,
 } from './link-preview.js';
@@ -27,6 +28,7 @@ import {
   MAX_HOST_HEADER_LENGTH,
   MAX_ROUTE_TARGET_LENGTH,
   PREVIEW_FIELD_DESCRIPTIONS,
+  PREVIEW_MODE_DESCRIPTION,
   RECOVER_INVALID_DESCRIPTION,
 } from './schemas.js';
 import {
@@ -162,6 +164,11 @@ function previewProperties(nullableVideo: boolean): Record<string, JsonSchemaPro
   const videoType = nullableVideo ? ['integer', 'null'] : 'integer';
   const clears = nullableVideo ? '; null clears' : '';
   return {
+    previewMode: {
+      type: 'string',
+      description: PREVIEW_MODE_DESCRIPTION,
+      enum: ['', ...PREVIEW_MODES],
+    },
     previewTitle: {
       type: 'string',
       description: PREVIEW_FIELD_DESCRIPTIONS.previewTitle,
@@ -333,7 +340,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'update_route',
     description:
-      'Update an existing route. Only specified fields are changed. An empty previewTitle clears every link-preview field; an empty previewDescription clears it; an empty previewImageBucket or previewImageKey removes the whole image; null clears a video size.',
+      'Update an existing route. Only specified fields are changed. An empty previewTitle clears every link-preview field but previewMode; a title written without previewMode clears it; an empty previewDescription clears it; an empty previewImageBucket or previewImageKey removes the whole image; null clears a video size.',
     inputSchema: {
       type: 'object',
       properties: {
