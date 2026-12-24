@@ -144,7 +144,7 @@ const turn = () => new Promise(resolve => realSetTimeout(resolve, 0));
  * after it. The upload key carries the image hash (a SubtleCrypto digest),
  * which settles on a later task after however long a loaded machine takes:
  * a fixed 20 ms wait raced it. Each call gives up after `limitMs`;
- * the test's own 5 s timeout covers all its calls together.
+ * the test's own timeout covers all its calls together.
  */
 const until = async (done: () => boolean, limitMs = 4000) => {
   const start = realNow();

@@ -426,9 +426,9 @@ describe('replacing a preview image is refused', () => {
     });
   });
 
-  // It seeds 1,100 KV keys on purpose (past one listing page): a loaded runner needs more than 5 s
+  // It seeds 1,100 KV keys on purpose (past one listing page)
   it('with more than 1,000 route keys an overwrite is still checked, inside the KV budget', {
-    timeout: 30_000,
+    timeout: 120_000,
   }, async () => {
     const bulkKeys = Array.from({ length: 1_100 }, (_, index) => `${DOMAIN}:/bulk-${index}`);
     // Removed here, in parallel: the next beforeEach deletes keys one at a time.

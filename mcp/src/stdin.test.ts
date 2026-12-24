@@ -77,9 +77,7 @@ describe('holdStdin', () => {
 });
 
 describe('the stdio process', () => {
-  it('answers a call still running when stdin closes, then ends by itself', {
-    timeout: 30_000,
-  }, async () => {
+  it('answers a call still running when stdin closes, then ends by itself', async () => {
     const requests: Array<() => void> = [];
     // The API answers only once the client has closed its side
     const api = createServer((_request, response) => {

@@ -190,9 +190,7 @@ describe('file routes serve GET and HEAD only', () => {
   });
 
   describe('through the Worker', () => {
-    it('GET and HEAD serve as before, uncached then cached, and revalidate', {
-      timeout: 30_000,
-    }, async () => {
+    it('GET and HEAD serve as before, uncached then cached, and revalidate', async () => {
       await seedRoutes();
       const path = '/m-file?case=get-head';
 
@@ -220,9 +218,7 @@ describe('file routes serve GET and HEAD only', () => {
     });
 
     for (const method of REFUSED_METHODS) {
-      it(`${method} gets 405 on an object route, uncached and after a cached GET`, {
-        timeout: 30_000,
-      }, async () => {
+      it(`${method} gets 405 on an object route, uncached and after a cached GET`, async () => {
         await seedRoutes();
         const path = `/m-file?case=${method}`;
 
@@ -264,9 +260,7 @@ describe('file routes serve GET and HEAD only', () => {
       });
     }
 
-    it('OPTIONS gets 204 with no body: uncached, after a cached GET, conditional, missing and wildcard', {
-      timeout: 30_000,
-    }, async () => {
+    it('OPTIONS gets 204 with no body: uncached, after a cached GET, conditional, missing and wildcard', async () => {
       await seedRoutes();
       const path = '/m-file?case=options';
       const preflight = { Origin: 'https://example.com', 'Access-Control-Request-Method': 'GET' };

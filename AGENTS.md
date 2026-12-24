@@ -232,16 +232,14 @@ later push neither cancels it nor replaces it while pending, because a release
 commit gets no other CI run; a newer push to any other branch cancels that
 branch's older run.
 
-**Root suite time limits (v1.51.1).** `vitest.config.ts` sets `testTimeout:
-15_000` and `hookTimeout: 30_000` for every root run, instead of Vitest's
-defaults of 5 s per test and 10 s per hook: bulk-KV hooks and Worker cold
-starts (`SELF.fetch` boots the whole Worker) run close to those defaults and
-timed out now and then on a busy machine, failing on time, not behaviour.
-`test/vitest-time-limits-config.test.ts` pins both values and fails if a
-`retry` setting is added to that file. A test or hook that needs longer
-passes its own limit (`{ timeout: n }` on the test, or the hook's last
-argument), and those that already do keep it. Never skip such a test or add
-retries: raise its limit.
+**Test time limits.** Every `vitest.config.ts` (root, `shared`, `mcp`, `admin`)
+sets `testTimeout` and `hookTimeout` to `60_000`. A limit is there to stop a
+test that hangs, not to measure speed: closer ones failed on a busy machine, on
+time and not on behaviour. `test/vitest-time-limits-config.test.ts` pins the
+values and fails if a `retry` setting is added. A test sets no limit of its own,
+because a lower one would take effect; the exceptions are tests that write
+thousands of stored entries (`120_000`), and a limit that a test is about. Never
+skip a slow test or add retries.
 
 **No dashboard test reaches the network (v1.47.0).** `admin/vitest.config.ts` loads `admin/test/setup.ts`, which installs two guards. **The transport guard is the guarantee for TCP and TLS** (`admin/test/transport-guard.ts`), decided by address: `net.Socket.prototype.connect`, which every TCP and TLS connection in the test process goes through (Node's http and https agents, `tls.connect`, the built-in fetch, and happy-dom's own fetch, asynchronous XHR, CORS preflight, redirect following and resource loads), connects to a loopback address (`127.0.0.0/8`, `::1`, `::ffff:127.x`), replaces a loopback name (`localhost`, `*.localhost`) by a loopback literal before Node sees it (`::1` when IPv6 is asked for, else `127.0.0.1`), so no resolver, a socket's own `lookup` option included, is ever asked for it, and refuses any other host before a packet is sent, failing the socket as a refused connection would; a non-empty unix socket or pipe path is local; a guarded socket is also destroyed if its `lookup` or `connectionAttempt` event reports a non-loopback address. `dns.lookup` and `dns.promises.lookup` answer a loopback name or address themselves and refuse any other name. **Not covered:** `dns.resolve*` and `dns.Resolver`, which query DNS servers directly (c-ares) and are not patched (no dashboard code uses them). happy-dom runs a **synchronous XHR** in a child Node process (its SyncFetch, through `child_process.execFileSync`) whose sockets the guard cannot see, so `XMLHttpRequest.prototype.open(…, false)` is refused whatever the URL, before anything is sent, and `execFileSync` refuses to launch a Node child. **The API wrappers are on top, for clearer messages** (`admin/test/network-guard.ts`, on the global and on happy-dom's window): `fetch`, `XMLHttpRequest.open`, `navigator.sendBeacon`, `WebSocket` and `EventSource` to a non-local http(s) or ws(s) host are refused; a local `fetch` is sent with `redirect: 'manual'` (a Request input is rebuilt in that mode), and a 301, 302, 303, 307 or 308 answer (read by shape, as happy-dom's Response is another realm's) to a host off this machine, or an opaque redirect, is refused, any other is returned unfollowed. Every refusal is recorded, and the setup's `afterEach` / `afterAll` fail the running test or file while one is recorded, so a request a library swallows still fails the run. What the guards record, in their errors and the failure summary, is the API and a fixed reason only, never a host or URL, since a path or query can carry a token and CI logs are public; the error a library raises for the failed connection is its own, and happy-dom's fetch rejection text, for one, can include the URL. A test that needs an answer stubs `fetch` itself. `admin/test/transport-guard.test.ts` drives a real local server through a fresh, unwrapped happy-dom window (a followed 302 to an outside address by fetch and by XHR, a cross-origin preflight to one, a synchronous XHR whose child is never launched) and checks that a loopback name reaches no resolver, so only the transport guard stands in the way. `admin/test/` is type-checked with the node tsconfig (`admin/tsconfig.node.json`) and linted with types.
 

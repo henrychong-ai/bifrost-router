@@ -94,12 +94,12 @@ describe('the bulk route scan (v1.48.0)', () => {
     // An unreadable route record among them
     writes.push(env.ROUTES.put(INVALID_KEY, '{"path": "/scale-broken", "type": "nope"'));
     await Promise.all(writes);
-  }, 30_000);
+  }, 120_000);
 
   afterAll(async () => {
     await removeExtras();
     await clearAllRoutes();
-  }, 30_000);
+  }, 120_000);
   afterEach(() => vi.restoreAllMocks());
 
   it('scans more than 1,000 route keys inside the operation budget, one read per 100 keys', async () => {
@@ -120,7 +120,7 @@ describe('the bulk route scan (v1.48.0)', () => {
     expect(invalidLines).toHaveLength(1);
     expect(invalidLines[0]).toContain(INVALID_KEY);
     expect(lines.join('\n')).not.toContain('ratelimit');
-  }, 30_000);
+  });
 
   it('finds the routes that name the image across the whole namespace', async () => {
     const counting = countingKv();
@@ -134,7 +134,7 @@ describe('the bulk route scan (v1.48.0)', () => {
     expect(await findRoutesByR2Target(counting.kv, 'files', 'files/scale-1100.pdf')).toEqual([
       expect.objectContaining({ path: '/scale-1100', usage: 'file' }),
     ]);
-  }, 30_000);
+  });
 
   it('gives every caller the results one read per key gave, each record on its own key', async () => {
     const quiet = vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -180,7 +180,7 @@ describe('the bulk route scan (v1.48.0)', () => {
       await env.ROUTES.delete(routeKey(OTHER, '/scale-7'));
       quiet.mockRestore();
     }
-  }, 30_000);
+  });
 });
 
 describe('readRouteStates (v1.48.0)', () => {
@@ -227,7 +227,7 @@ describe('readRouteStates (v1.48.0)', () => {
     const lines = warn.mock.calls.map(([line]) => String(line));
     expect(lines.filter(line => line.includes('/chunk-text'))).toHaveLength(2);
     await clearAllRoutes();
-  }, 30_000);
+  });
 
   it('a chunk whose bulk call fails is read one key at a time, identical to single reads', async () => {
     await clearAllRoutes();
@@ -297,7 +297,7 @@ describe('readRouteStates (v1.48.0)', () => {
     }
     expect([...reads.values()].filter(read => read.status === 'ok')).toHaveLength(249);
     await clearAllRoutes();
-  }, 30_000);
+  });
 
   it('the scan still lists every route when a bulk call fails', async () => {
     await clearAllRoutes();
@@ -322,7 +322,7 @@ describe('readRouteStates (v1.48.0)', () => {
     expect(scan.invalid).toEqual([]);
     vi.restoreAllMocks();
     await clearAllRoutes();
-  }, 30_000);
+  });
 
   it('a key over 512 bytes is missing without a read; nothing asked, nothing read', async () => {
     const get = vi.spyOn(env.ROUTES, 'get');

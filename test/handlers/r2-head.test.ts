@@ -302,7 +302,7 @@ const RANGE_CASES: RangeCase[] = [
   ],
 ];
 
-describe('GET and HEAD on a file route', { timeout: 30_000 }, () => {
+describe('GET and HEAD on a file route', () => {
   beforeAll(async () => {
     await createLegacyRecorderTables();
   });

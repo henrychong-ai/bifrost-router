@@ -239,9 +239,7 @@ describe('handleScheduled', () => {
   });
 
   // v1.40.0 review round 2: the whole store past the cap still FAILS the run
-  it('writes nothing to R2 when the in-memory verification fails', {
-    timeout: 30_000,
-  }, async () => {
+  it('writes nothing to R2 when the in-memory verification fails', async () => {
     await env.ROUTES.put(
       'links.example.com:/first',
       JSON.stringify({ path: '/first', type: 'redirect', target: 'https://example.com/1' }),

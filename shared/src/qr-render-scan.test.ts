@@ -133,7 +133,6 @@ describe('wideLogoMayNotScan, the warning of the QR dialog', () => {
   // Links of these lengths fill QR versions 1 to 14 at level H
   it.each([7, 14, 22, 30, 42, 56, 80, 108, 180])(
     'never keeps quiet about a code that does not scan: a link of %i characters',
-    { timeout: 120_000 },
     async length => {
       const content = length < 20 ? 'a'.repeat(length) : link(length);
       const size = length > 100 ? 1024 : 512;

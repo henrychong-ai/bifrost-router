@@ -301,9 +301,7 @@ describe('backup content verification', () => {
     expect(await readBackupRecords(env.BACKUP_BUCKET, manifest, 2000)).toHaveLength(1);
   });
 
-  it('enforces the inflated cap while streaming: it stops pulling and cancels the archive', {
-    timeout: 30_000,
-  }, async () => {
+  it('enforces the inflated cap while streaming: it stops pulling and cancels the archive', async () => {
     // Moderately compressible lines: the compressed archive fits the cap while
     // its inflated text is several times larger.
     const lines = Array.from({ length: 4000 }, (_, i) =>
@@ -591,9 +589,7 @@ describe('archive read failures', () => {
     }
   });
 
-  it('reports an integrity failure, not a read failure, when it stops a slow stream early', {
-    timeout: 30_000,
-  }, async () => {
+  it('reports an integrity failure, not a read failure, when it stops a slow stream early', async () => {
     const line = '{"key":"k","value":"' + 'x'.repeat(200) + '"}';
     const many = Array.from({ length: 400 }, (_, i) => line.replace('"k"', `"k${i}"`)).join('\n');
     const gzip = await gzipBytes(many);
@@ -612,9 +608,7 @@ describe('archive read failures', () => {
     );
   });
 
-  it('still reports a slow stream that fails mid-read as a read failure', {
-    timeout: 30_000,
-  }, async () => {
+  it('still reports a slow stream that fails mid-read as a read failure', async () => {
     const gzip = await gzipBytes(
       Array.from({ length: 400 }, (_, i) => `{"key":"k${i}","value":${i}}`).join('\n'),
     );
@@ -727,7 +721,7 @@ async function decodedBytesDuring(run: () => Promise<unknown>): Promise<number[]
 // high-ratio archive delivered as one chunk stops at the cap instead of
 // inflating in full first.
 describe('decompression bomb', () => {
-  it('stops a one-chunk bomb at the inflated cap', { timeout: 30_000 }, async () => {
+  it('stops a one-chunk bomb at the inflated cap', async () => {
     // 64 MiB of blank lines: about 64 KiB of gzip, four times the 16 MiB cap.
     // Blank lines are skipped, so only the inflated cap can stop it.
     const unit = new TextEncoder().encode(`${' '.repeat(1023)}\n`);
@@ -824,9 +818,7 @@ function recordLineOf(bytes: number): string {
 // capped at MAX_RECORD_LINE_BYTES of UTF-8, so an archive with no newline is
 // neither rescanned on every chunk nor held whole.
 describe('record lines', () => {
-  it('rejects a 16 MiB archive of one newline-free line, quickly', {
-    timeout: 30_000,
-  }, async () => {
+  it('rejects a 16 MiB archive of one newline-free line, quickly', async () => {
     const line = await gzipRepeated(new TextEncoder().encode('a'), MAX_BACKUP_BYTES);
     expect(line.byteLength).toBeLessThan(MAX_BACKUP_BYTES / 64);
     let elapsed = 0;
@@ -852,9 +844,6 @@ describe('record lines', () => {
     ['before a trailing newline', (long: string) => `{"key":"b","value":1}\n${long}\n`],
   ])(
     'accepts a line of exactly the cap and refuses one byte more, %s',
-    {
-      timeout: 30_000,
-    },
     async (_label, archiveOf) => {
       const accepted = await gzipBytes(archiveOf(recordLineOf(MAX_RECORD_LINE_BYTES)));
       expect(await verifyArchiveBytes(accepted, 2)).toMatchObject({ records: 2 });
@@ -895,9 +884,7 @@ describe('record lines', () => {
     expect(() => buffer.append(byte)).toThrow(new BackupIntegrityError(BACKUP_ERRORS.content));
   });
 
-  it('verifies a near-cap record delivered one compressed byte at a time, in bounded memory', {
-    timeout: 30_000,
-  }, async () => {
+  it('verifies a near-cap record delivered one compressed byte at a time, in bounded memory', async () => {
     const text = `${recordLineOf(MAX_RECORD_LINE_BYTES - 64)}\n{"key":"b","value":1}`;
     const gzip = await gzipBytes(text);
     const appends = vi.spyOn(RecordLineBuffer.prototype, 'append');

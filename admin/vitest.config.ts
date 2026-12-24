@@ -19,8 +19,8 @@ export default defineConfig({
     // No test may reach a non-local host (v1.47.0): test/network-guard.ts
     setupFiles: ['./test/setup.ts'],
     // The root suite's limits (vitest.config.ts): every suite runs beside other work
-    testTimeout: 15_000,
-    hookTimeout: 30_000,
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     // Vitest stubs CSS imports to empty strings by default. Process the
     // index.css file so `?raw` imports in tests resolve to the real source —
     // needed by `src/lib/typography.test.ts` (four-font stack regression suite).

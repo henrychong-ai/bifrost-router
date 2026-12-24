@@ -140,7 +140,7 @@ describe('feedback Slack notice', () => {
     await sendFeedbackSlackNotice({ FEEDBACK_SLACK_WEBHOOK_URL: WEBHOOK }, ITEM);
     expect(Date.now() - started).toBeGreaterThanOrEqual(FEEDBACK_SLACK_TIMEOUT_MS - 100);
     expect(loggedLines()).toEqual([failed('timeout')]);
-  }, 10_000);
+  });
 
   describe('scheduleFeedbackSlackNotice', () => {
     it('schedules the post through waitUntil when the secret is set', async () => {

@@ -49,14 +49,13 @@ export default defineConfig({
     // Per-file afterAll restores stubbed globals + spies (intra-file stub
     // hygiene; cross-file leaks are structurally gone under per-file workers).
     setupFiles: ['./test/setup.ts'],
-    // Suite-wide time limits above Vitest's 5 s per test and 10 s per hook.
-    // Bulk-KV hooks and Worker cold starts run close to those defaults and
-    // time out when the machine is busy (a full gate alongside other work), so
-    // they failed now and then on time, not on behaviour. A test or hook that
-    // needs longer still passes its own limit. No retries: a test that fails
-    // must fail. Pinned by test/vitest-time-limits-config.test.ts.
-    testTimeout: 15_000,
-    hookTimeout: 30_000,
+    // Suite-wide time limits. A limit stops a test that hangs; it does not
+    // measure speed. So it is far above what any test takes, also on a busy
+    // machine (a full gate alongside other work). Only a test that writes
+    // thousands of stored entries has a longer one of its own. No retries: a
+    // test that fails must fail. Pinned by test/vitest-time-limits-config.test.ts.
+    testTimeout: 60_000,
+    hookTimeout: 60_000,
     // The explicit list REPLACES vitest's defaults, so nested node_modules and
     // the coding harness's isolated worktrees under `.claude/worktrees/` must
     // be named too — a sibling checkout there drags a dependency's own test

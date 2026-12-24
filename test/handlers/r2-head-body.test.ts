@@ -45,7 +45,7 @@ async function head(get: BucketGet, headers: Record<string, string> = {}): Promi
   return response;
 }
 
-describe('a HEAD request for a file leaves no body open', { timeout: 30_000 }, () => {
+describe('a HEAD request for a file leaves no body open', () => {
   beforeEach(async () => {
     await createFileDownloadsTable();
     await clearAllRoutes();
