@@ -166,6 +166,7 @@ pnpm run format       # Format and sort imports (biome check --write)
 pnpm run format:check # Format and import-order check (CI)
 pnpm run typecheck    # TypeScript check of the Worker and the root tests
 pnpm run check        # Full quality, test, build, performance, dry-run, and public gate
+pnpm run check:affected # Quick check while working: static checks and the tests the changes reach (--since <ref> for a branch). Never replaces check
 pnpm run boundary:check # Boundary-read gate (scripts/check-boundary-reads.mjs)
 pnpm run names:check  # Name-keyed read gate (scripts/check-name-keyed-reads.mjs, v1.51.1)
 pnpm run check:dashboard-size # Dashboard size gate: start-up code and on-demand files under their ceilings, the pdf.js data contract (v1.49.0; needs a build)
