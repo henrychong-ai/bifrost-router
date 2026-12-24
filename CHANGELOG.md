@@ -6,6 +6,46 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.55.0 (2026-12-24) — Node 26, and checks that do not depend on the machine
+
+**Why:** Node 26 is the long-term release now. Some checks also failed on a busy machine with unchanged code, and a test of most suites could have sent a real request unnoticed. **This is a breaking change for people who build and deploy on Node 24:** that is no longer supported or tested, except for the MCP server. MINOR under the Versioning rule. The Worker, the dashboard and the MCP server behave as in v1.54.0. **No migration;** no new secret, variable or permission.
+
+**After upgrading, if you run Node 24:**
+
+1. Install Node 26.12.1 or later. `.nvmrc` holds `26`, so `nvm install`, `fnm use` and similar tools pick it up.
+2. Node 26 ships no Corepack: `npm install --global corepack@0.37.0 && corepack enable`. Add `--force` if npm says that a `yarn` or `pnpm` command already exists.
+3. Run `pnpm install` once in the checkout.
+
+- **The MCP server also runs on Node 24,** from 24.22.1 on. If that is all you use, you can stay there: `pnpm install` warns that the rest of the repository wants Node 26, and the server builds and starts.
+- **Your own CI workflow:** `sh scripts/install-corepack.sh` replaces the `npm install --global --force corepack…` line, `pnpm run test:qr-scan` runs beside `test:coverage:all`, and `benchmark:routing` replaces `benchmark:routing:gate` (see `.github/workflows/ci.yml` and `ci-cd.yml.example`). `test:gates` fails without the first two.
+- **Rebuild the dashboard image,** if you use one. The Node version is that of the build stage only.
+- If you changed routing or the analytics summary, the lists in `test/performance/*-work.test.ts` need your numbers.
+
+### Breaking
+
+- **Node 24 is no longer supported or tested for building, testing and deploying.** It may go on working: pnpm warns, and nothing stops it. `engines` asks for Node 26.12.1 or later (root and dashboard), and for 24.22.1 or 26.12.1 (`shared` and the MCP server). These are the first releases that refuse the compromised eMudhra certificate keys (see v1.42.2).
+
+### Changed
+
+- CI and the build stage of both dashboard images run on Node 26, the images by digest (`node:26.15.1-alpine`). The stage that serves the dashboard stays on `nginx:alpine`, so a rebuild takes its security fixes. CI and the images install one Corepack release, checked by its SHA-512 (`scripts/install-corepack.sh`).
+- The images were not built by hand for this release. CI builds both and checks them on a private network (`scripts/check-dashboard-container.mjs`). The pinned build image exists for amd64 and arm64, no longer for s390x.
+- **Speed is checked by counting work, not time.** The root tests send requests through the whole Worker and compare every storage, cache and upstream call, in the order it is waited for, with a list. The analytics summary is checked by its statements, the index each one uses and the rows it reads. An extra read or a lost index fails on any machine. The two time measurements stay, for information, without a limit; `pnpm run benchmark:routing:gate` is gone.
+- **The QR decoder tests run in a CI step of their own** (`test:qr-scan`), over several cores and without coverage, where they were several times slower. The step fails unless exactly the listed tests ran. `pnpm test` still runs them.
+
+### Added
+
+- **The tests of every suite are kept off the network.** Only the dashboard's were before; now the Worker's, the shared package's, the MCP server's and the script tests are too. A test that opens a TCP or TLS connection, fetches, or looks up a name fails, also when the code under test swallows the refusal. Not covered: UDP, `dns.resolve*`, worker threads, processes a test starts itself, `process.getBuiltinModule('cloudflare:sockets')` in the Worker's suite, and a request that starts after a file's last hook.
+
+### Documents
+
+- README, `mcp/README.md`, AGENTS.md, PERFORMANCE.md, TODO.md (the items about the Node floor and the routing baselines are closed).
+
+### Tests
+
+- New: `request-work` and `analytics-work` (Worker), `network-guards` and `run-qr-scan` (scripts). Moved: the QR decoder tests, to `shared/test/qr-scan/`. The MCP suite and a start of the server were run on Node 24.24.0 and 26.15.1.
+
+Dashboard start-up code: 615.9 KiB gzip (ceiling 672.0 KiB); on-demand files 2330.9 KiB gzip (ceiling 2528.0 KiB).
+
 ## v1.54.0 (2026-12-24) — Storage changes only the file and the note you saw
 
 **Why:** two people, or a person and a script, can work on one file. A write used to act on whatever was stored when it arrived, and a rename, move or note that went wrong halfway did not say what was left. **This is a breaking change** (see "Breaking"): above all, a replaced file keeps its cache and download settings, and a rename or move needs the notes table. MINOR under the Versioning rule. **No new migration;** no new secret, variable or permission.
