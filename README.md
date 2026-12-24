@@ -8,7 +8,7 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Tests](https://img.shields.io/badge/tests-1218%20passing-brightgreen)]()
-[![TypeScript](https://img.shields.io/badge/TypeScript-6.0-blue)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue)](https://www.typescriptlang.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange)](https://workers.cloudflare.com/)
 
 > **For full technical specifications and architecture details, see [AGENTS.md](AGENTS.md). For version history, see [CHANGELOG.md](CHANGELOG.md).**
@@ -836,7 +836,7 @@ pnpm run deploy:dev   # Deploy to dev environment
 
 | Layer | Technology | Version |
 |-------|------------|---------|
-| **Language** | TypeScript | 6.0.3 |
+| **Language** | TypeScript | 7.1.2 |
 | **Framework** | [Hono](https://hono.dev/) | 4.13.28 |
 | **Runtime** | Cloudflare Workers | — |
 | **CLI** | Wrangler | 4.160.0 |

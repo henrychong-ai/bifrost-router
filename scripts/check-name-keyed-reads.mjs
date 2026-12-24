@@ -45,8 +45,8 @@
 import { readFileSync, realpathSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import ts from 'typescript';
-import { productionFiles, ROOTS } from './check-boundary-reads.mjs';
+import * as ts from 'typescript/ast';
+import { parseSource, productionFiles, ROOTS } from './check-boundary-reads.mjs';
 
 /** Tables keyed by a name that arrives at run time (see the file comment). */
 export const NAME_KEYED_TABLES = [
@@ -81,7 +81,7 @@ function unwrap(node) {
     ts.isNonNullExpression(current) ||
     ts.isAsExpression(current) ||
     ts.isSatisfiesExpression(current) ||
-    ts.isTypeAssertionExpression(current)
+    ts.isTypeAssertion(current)
   ) {
     current = current.expression;
   }
@@ -166,21 +166,9 @@ function isLocalVariable(node) {
   return false;
 }
 
-function scriptKind(fileName) {
-  if (fileName.endsWith('.tsx')) return ts.ScriptKind.TSX;
-  if (/\.[cm]?jsx?$/.test(fileName)) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
-}
-
 /** Findings `{ line, pattern, text }` in one source text. */
 export function findNameKeyedReads(text, fileName = 'source.ts', tables = NAME_KEYED_TABLES) {
-  const source = ts.createSourceFile(
-    fileName,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKind(fileName),
-  );
+  const source = parseSource(fileName, text);
   const findings = [];
   const report = (node, pattern) => {
     const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -203,7 +191,7 @@ export function findNameKeyedReads(text, fileName = 'source.ts', tables = NAME_K
     ) {
       report(node, 'in');
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
   return findings.toSorted((a, b) => a.line - b.line || a.pattern.localeCompare(b.pattern));
@@ -219,13 +207,14 @@ export function staleTables(repoRoot, roots = ROOTS, tables = NAME_KEYED_TABLES)
   const used = new Set();
   for (const file of productionFiles(repoRoot, roots)) {
     const text = readFileSync(resolve(repoRoot, file), 'utf8');
-    const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file));
+    const source = parseSource(file, text);
     const visit = node => {
       if (
         (ts.isVariableDeclaration(node) ||
-          ts.isPropertySignature(node) ||
+          ts.isPropertySignatureDeclaration(node) ||
           ts.isPropertyAssignment(node) ||
           ts.isBindingElement(node)) &&
+        node.name && // none for the hole in `[, second]`
         ts.isIdentifier(node.name)
       ) {
         declared.add(node.name.text);
@@ -233,7 +222,7 @@ export function staleTables(repoRoot, roots = ROOTS, tables = NAME_KEYED_TABLES)
       if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
         for (const entry of tables) if (isListedTable(node, [entry])) used.add(entry);
       }
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     };
     visit(source);
   }

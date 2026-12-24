@@ -144,7 +144,7 @@ in `TODO.md`.
 
 | Layer | Technology |
 |-------|------------|
-| Runtime | Cloudflare Workers, TypeScript 6.0 (`typescript@~6.0`), Hono |
+| Runtime | Cloudflare Workers, TypeScript 7.1 (`typescript@~7.1.2`), Hono |
 | Storage | KV (routes), D1 (analytics), R2 (files) |
 | Testing | Vitest + @cloudflare/vitest-plugin (pinned exactly, with the Wrangler version it is built against) |
 | Dashboard | React 19 + Vite + Tailwind CSS + TanStack Query |
@@ -2170,7 +2170,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Rule levels:** the lint template's, with `typescript/no-explicit-any` at `error`. Rules in the `style` category (for example `react/hook-use-state`) are off with the category. The two React effect rules, `react/set-state-in-effect` and `react/exhaustive-effect-dependencies`, are named at `error` in `.oxlintrc.json` (v1.47.0), with no file exempt; `scripts/check-oxlint-react-effect-rules.test.mjs` (in `test:gates`) fails if either is not named at `error` or is switched off in an override.
 
-**Type-aware rules:** `options.typeAware` is on, with `oxlint-tsgolint` (the TypeScript 7 checker). The tsconfigs are TypeScript 7-ready: no `baseUrl` (the dashboard's `@/*` paths resolve relative to their tsconfig) and explicit `types` (`shared` and `mcp` list `node`, because TypeScript 7 no longer loads every installed `@types` package). Adopted, at `error`: `typescript/no-floating-promises`, `typescript/no-misused-promises`, the `no-unsafe-*` set (`argument`, `assignment`, `call`, `member-access`, `return`, `enum-comparison`, `unary-minus`), `typescript/no-unnecessary-type-assertion`, `typescript/no-unnecessary-type-conversion` and `typescript/consistent-return`. An intentionally unawaited promise is marked `void`. `tsc --noEmit` remains the type gate.
+**Type-aware rules:** `options.typeAware` is on, with `oxlint-tsgolint` (the TypeScript 7 checker). The tsconfigs have no `baseUrl` (the dashboard's `@/*` paths resolve relative to their tsconfig) and explicit `types` (`shared` and `mcp` list `node`, because TypeScript 7 does not load every installed `@types` package). Adopted, at `error`: `typescript/no-floating-promises`, `typescript/no-misused-promises`, the `no-unsafe-*` set (`argument`, `assignment`, `call`, `member-access`, `return`, `enum-comparison`, `unary-minus`), `typescript/no-unnecessary-type-assertion`, `typescript/no-unnecessary-type-conversion` and `typescript/consistent-return`. An intentionally unawaited promise is marked `void`. `tsc --noEmit` remains the type gate.
 
 **Type-aware rules not adopted yet (off):** turning `typeAware` on enables every type-aware rule in the `correctness` and `suspicious` categories; the rest are off explicitly in `.oxlintrc.json` until each is adopted on its own:
 - `typescript/no-unsafe-type-assertion` — off for good. No lint rule sees a typed KV read or `json<T>()`, so reads that cross a trust or storage boundary are validated at the boundary instead and the forms that skip it are gated by `scripts/check-boundary-reads.mjs` (see [Validate at the boundary](#validate-at-the-boundary-v1380))
@@ -2197,7 +2197,9 @@ preview id beside the production binding while it deploys `database_id`.
 
 ### TypeScript configuration
 
-**Compiler:** `typescript@~6.0` in all four packages. Never add it without the range: npm's `latest` tag is TypeScript 7, which has no compiler API for typescript-eslint (peer range `<6.1.0`).
+**Compiler:** `typescript@~7.1.2` in all four packages. It is a native program: it checks types, and builds `shared` and the MCP server; Wrangler and Vite build what the Worker and the dashboard run. Keep the range `~7.1`: a minor version can change what is an error.
+
+**A script that reads source code** calls `parseSource(fileName, text)` (`scripts/check-boundary-reads.mjs`) and takes node kinds and tests from `typescript/ast`. `import ts from 'typescript'` with `ts.createSourceFile` is gone in version 7. Walk a tree with `node.forEachChild(visit)`.
 
 | Project | `exactOptionalPropertyTypes` | `noPropertyAccessFromIndexSignature` | `verbatimModuleSyntax` | `noUncheckedIndexedAccess` |
 |---|---|---|---|---|
@@ -2206,7 +2208,7 @@ preview id beside the production binding while it deploys `database_id`.
 | `admin/tsconfig.app.json` | **off** (below) | on | on | on |
 | `admin/tsconfig.node.json` | on | on | on | on |
 
-- No tsconfig sets `baseUrl` (an error in TypeScript 7); `paths` is relative to the tsconfig. TypeScript 6 defaults `types` to `[]`, so every project lists its own.
+- No tsconfig sets `baseUrl` (an error in TypeScript 7); `paths` is relative to the tsconfig. `types` is `[]` by default, so every project lists its own.
 - **`exactOptionalPropertyTypes` is off for the dashboard app.** 43 findings: 39 need only the own-type widening below, but the other four pass possibly-undefined props to third-party components (Radix `Select` `value` twice, and the vendored shadcn `dropdown-menu` `checked` and `sonner` `theme`). Satisfying those means leaving React props out in vendored `components/ui/**` and relying on each library reading an omitted prop as it reads `undefined`, which no dashboard test renders.
 - **`noUncheckedIndexedAccess` is off for the Worker.** One of its 16 sites is in `src/utils/credential-redaction.ts`, which is byte-pinned (`pnpm run redaction:check`), and a compiler flag cannot be switched off for one file. Fix the canonical copy of the credential policy first, then turn the flag on.
 - **Fix convention under `exactOptionalPropertyTypes`:** an own interface that is handed `{ key: maybeUndefined }` declares `key?: T | undefined`; a platform option bag (KV `list`, `fetch` init, R2 `put`) has the key left out with `...(x !== undefined && { x })`. No casts.

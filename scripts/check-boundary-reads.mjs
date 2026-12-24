@@ -68,7 +68,8 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+import * as ts from 'typescript/ast';
+import { API } from 'typescript/sync';
 
 /** Production source roots, relative to the repository. */
 export const ROOTS = ['src', 'shared/src', 'mcp/src', 'admin/src'];
@@ -81,6 +82,21 @@ const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 /** The exemption marker, with a non-empty reason. */
 const EXEMPTION = /^\/\/\s*boundary-ok:\s*\S/;
+
+let api;
+
+/**
+ * The syntax tree of one text, as the compiler reads a file of that name (its
+ * extension decides between TypeScript, JavaScript and JSX). The compiler is a native
+ * program the package talks to: started on first use, once per process, and it ends
+ * with the process. The tree is a copy here, so the compiler's own goes at once.
+ */
+export function parseSource(fileName, text) {
+  api ??= new API();
+  const parsed = api.createSourceFile(fileName, text);
+  parsed.dispose();
+  return parsed.sourceFile;
+}
 
 /** Whether `path` (repository-relative, `/`-separated) is a production source file. */
 export function isProductionSource(path) {
@@ -100,7 +116,7 @@ function unwrap(node) {
     ) {
       current = current.expression;
     } else if (
-      (ts.isAsExpression(current) || ts.isTypeAssertionExpression(current)) &&
+      (ts.isAsExpression(current) || ts.isTypeAssertion(current)) &&
       ts.isTypeReferenceNode(current.type) &&
       current.type.typeName.getText() === 'const'
     ) {
@@ -114,7 +130,7 @@ function unwrap(node) {
 /** `node` without parentheses, `await`, `!`, `satisfies` and ANY `as` or `<T>` assertion. */
 function unwrapAssertions(node) {
   let current = unwrap(node);
-  while (ts.isAsExpression(current) || ts.isTypeAssertionExpression(current)) {
+  while (ts.isAsExpression(current) || ts.isTypeAssertion(current)) {
     current = unwrap(current.expression);
   }
   return current;
@@ -181,7 +197,7 @@ function isUnknownType(type) {
 }
 
 /** Whether `node` is an `as` or `<T>` type assertion. */
-const isAssertion = node => ts.isAsExpression(node) || ts.isTypeAssertionExpression(node);
+const isAssertion = node => ts.isAsExpression(node) || ts.isTypeAssertion(node);
 
 /** Whether an `as` or `<T>` assertion is `as const`. */
 const isConstAssertion = node =>
@@ -220,14 +236,6 @@ function onRequest(call) {
     (ts.isPropertyAccessExpression(target) && target.name.text === 'req') ||
     (ts.isIdentifier(target) && target.text === 'req')
   );
-}
-
-/** The script kind for a file name. */
-function scriptKind(fileName) {
-  if (fileName.endsWith('.tsx')) return ts.ScriptKind.TSX;
-  if (fileName.endsWith('.jsx')) return ts.ScriptKind.JSX;
-  if (/\.[cm]?js$/.test(fileName)) return ts.ScriptKind.JS;
-  return ts.ScriptKind.TS;
 }
 
 /**
@@ -278,7 +286,7 @@ function foreignSpans(read) {
     if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && node.arguments) {
       spans.push([node.arguments.pos, node.arguments.end]);
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   if (receiver) visit(receiver);
   return spans;
@@ -400,13 +408,7 @@ const ASSIGNMENTS = new Set([
 
 /** Every finding in one file's text, as {line, pattern}. */
 export function findBoundaryReads(text, fileName = 'source.ts') {
-  const source = ts.createSourceFile(
-    fileName,
-    text,
-    ts.ScriptTarget.Latest,
-    true,
-    scriptKind(fileName),
-  );
+  const source = parseSource(fileName, text);
   const findings = [];
   let found;
   // `node` is the read's own token (`.json`, `JSON.parse`, KV `.get`), which
@@ -458,7 +460,9 @@ export function findBoundaryReads(text, fileName = 'source.ts') {
       }
     }
     if (
-      (ts.isVariableDeclaration(node) || ts.isParameter(node) || ts.isPropertyDeclaration(node)) &&
+      (ts.isVariableDeclaration(node) ||
+        ts.isParameterDeclaration(node) ||
+        ts.isPropertyDeclaration(node)) &&
       node.type &&
       node.initializer &&
       !isUnknownType(node.type)
@@ -480,7 +484,7 @@ export function findBoundaryReads(text, fileName = 'source.ts') {
         }
       }
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(source);
 
