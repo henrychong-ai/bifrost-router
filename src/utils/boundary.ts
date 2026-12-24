@@ -23,9 +23,7 @@ export interface Validator<T> {
 
 /** A boundary read: absent, valid, or present but not the expected shape. */
 export type BoundaryRead<T> =
-  | { status: 'missing' }
-  | { status: 'ok'; value: T }
-  | { status: 'invalid' };
+  { status: 'missing' } | { status: 'ok'; value: T } | { status: 'invalid' };
 
 /** A hand-written type guard as a {@link Validator} (hot paths). */
 export function guard<T>(test: (value: unknown) => value is T): Validator<T> {

@@ -13,9 +13,7 @@
  *  - `range`: the absolute offset and length to serve as a 206.
  */
 export type ByteRange =
-  | { kind: 'none' }
-  | { kind: 'unsatisfiable' }
-  | { kind: 'range'; offset: number; length: number };
+  { kind: 'none' } | { kind: 'unsatisfiable' } | { kind: 'range'; offset: number; length: number };
 
 /** Longer headers are not read (served whole). */
 const MAX_RANGE_HEADER_LENGTH = 200;

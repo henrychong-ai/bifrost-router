@@ -391,13 +391,7 @@ export async function recordProxyRequest(db: D1Database, data: ProxyRequestData)
 export type { AuditAction };
 
 export type UnifiedTrafficEventType =
-  | 'redirect'
-  | 'r2'
-  | 'proxy'
-  | 'service'
-  | 'not_found'
-  | 'sensitive_denied'
-  | 'system';
+  'redirect' | 'r2' | 'proxy' | 'service' | 'not_found' | 'sensitive_denied' | 'system';
 export type UnifiedTrafficOutcome = 'redirect' | 'success' | 'client_error' | 'server_error';
 export type UnifiedTrafficClass = 'browser' | 'automation' | 'unknown';
 

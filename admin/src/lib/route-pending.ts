@@ -110,9 +110,7 @@ export interface RouteWriteAdmission {
  *    dialog's staleness check ignore it.
  */
 export type PendingRouteAnswer =
-  | { state: 'live'; route: RouteWithDomain }
-  | { state: 'gone' }
-  | { state: 'gone-unreadable' };
+  { state: 'live'; route: RouteWithDomain } | { state: 'gone' } | { state: 'gone-unreadable' };
 
 /**
  * One own answer to record ({@link PendingRouteStore.apply}): a `live` route

@@ -345,6 +345,18 @@ describe('feedback API - auth + lifecycle', () => {
     const bytes = new Uint8Array(await att.arrayBuffer());
     expect(bytes.byteLength).toBe(4);
 
+    // A HEAD has the same headers, from the metadata: the file is not opened
+    const bucket = testEnv.FEEDBACK_BUCKET;
+    if (!bucket) throw new Error('no feedback bucket bound');
+    const opened = vi.spyOn(bucket, 'get');
+    const head = await fetchSettled(
+      jsonReq('HEAD', `${BASE_URL}/${id}/attachment/${screenshotKeys[0]}`),
+    );
+    expect(head.status).toBe(200);
+    expect(Object.fromEntries(head.headers)).toEqual(Object.fromEntries(att.headers));
+    expect(opened).not.toHaveBeenCalled();
+    opened.mockRestore();
+
     // A key NOT belonging to the item is rejected (no arbitrary bucket read).
     const stray = await fetchSettled(
       jsonReq('GET', `${BASE_URL}/${id}/attachment/feedback/other/secret.png`),

@@ -10,15 +10,13 @@ import { isValidDomain } from '../types';
  * Result of parsing an optional domain from a request
  */
 export type DomainParseResult =
-  | { valid: true; domain: string | undefined }
-  | { valid: false; error: string; domain?: undefined };
+  { valid: true; domain: string | undefined } | { valid: false; error: string; domain?: undefined };
 
 /**
  * Result of parsing a required domain from a request
  */
 export type RequiredDomainParseResult =
-  | { valid: true; domain: string }
-  | { valid: false; error: string; domain?: undefined };
+  { valid: true; domain: string } | { valid: false; error: string; domain?: undefined };
 
 /**
  * Get target domain from request (for listing routes). The one place both

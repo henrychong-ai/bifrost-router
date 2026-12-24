@@ -216,8 +216,7 @@ export function ifRangeMatches(ifRange: string, object: R2Object): boolean {
 
 /** How a GET or HEAD of a stored file is answered. */
 type FileAnswer =
-  | { status: 200 | 304 | 412 | 416 }
-  | { status: 206; offset: number; length: number };
+  { status: 200 | 304 | 412 | 416 } | { status: 206; offset: number; length: number };
 
 const WHOLE_FILE: FileAnswer = { status: 200 };
 

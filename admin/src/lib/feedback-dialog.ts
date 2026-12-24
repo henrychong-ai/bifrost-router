@@ -15,11 +15,7 @@ export const FEEDBACK_OPEN_EVENT = 'bifrost:open-feedback';
 
 /** Where a feedback-open was triggered from (recorded as a breadcrumb for triage). */
 export type FeedbackTriggerSource =
-  | 'header'
-  | 'command-palette'
-  | 'feedback-page'
-  | 'dialog'
-  | 'shortcut';
+  'header' | 'command-palette' | 'feedback-page' | 'dialog' | 'shortcut';
 
 export interface FeedbackOpenDetail {
   screenshot: Blob | null;

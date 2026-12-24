@@ -50,9 +50,7 @@ export interface OwnHostResolver {
 
 /** A resolver's answer for one own-host hop (v1.37.2). */
 export type OwnHostAnswer =
-  | { kind: 'response'; response: Response }
-  | { kind: 'upstream'; url: URL }
-  | { kind: 'minimal' };
+  { kind: 'response'; response: Response } | { kind: 'upstream'; url: URL } | { kind: 'minimal' };
 
 /** The request headers of every preview hop, fetched or resolved in process. */
 export const OPEN_GRAPH_REQUEST_HEADERS: Readonly<Record<string, string>> = {

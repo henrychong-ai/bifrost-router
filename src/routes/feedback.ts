@@ -486,7 +486,9 @@ feedbackRoutes.get('/:id/attachment/:key{.+}', async c => {
     throw new HTTPException(404, { message: 'Attachment not found for this item' });
   }
   const bucket = feedbackBucket(c);
-  const obj = await bucket.get(key);
+  // A HEAD is answered from the metadata and opens no body
+  const stored = c.req.method === 'HEAD' ? null : await bucket.get(key);
+  const obj = c.req.method === 'HEAD' ? await bucket.head(key) : stored;
   if (!obj) {
     throw new HTTPException(404, { message: 'Attachment object missing' });
   }
@@ -500,7 +502,7 @@ feedbackRoutes.get('/:id/attachment/:key{.+}', async c => {
   // (the Content-Type is client-declared at upload time). Force a download.
   headers.set('X-Content-Type-Options', 'nosniff');
   headers.set('Content-Disposition', 'attachment');
-  return new Response(obj.body, { headers });
+  return new Response(stored?.body ?? null, { headers });
 });
 
 // ---------------------------------------------------------------------------

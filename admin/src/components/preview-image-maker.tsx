@@ -347,7 +347,10 @@ export function PreviewImageMaker({
       const encoded = await previewJpeg(drawn.canvas);
       // Finished after the source changed or the form closed: no blob URL
       if (!current(mine)) return;
-      if (!encoded) return fail(PREVIEW_MAKER_TEXT.tooLargeImage);
+      if (!encoded) {
+        fail(PREVIEW_MAKER_TEXT.tooLargeImage);
+        return;
+      }
       // The box shows the moment really drawn, not the one typed
       if (source.kind === 'video') setSeconds(previewMomentText(drawn.at));
       setState({
@@ -387,17 +390,22 @@ export function PreviewImageMaker({
       // Kind first, then size: the stored type and size are unvalidated data;
       // a film past the limit is refused too
       const decision = previewSourceDecision(meta.httpMetadata?.contentType, file.key, meta.size);
-      if ('refusal' in decision) return setState({ status: 'error', message: decision.refusal });
+      if ('refusal' in decision) {
+        setState({ status: 'error', message: decision.refusal });
+        return;
+      }
       const { kind } = decision;
       // A film is not downloaded into a blob: the element loads it by range.
       // A new Create always draws moment 0, and the box shows it
       if (kind === 'video') {
         setSeconds('0');
-        return await render({ kind, file }, 0, mine);
+        await render({ kind, file }, 0, mine);
+        return;
       }
       // A browser that cannot draw PDFs is told before the file is downloaded
       if (kind === 'pdf' && !pdfRendererSupported()) {
-        return setState({ status: 'error', message: PREVIEW_MAKER_TEXT.pdfUnsupportedBrowser });
+        setState({ status: 'error', message: PREVIEW_MAKER_TEXT.pdfUnsupportedBrowser });
+        return;
       }
       // The download must be the object the details described: its own
       // status and headers are checked before its body is read, and the body
@@ -438,7 +446,8 @@ export function PreviewImageMaker({
       }
       if (!current(mine)) return;
       if (blob.size !== expected.size) {
-        return setState({ status: 'error', message: PREVIEW_MAKER_TEXT.sourceChanged });
+        setState({ status: 'error', message: PREVIEW_MAKER_TEXT.sourceChanged });
+        return;
       }
       await render({ kind, blob }, 0, mine);
     } catch (error) {
@@ -450,7 +459,10 @@ export function PreviewImageMaker({
     if (!chosen || fileIsImage || checking) return;
     // The same decision as a route's file: kind first, then size
     const decision = previewSourceDecision(chosen.type, chosen.name, chosen.size, { local: true });
-    if ('refusal' in decision) return setState({ status: 'error', message: decision.refusal });
+    if ('refusal' in decision) {
+      setState({ status: 'error', message: decision.refusal });
+      return;
+    }
     // A film is refused as a local file by the decision above
     if (decision.kind === 'video') return;
     await render({ kind: decision.kind, blob: chosen }, 0, generation.current);
@@ -496,12 +508,16 @@ export function PreviewImageMaker({
       // the server's normalised form): another key fills nothing, and the
       // image is kept for another upload
       const storedKey: unknown = stored?.key;
-      if (storedKey !== key) return keepWith(PREVIEW_MAKER_TEXT.uploadAnswerUnreadable);
+      if (storedKey !== key) {
+        keepWith(PREVIEW_MAKER_TEXT.uploadAnswerUnreadable);
+        return;
+      }
       finish(key);
     } catch (error) {
       // A success with no stored object is an unreadable answer, not a refusal
       if (error instanceof MalformedAnswerError) {
-        return keepWith(PREVIEW_MAKER_TEXT.uploadAnswerUnreadable);
+        keepWith(PREVIEW_MAKER_TEXT.uploadAnswerUnreadable);
+        return;
       }
       // Only the "object exists" conflict (STORE_OBJECT_EXISTS) can mean the
       // image is already stored: any other 409, such as a refused replacement
@@ -515,7 +531,8 @@ export function PreviewImageMaker({
           error.code === STORE_OBJECT_EXISTS
         )
       ) {
-        return keepWith(messageOf(error, 'upload'));
+        keepWith(messageOf(error, 'upload'));
+        return;
       }
       // The key carries the image's hash: an object there of the same byte
       // length is this very image, uploaded before, and is used as it is.
@@ -527,7 +544,10 @@ export function PreviewImageMaker({
           key,
           stopSignal(),
         );
-        if (knownSize(existing.size) && existing.size === ready.jpeg.size) return finish(key);
+        if (knownSize(existing.size) && existing.size === ready.jpeg.size) {
+          finish(key);
+          return;
+        }
         keepWith(PREVIEW_MAKER_TEXT.conflict);
       } catch {
         // The read-back of the object at the image's key: no refusal of it
