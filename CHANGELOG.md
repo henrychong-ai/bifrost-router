@@ -6,6 +6,62 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.54.0 (2026-12-24) — Storage changes only the file and the note you saw
+
+**Why:** two people, or a person and a script, can work on one file. A write used to act on whatever was stored when it arrived, and a rename, move or note that went wrong halfway did not say what was left. **This is a breaking change** (see "Breaking"): above all, a replaced file keeps its cache and download settings, and a rename or move needs the notes table. MINOR under the Versioning rule. **No new migration;** no new secret, variable or permission.
+
+**After upgrading:**
+
+- **Deploy the Worker first,** then rebuild the dashboard. Through an older Worker, which does not say which version of a file it shows, a dashboard of this release does not change, delete, rename or move a file from its dialog, nor save its note. An upload with Overwrite still replaces a file there, as before. A dashboard tab that was opened before works as before until it is reloaded, without the new checks.
+- Rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it.
+- **Check that the notes table exists** (`drizzle/0008_file_comments.sql`); see "Breaking".
+- Scripts that rename or move: a 500 `STORE_MOVE_INCOMPLETE` means that there may be two files. Read its message; do not repeat the call blindly.
+
+### Breaking
+
+- **Replacing a file keeps its Cache-Control and Content-Disposition** when the upload does not send them, and its type when the file part names none. They were dropped before. This changes what the file's own address on an R2 custom domain serves: a new file can keep the old download name and a long cache time. Bifrost routes are not affected, because they send their own values. To drop a setting, send `cacheControl` or `contentDisposition` empty with the upload; a script that replaced a file to reset them has to do that now. Content-Encoding, Content-Language, an expiry and custom metadata are still not kept.
+- **A rename or move answers 503 `STORE_NOTE_UNREADABLE` when the note of the file cannot be read,** because it would be lost. This includes a database without the notes table (`drizzle/0008_file_comments.sql`), where both worked before. Without that table every listed file also has `commentUnreadable`, and every upload of a new file answers with a `noteWarning`. If the table is missing, apply that migration.
+- **A new Content-Type or Cache-Control has at most 256 characters, a Content-Disposition 1,024,** and none a control character: 400. A value that is stored already is always accepted.
+- **A write that names no version can answer 409 `STORE_OBJECT_CHANGED`** now, when the file changed while the call ran. It overwrote or deleted the newer file before.
+
+### Added
+
+- **`version`** in every storage listing, details and write answer. An upload with `overwrite`, a metadata update and a delete take it back as `expectedVersion` (the delete as a query parameter). If another version is there, or the file changes while the write runs, the answer is 409 `STORE_OBJECT_CHANGED` and nothing is written. Without the field a write still never replaces or deletes a file that changed while it ran, as far as R2 allows (see "Known limits").
+- **`expectedComment`** for a note: the note its author saw, `null` for none. Another note there answers 409 `STORE_NOTE_CHANGED`.
+- **`cacheControl` and `contentDisposition`** as fields of an upload.
+- **`commentUnreadable`** in the listing and the details when a note could not be read, and **`noteWarning`** in the answer of an upload, rename or move whose note was not saved or carried, with the note's text.
+- **The dashboard** names the version on show with Replace, Save Metadata and Delete. If the file changed meanwhile, it shows the current version and keeps what you typed. A note that somebody else changed is shown beside yours. The text of a half-finished rename or move stays until you close it.
+- **Rename and Move name the routes that lose the file,** as Delete does: the first five, once a new name is typed or the Move dialog is open. A rename or move changes no route. A wildcard route that serves the file is not among them, and the dialog says so.
+- **The audit page** tells an unfinished rename or move, and a write without a known outcome, from finished ones.
+
+### Changed
+
+- **A rename or move deletes the original only while the copy is there and the original is the file that was copied.** Otherwise the answer is 500 `STORE_MOVE_INCOMPLETE`, which names both places and says what to do. The copy is never deleted to undo a move.
+- **An upload, details update or delete that storage reports as failed, but may have carried out,** answers 500 `STORE_WRITE_UNCONFIRMED`; it is recorded and the cache is purged. A delete that storage reported as failed is a success if the file is gone. An edit of a note answers the same 500, with the note's text, when the database gives no answer, or when the file is gone or cannot be looked at once the note is written: a rename may have taken the note along.
+- A metadata update without a field writes nothing. It stored the file again before.
+- The MCP storage tools say that a write without a definite answer is unclear, not failed; `rename_object` and `move_object` say after `STORE_MOVE_INCOMPLETE` to delete nothing and to ask the user; `get_object_meta` shows the note.
+
+### Fixed
+
+- A new file no longer shows the note of an earlier file that was deleted or moved outside the API.
+- A file whose name holds a line or paragraph separator (U+2028, U+2029) can be opened, changed and deleted.
+- With the R2 event audit on, an event is no longer explained by a write whose own outcome is not known. It is recorded, and names that audit row.
+- The dashboard's Save Metadata sends only the fields you edited, and Replace keeps the stored type of a file whose type the browser does not know.
+
+### Known limits
+
+- R2 has no conditional delete and compares bytes, not versions. A replacement stored in the instant between the last read and a delete is lost, and so is a change of the settings alone while another write runs. TODO.md lists the others.
+
+### Documents
+
+- AGENTS.md ("Storage writes meet only the file they were meant for"), the user guide, `openapi/bifrost-api.yaml`, TODO.md.
+
+### Tests
+
+- New: `storage-notes`, `storage-safe-writes` and `storage-moves` (Worker, with another writer inside each step), `storage.versions.acceptance`, `storage-write-outcome` and `api-client.storage-writes` (dashboard). Updated: `file-comments`, `r2-events`, `failed-reads`, the MCP storage suite.
+
+Dashboard start-up code: 615.9 KiB gzip (ceiling 672.0 KiB); on-demand files 2330.9 KiB gzip (ceiling 2528.0 KiB).
+
 ## v1.53.0 (2026-12-24) — A write refuses what it does not know, and a page that cannot load says so
 
 **Why:** a mistyped field, query parameter or tool argument was left out without a word, and the write was carried out as if it had not been sent. **This is a breaking change for scripts of your own:** such a write now answers 400 and changes nothing. The release also refuses some values that did something other than asked, and fixes how the dashboard behaves when a page or a list cannot be loaded. MINOR under the Versioning rule. **No migration;** no new secret, variable or permission.
