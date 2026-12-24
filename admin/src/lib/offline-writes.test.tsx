@@ -12,6 +12,7 @@ import { act, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as feedback from '@/hooks/use-feedback';
+import * as gallery from '@/hooks/use-gallery';
 import * as qr from '@/hooks/use-qr-codes';
 import * as routes from '@/hooks/use-routes';
 import * as storage from '@/hooks/use-storage';
@@ -83,6 +84,10 @@ const writes: Record<string, [() => unknown, unknown]> = {
   useSubmitFeedback: [feedback.useSubmitFeedback, new FormData()],
   useTriageFeedback: [feedback.useTriageFeedback, { id: 'a', patch: { status: 'triaged' } }],
   useDeleteFeedback: [feedback.useDeleteFeedback, 'a'],
+  useUpdateGallerySettings: [
+    gallery.useUpdateGallerySettings,
+    { domain, changes: { enabled: true } },
+  ],
 };
 
 describe('a write asked for offline', () => {

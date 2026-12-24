@@ -1,4 +1,5 @@
-import { hostRefusal, stripTrailingDot } from './host-policy';
+import { isPrivateNetworkName } from '@bifrost/shared';
+import { hostRefusal } from './host-policy';
 import { validateProxyTarget } from './url-validation';
 
 export interface OpenGraphData {
@@ -508,39 +509,6 @@ function decodeHtmlEntities(text: string): string {
 }
 
 /**
- * Name suffixes refused in `og:image` and `og:url` on top of the host policy
- * (v1.37.2): private-network names the operator's browser may resolve, though
- * the Worker never would (a tailnet, a home or office LAN, and the RFC 6762
- * Appendix G names). Hostnames are not resolved, so a public wildcard-DNS name
- * that answers with a private address (`*.nip.io`, `*.sslip.io`,
- * `localtest.me`) is not caught.
- */
-const PRIVATE_BROWSER_SUFFIXES = [
-  '.ts.net',
-  '.lan',
-  '.home.arpa',
-  '.corp',
-  '.home',
-  '.intranet',
-  '.private',
-  '.localdomain',
-] as const;
-
-/**
- * Whether the operator's browser, rather than the Worker, may load `hostname`:
- * it passes the host policy, and it is neither a single-label name (`intranet`,
- * which a browser resolves through the local search domain) nor a name under a
- * private-network suffix. IP literals are left to the host policy.
- */
-function isBrowserSafeHost(hostname: string): boolean {
-  if (hostRefusal(hostname) !== null) return false;
-  if (hostname.startsWith('[')) return true;
-  const host = stripTrailingDot(hostname.toLowerCase());
-  if (!host.includes('.')) return false;
-  return !PRIVATE_BROWSER_SUFFIXES.some(suffix => host.endsWith(suffix) || `.${host}` === suffix);
-}
-
-/**
  * `value` resolved against `base`, or null unless the result is http(s)
  * (v1.37.0) on a host the browser may safely load (v1.37.2). `og:image` and
  * `og:url` come from the fetched page, and the dashboard renders the image as
@@ -558,7 +526,8 @@ function resolveHttpUrl(base: string, value: string | null): string | null {
     return null;
   }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return null;
-  return isBrowserSafeHost(url.hostname) ? url.href : null;
+  if (hostRefusal(url.hostname) !== null || isPrivateNetworkName(url.hostname)) return null;
+  return url.href;
 }
 
 /**

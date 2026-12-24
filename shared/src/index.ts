@@ -137,6 +137,49 @@ export {
   TriageFeedbackSchema,
   uuidv7,
 } from './feedback.js';
+// Link galleries: domains, limits, sanitiser, write rules and the one
+// decision whether a route is listed, shared by the Worker, MCP and dashboard.
+export {
+  clearGalleryFields,
+  deriveGalleryKind,
+  GALLERY_BOOLEAN_FIELDS,
+  GALLERY_DELAYED_NOTE,
+  GALLERY_DESCRIPTION_MAX_LENGTH,
+  GALLERY_ERRORS,
+  GALLERY_FIELDS,
+  GALLERY_FULL_NOTE,
+  GALLERY_GROUP_LABELS,
+  GALLERY_GROUPS,
+  GALLERY_KIND_LABELS,
+  GALLERY_KINDS,
+  GALLERY_MAX_LINKS,
+  GALLERY_SETTINGS_OFF,
+  GALLERY_TEXT_FIELDS,
+  GALLERY_TITLE_MAX_LENGTH,
+  type GalleryEntry,
+  type GalleryField,
+  type GalleryGroup,
+  type GalleryKind,
+  type GalleryRuleInput,
+  type GallerySettings,
+  galleryBlock,
+  galleryEntry,
+  galleryRuleError,
+  type RouteGalleryFields,
+  sanitizeGalleryDescription,
+  sanitizeGalleryTitle,
+} from './gallery.js';
+// Link galleries, operator configuration: the domains, and how each page looks
+export {
+  EXAMPLE_GALLERY_SITE,
+  GALLERY_SITES,
+  type GalleryColours,
+  type GallerySite,
+  galleryDomains,
+  gallerySite,
+  gallerySiteProblem,
+  isGalleryDomain,
+} from './gallery-config.js';
 // Plain type guards for values read as unknown (v1.38.0): one definition for
 // the Worker, the dashboard and the API client
 export { isFiniteNumber, isOptional, isRecord, isString } from './guards.js';
@@ -219,6 +262,8 @@ export { OBJECT_HEADER_NAMES, type ObjectHeaderName, objectHeaderError } from '.
 // A route path, slug or object key as URL path segments (v1.39.0), for the
 // dashboard and the API client alike
 export { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments.js';
+// Host names only a private network answers
+export { isPrivateNetworkName } from './private-names.js';
 // QR codes (v1.30.0) — the QR contract shared
 // by the Worker backend, the MCP server, and the admin dashboard: the type
 // enum, per-type payload schemas, design schema, stored-record +
@@ -378,6 +423,7 @@ export {
   // Domain schemas
   DomainSchema,
   ExistingRoutePathSchema,
+  GALLERY_FIELD_DESCRIPTIONS,
   type GetAnalyticsSummaryInput,
   GetAnalyticsSummaryInputSchema,
   type GetClicksInput,
@@ -388,6 +434,7 @@ export {
   GetSlugStatsInputSchema,
   type GetViewsInput,
   GetViewsInputSchema,
+  galleryInputShape,
   type ListAuditLogsInput,
   ListAuditLogsInputSchema,
   ListBucketsInputSchema,

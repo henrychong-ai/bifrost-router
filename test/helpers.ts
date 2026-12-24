@@ -52,7 +52,13 @@ export async function clearRoutes(domain = TEST_DOMAIN): Promise<void> {
  * Clear all routes from KV for all test domains
  */
 export async function clearAllRoutes(): Promise<void> {
-  const testDomains = ['example.com', 'links.example.com', 'secondary.example.net'];
+  const testDomains = [
+    'example.com',
+    'links.example.com',
+    'secondary.example.net',
+    'user1.example.com',
+    'user2.example.com',
+  ];
   for (const domain of testDomains) {
     await clearRoutes(domain);
   }

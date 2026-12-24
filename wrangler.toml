@@ -183,7 +183,9 @@ CF_ACCOUNT_ID = "your-cloudflare-account-id"
 # - "0 20 * * *"   daily KV backup at 8 PM UTC. For another hour, change
 #                  BACKUP_DUE_HOUR_UTC (src/backup/constants.ts) with it
 # - "*/30 * * * *" CF account audit-log poller (v1.28.0; no-ops unless CF_AUDIT_POLL="on" —
-#                  cron triggers are available on every plan, so this is free-plan safe)
+#                  cron triggers are available on every plan, so this is free-plan safe),
+#                  and the comparison of the link galleries with the routes
+#                  (docs/link-galleries.md; nothing to do while no domain has one)
 [triggers]
 crons = ["0 20 * * *", "*/30 * * * *"]
 

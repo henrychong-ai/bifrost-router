@@ -2,7 +2,13 @@
  * Route management tool handlers for MCP server
  */
 
-import type { EdgeRouterClient, InvalidRouteRow, PreviewMode, Route } from '@bifrost/shared';
+import type {
+  EdgeRouterClient,
+  GalleryInputFields,
+  InvalidRouteRow,
+  PreviewMode,
+  Route,
+} from '@bifrost/shared';
 import { isInvalidRouteRow, SUPPORTED_DOMAINS_LIST } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
 import { errorText, quotedText, storedText } from './stored-text.js';
@@ -20,7 +26,26 @@ function formatRoute(route: Route): string {
   // v1.48.0: a route with link-preview details says so, with its title
   const preview = route.previewTitle ? ` [link preview: ${storedText(route.previewTitle)}]` : '';
   const mode = route.previewMode ? ` [preview mode: ${storedText(route.previewMode)}]` : '';
-  return `${status} ${storedText(route.path)} → ${route.type}${statusCode} → ${storedText(route.target)}${preview}${mode}`;
+  // Marked for the public gallery page of its domain
+  const gallery = route.showInGallery
+    ? ` [in gallery: ${storedText(route.galleryTitle ?? '')}]`
+    : '';
+  return `${status} ${storedText(route.path)} → ${route.type}${statusCode} → ${storedText(route.target)}${preview}${mode}${gallery}`;
+}
+
+/** The gallery lines of a route's details, empty when it has no gallery field. */
+function formatGalleryDetails(route: Route): string[] {
+  const texts: [string, string | undefined][] = [
+    ['Gallery Title', route.galleryTitle],
+    ['Gallery Description', route.galleryDescription],
+    ['Gallery Group', route.galleryGroup],
+    ['Gallery Kind', route.galleryKind],
+  ];
+  const set = texts.flatMap(([label, text]) => (text ? [`${label}: ${storedText(text)}`] : []));
+  if (route.galleryFeatured) set.push('Gallery Featured: Yes');
+  const note = route.galleryNote ? [`Note: ${storedText(route.galleryNote)}`] : [];
+  if (set.length === 0 && !route.showInGallery) return note;
+  return [`In Gallery: ${route.showInGallery ? 'Yes' : 'No'}`, ...set, ...note];
 }
 
 /** The link-preview lines of a route's details (v1.48.0), empty when it has none. */
@@ -109,6 +134,7 @@ function formatRouteDetails(route: Route, domain: string): string {
   if (route.cacheControl) {
     lines.push(`Cache-Control: ${storedText(route.cacheControl)}`);
   }
+  lines.push(...formatGalleryDetails(route));
 
   lines.push('');
   lines.push(`Created: ${formatRouteTimestamp(route.createdAt)}`);
@@ -165,7 +191,7 @@ export async function getRoute(
  */
 export async function createRoute(
   client: EdgeRouterClient,
-  args: {
+  args: GalleryInputFields & {
     path: string;
     type: 'redirect' | 'proxy' | 'r2';
     target: string;
@@ -224,6 +250,13 @@ export async function createRoute(
         previewImageKey: args.previewImageKey,
         previewVideoWidth: args.previewVideoWidth,
         previewVideoHeight: args.previewVideoHeight,
+        // The gallery fields, each forwarded by name like the preview ones
+        showInGallery: args.showInGallery,
+        galleryTitle: args.galleryTitle,
+        galleryDescription: args.galleryDescription,
+        galleryGroup: args.galleryGroup,
+        galleryKind: args.galleryKind,
+        galleryFeatured: args.galleryFeatured,
       },
       domain,
       { acknowledgeCredentialTarget: args.acknowledgeCredentialTarget },
@@ -240,7 +273,7 @@ export async function createRoute(
  */
 export async function updateRoute(
   client: EdgeRouterClient,
-  args: {
+  args: GalleryInputFields & {
     path: string;
     type?: 'redirect' | 'proxy' | 'r2' | undefined;
     target?: string | undefined;
@@ -299,6 +332,13 @@ export async function updateRoute(
         previewImageKey: args.previewImageKey,
         previewVideoWidth: args.previewVideoWidth,
         previewVideoHeight: args.previewVideoHeight,
+        // The gallery fields, each forwarded by name like the preview ones
+        showInGallery: args.showInGallery,
+        galleryTitle: args.galleryTitle,
+        galleryDescription: args.galleryDescription,
+        galleryGroup: args.galleryGroup,
+        galleryKind: args.galleryKind,
+        galleryFeatured: args.galleryFeatured,
       },
       domain,
       { acknowledgeCredentialTarget: args.acknowledgeCredentialTarget },
@@ -329,10 +369,14 @@ export async function deleteRoute(
   const recoverInvalid = args.recover_invalid === true;
 
   try {
-    await client.deleteRoute(args.path, domain, recoverInvalid ? { recoverInvalid } : {});
+    const { galleryNote } = await client.deleteRoute(
+      args.path,
+      domain,
+      recoverInvalid ? { recoverInvalid } : {},
+    );
     return recoverInvalid
       ? `Unreadable route record ${storedText(args.path)} deleted from ${domain}.`
-      : `Route ${storedText(args.path)} deleted successfully from ${domain}.`;
+      : `Route ${storedText(args.path)} deleted successfully from ${domain}.${galleryNote ? `\n\nNote: ${storedText(galleryNote)}` : ''}`;
   } catch (error) {
     return `Error deleting route: ${errorText(error)}`;
   }

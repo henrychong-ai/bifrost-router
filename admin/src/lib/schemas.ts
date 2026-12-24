@@ -4,6 +4,7 @@ import {
   AuditLogSchema,
   type AuditSource,
   AuditSourceSchema,
+  galleryInputShape,
   InvalidRouteRowSchema,
   isRecord,
   PREVIEW_MODES,
@@ -125,6 +126,8 @@ export const CreateRouteSchema = z.object({
   previewImageKey: z.string().optional(),
   previewVideoWidth: z.number().optional(),
   previewVideoHeight: z.number().optional(),
+  // Link gallery: the Worker's own input shape
+  ...galleryInputShape,
 });
 export type CreateRouteInput = z.infer<typeof CreateRouteSchema>;
 

@@ -45,12 +45,13 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
 - **QR Codes** (v1.30.0; vCard 3.0 contact cards v1.42.0) — unified QR resource (URL / text / Wi-Fi / vCard 3.0 contact card with typed phones and an address) with optional route linking (re-point, never reprint), a preset registry for your own branding, live preview, SVG + PNG export, and authed-only image serving. Since v1.38.0 the editor links a code to an existing route or creates a new 302 redirect for it, and an edit sends only the fields you changed. A route or QR record stored in a shape that cannot be read is listed as "Unreadable record" with a Delete action, never served, and answers a coded 409 on any other read or write
 - **UTM Tracking** (v1.38.0) — the route dialog edits the five UTM tags of a redirect target, lowercased, with a live final-target preview; an untouched stored target is never rewritten (dashboard only: the API and MCP see an ordinary target URL)
 - **Link-Naming Advice** (v1.38.0) — the route and QR dialogs flag file extensions, dates and version words in a link's name, as advice that never blocks a save
-- **User Guide** (v1.30.0) — in-dashboard guide (11 task-first sections) with a first-visit welcome dialog, contextual ? help links, an MCP integration tab, and dated changelog
+- **User Guide** (v1.30.0) — in-dashboard guide (12 task-first sections) with a first-visit welcome dialog, contextual ? help links, an MCP integration tab, and dated changelog
 - **Operational Analytics** — domain-aware full URLs, redirect/proxy/service-page leaders, recent activity, period comparisons, and actionable traffic signals; Cloudflare Health Checks are excluded by default
 - **Wildcard Patterns** — Support for path patterns like `/blog/*`
 - **R2 Storage Management** — Browse, upload, download, rename, move, and delete R2 objects via API and dashboard
 - **Range & Conditional R2 Serving** (v1.33.0) — byte-range resume and media seeking (206 with absolute `Content-Range`, suffix ranges included; `If-Range` strict since v1.49.0: one strong ETag or the exact `Last-Modified`, else the whole file; a range past the end gets 416), cache revalidation (304), and precondition failures (412), served straight from R2 with a quoted `ETag` and `Last-Modified` on every response. A HEAD is answered from the file's stored details, without reading the file. File routes answer GET and HEAD only: OPTIONS gets `204` and any other method `405`, both with `Allow: GET, HEAD, OPTIONS`
 - **Link Previews for File Routes** (v1.48.0) — an `r2` route can carry a preview title, description, image and video size; WhatsApp, LinkedIn, Slack, iMessage and similar link-preview fetchers get an Open Graph card while people still get the file. Opt-in per route, and dormant until you configure it (see "Optional: Link previews for file routes")
+- **Link Galleries** — one public page at the root of a link domain that lists only the links you mark for it, in your own colours, with a switch per domain for the page and for search engines. Off, and possible on no domain until you name one (see "Optional: Link galleries")
 - **CDN Cache Purge** — Purge Cloudflare edge cache globally for R2 objects via Zone Cache Purge API, automatically on every route and object mutation as well as on demand
 - **Route Domain Transfer** — Move routes between domains preserving configuration and audit trail
 - **R2 Backup System** — Automated daily KV route backups with health monitoring and optional Slack failure alerts (D1 covered by Time Travel)
@@ -233,6 +234,7 @@ wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0010_external_au
 wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0011_unified_traffic_events.sql
 wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0012_feedback_priority_scale.sql
 wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0013_qr_recent.sql
+wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0014_link_galleries.sql
 
 # For local dev, use --local instead of --remote
 ```
@@ -243,6 +245,13 @@ wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0013_qr_recent.s
 > is the one used, and only `--preview` selects the preview database. And
 > `wrangler deploy` lists the preview database's id beside the `DB` binding, yet
 > it deploys the Worker with `database_id`.
+
+> **Upgrading an existing deployment to the release with link galleries?**
+> Apply `0014` to each environment **before** deploying that Worker there
+> (`pnpm run db:migrate:v14:prod` for production, `pnpm run db:migrate:v14:dev`
+> for the `dev` environment's own database, or the `0014` line above). It adds
+> two empty tables and switches nothing on; a second apply changes nothing, and
+> an older Worker ignores them.
 
 > **Upgrading an existing deployment to v1.41.0?** Apply `0013` to each
 > environment **before** deploying the v1.41.0 Worker there
@@ -574,6 +583,28 @@ A test (`shared/src/link-preview.test.ts`) fails until every supported domain is
 
 **Limits.** The fetcher's user agent can be spoofed; the document only repeats what you wrote for the card, or for an automatic one the link's own address. Cloudflare edge rules in front of the Worker apply to fetchers as to anyone. Platforms cache cards on their side: after changing a card, use the platform's own refresh tool where it has one.
 
+### Optional: Link galleries
+
+A gallery is one public page at the root of a link domain. It lists only the links you mark for it, never what a link opens. It is off, and possible on no domain, until you do these steps:
+
+1. **Apply migration `0014`** (Step 5), before the Worker.
+2. **Name the domain and its look** in `GALLERY_SITES`, `shared/src/gallery-config.ts`. Copy the neutral example and change what you like (colours, typeface, picture, footer links):
+
+   ```typescript
+   'links.example.com': {
+     ...EXAMPLE_GALLERY_SITE,
+     name: 'Example Ltd',
+     website: { label: 'example.com', url: 'https://example.com/' },
+   },
+   ```
+
+   Only a link domain: a bare domain, a domain with a website behind a service binding, and the Admin API's host never have one, and `pnpm test` says which entry is wrong. The `website` is another host, where visitors go while the page is empty.
+3. **Rebuild `shared`, and redeploy the Worker and the dashboard** (and the stdio MCP server, if you use it). `*/30 * * * *` must stay in the crons of `wrangler.toml`: it puts right what a failed write left behind.
+4. **Mark links.** Open a link of that domain on the Routes page, switch on "Show in the link gallery" and give it a public title. Over the API: `showInGallery`, `galleryTitle`, and optionally `galleryDescription`, `galleryGroup`, `galleryKind` and `galleryFeatured`.
+5. **Look first, then switch on.** The Link Gallery page has a preview of what visitors would get, and two switches: the page itself, and search engines. An enabled link at `/` wins over the gallery.
+
+**Everything on the page is public.** Links to the Admin API or a private network, wildcards, and links whose target looks like it carries a credential are refused. A link you unmark, disable or delete is gone at the next load; if a note says that the list could not be updated, it is gone after about a minute. The page has no script, and as shipped asks no other host for anything. How it works: [docs/link-galleries.md](docs/link-galleries.md).
+
 ## Usage
 
 ### Add a Redirect
@@ -665,6 +696,9 @@ than sent). The admin API allows no CORS origin.
 | `GET` | `/api/routes/by-target` | Find routes that use an R2 object (`?bucket=&target=`, both required; `bucket` a storage bucket): each with `usage: file` (it serves the object) or `usage: preview-image`, and `previewImage: true` on every route that shows it as its link-preview image (v1.48.0). `unreadable` counts the stored routes that could not be read and may use it too |
 | `GET` | `/api/changelog` | The engineering changelog as Markdown (`text/markdown`, `private, max-age=300`) |
 | `POST` | `/api/routes/seed` | Bulk import routes |
+| `GET` | `/api/gallery` | The link galleries: switches, listed links, how many are left out (`?domain=` for one) |
+| `GET` | `/api/gallery/preview?domain=` | The page a visitor would get, as text in JSON |
+| `PUT` | `/api/gallery/settings?domain=` | Change a gallery's switches: `enabled`, `indexable` |
 | `GET` | `/api/analytics/summary` | Domain-aware operational overview (`?domain=&days=&country=&search=&includeMonitoring=`) |
 | `GET` | `/api/analytics/clicks` | Click records (paginated) |
 | `GET` | `/api/analytics/views` | View records (paginated) |
@@ -769,6 +803,13 @@ development shadow stream enabled beyond short-lived testing.
   previewImageHeight?: number;  // read from the image, never accepted
   previewVideoWidth?: number;   // video files; null clears on update
   previewVideoHeight?: number;
+  // Link gallery (only on a domain named for it; see "Optional: Link galleries")
+  showInGallery?: boolean;      // listed on the public page (default: false)
+  galleryTitle?: string;        // public, up to 80 characters; needed while listed
+  galleryDescription?: string;  // public, one line, up to 160 characters
+  galleryGroup?: "forms" | "brochures" | "reports" | "other";
+  galleryKind?: "pdf" | "document" | "form" | "video" | "page";
+  galleryFeatured?: boolean;    // shown first
 }
 ```
 

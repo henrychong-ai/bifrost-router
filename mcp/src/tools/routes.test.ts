@@ -352,9 +352,87 @@ describe('Route tool handlers', () => {
     });
   });
 
+  describe('link gallery', () => {
+    const domain = 'links.example.com';
+    const gallery = {
+      showInGallery: true,
+      galleryTitle: 'Speaker pack',
+      galleryDescription: 'Biography and photos',
+      galleryGroup: 'brochures' as const,
+      galleryKind: 'pdf' as const,
+      galleryFeatured: true,
+    };
+
+    // The tools list the fields they forward one by one, so a missed one
+    // would be dropped silently
+    it('forwards and shows every gallery field, new and changed', async () => {
+      const answer = { ...mockRoute, ...gallery };
+      vi.mocked(mockClient.createRoute).mockResolvedValue(answer);
+      vi.mocked(mockClient.updateRoute).mockResolvedValue(answer);
+      const plain = {
+        path: '/pack',
+        type: 'redirect' as const,
+        target: 'https://example.com/',
+        domain,
+      };
+      const created = await createRoute(mockClient, { ...plain, ...gallery });
+      expect(mockClient.createRoute).toHaveBeenLastCalledWith(
+        expect.objectContaining(gallery),
+        domain,
+        expect.anything(),
+      );
+      expect(created).toContain(
+        [
+          'In Gallery: Yes',
+          'Gallery Title: Speaker pack',
+          'Gallery Description: Biography and photos',
+          'Gallery Group: brochures',
+          'Gallery Kind: pdf',
+          'Gallery Featured: Yes',
+        ].join('\n'),
+      );
+      const off = {
+        ...gallery,
+        showInGallery: false,
+        galleryDescription: '',
+        galleryGroup: '' as const,
+      };
+      await updateRoute(mockClient, { path: '/pack', domain, ...off });
+      expect(mockClient.updateRoute).toHaveBeenLastCalledWith(
+        '/pack',
+        expect.objectContaining(off),
+        domain,
+        expect.anything(),
+      );
+    });
+
+    it('marks a listed route in the list, and says nothing of a route without the fields', async () => {
+      vi.mocked(mockClient.listRoutes).mockResolvedValue([{ ...mockRoute, ...gallery }, mockRoute]);
+      const lines = (await listRoutes(mockClient, { domain })).split('\n');
+      expect(lines.filter(line => line.includes('[in gallery: Speaker pack]'))).toHaveLength(1);
+      vi.mocked(mockClient.getRoute).mockResolvedValue(mockRoute);
+      const details = await getRoute(mockClient, { path: '/pack', domain });
+      expect(details).not.toContain('Gallery');
+    });
+
+    it('passes on that the gallery entry follows later', async () => {
+      const args = { path: '/github', domain };
+      vi.mocked(mockClient.deleteRoute).mockResolvedValue({ galleryNote: 'Follows later.' });
+      expect(await deleteRoute(mockClient, args)).toMatch(/deleted[^]*Note: Follows later\.$/);
+      vi.mocked(mockClient.toggleRoute).mockResolvedValue({
+        ...mockRoute,
+        enabled: false,
+        galleryNote: 'Follows later.',
+      });
+      expect(await toggleRoute(mockClient, { ...args, enabled: false })).toContain(
+        'Note: Follows later.',
+      );
+    });
+  });
+
   describe('deleteRoute', () => {
     it('returns success message', async () => {
-      vi.mocked(mockClient.deleteRoute).mockResolvedValue(undefined);
+      vi.mocked(mockClient.deleteRoute).mockResolvedValue({});
 
       const result = await deleteRoute(mockClient, {
         path: '/github',
@@ -378,7 +456,7 @@ describe('Route tool handlers', () => {
     });
 
     it('recovers an unreadable record by its exact key with recover_invalid (v1.38.0)', async () => {
-      vi.mocked(mockClient.deleteRoute).mockResolvedValue(undefined);
+      vi.mocked(mockClient.deleteRoute).mockResolvedValue({});
       const result = await deleteRoute(mockClient, {
         path: '/p?x',
         domain: 'links.example.com',
@@ -392,7 +470,7 @@ describe('Route tool handlers', () => {
 
     // The dispatcher parses the flag (`mcpBoolean`) before the handler runs
     it('takes the string forms of recover_invalid through the dispatcher', async () => {
-      vi.mocked(mockClient.deleteRoute).mockResolvedValue(undefined);
+      vi.mocked(mockClient.deleteRoute).mockResolvedValue({});
       for (const recover of ['true', 'yes']) {
         expect(
           await callTool(mockClient, 'delete_route', {
@@ -416,7 +494,7 @@ describe('Route tool handlers', () => {
     });
 
     it('an ordinary delete passes no recovery', async () => {
-      vi.mocked(mockClient.deleteRoute).mockResolvedValue(undefined);
+      vi.mocked(mockClient.deleteRoute).mockResolvedValue({});
       await deleteRoute(mockClient, {
         path: '/github',
         domain: 'links.example.com',

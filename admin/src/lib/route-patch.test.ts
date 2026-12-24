@@ -29,7 +29,7 @@ import {
   unappliedPatchFields,
   unsupportedPatchFields,
 } from './route-patch';
-import type { Route } from './schemas';
+import type { Route, UpdateRouteInput } from './schemas';
 
 const legacy: Route = {
   path: '/legacy',
@@ -462,5 +462,32 @@ describe('the choice of no card in the route form', () => {
     expect(unappliedPatchFields(patch, { ...link, previewMode: 'none' })).toEqual([]);
     expect(unappliedPatchFields(patch, link)).toEqual(['previewMode']);
     expect(unappliedPatchFields({ previewMode: '' }, link)).toEqual([]);
+  });
+});
+
+describe('unappliedPatchFields with gallery texts', () => {
+  const moved: Route = {
+    path: '/new',
+    type: 'redirect',
+    target: 'https://example.com/',
+    showInGallery: true,
+    galleryTitle: 'Speaker pack',
+  };
+
+  it('takes a text as the Worker stores it: one line, trimmed, an empty one as none', () => {
+    const patch: UpdateRouteInput = {
+      showInGallery: true,
+      galleryTitle: ' Speaker\npack ',
+      galleryDescription: ' ',
+      galleryGroup: '',
+    };
+    expect(unappliedPatchFields(patch, moved)).toEqual([]);
+  });
+
+  it('names a text that is missing from the answer', () => {
+    expect(unappliedPatchFields({ galleryTitle: 'Other' }, moved)).toEqual(['galleryTitle']);
+    expect(unappliedPatchFields({ galleryDescription: 'New' }, moved)).toEqual([
+      'galleryDescription',
+    ]);
   });
 });

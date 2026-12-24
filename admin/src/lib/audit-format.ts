@@ -41,6 +41,7 @@ export const ACTION_COLORS: Record<AuditAction, string> = {
   qr_create: 'bg-blue-100 text-blue-800 border-blue-200',
   qr_update: 'bg-blue-100 text-blue-800 border-blue-200',
   qr_delete: 'bg-red-100 text-red-800 border-red-200',
+  gallery_settings_update: 'bg-blue-100 text-blue-800 border-blue-200',
 };
 
 /** The badge colour of an action or a source this dashboard does not know. */

@@ -21,6 +21,7 @@ const DashboardPage = lazyPage(async () => (await import('@/pages/dashboard')).D
 const RoutesPage = lazyPage(async () => (await import('@/pages/routes')).RoutesPage);
 const StoragePage = lazyPage(async () => (await import('@/pages/storage')).StoragePage);
 const QrCodesPage = lazyPage(async () => (await import('@/pages/qr-codes')).QrCodesPage);
+const GalleryPage = lazyPage(async () => (await import('@/pages/gallery')).GalleryPage);
 const RedirectsPage = lazyPage(async () => (await import('@/pages/redirects')).RedirectsPage);
 const ViewsPage = lazyPage(async () => (await import('@/pages/views')).ViewsPage);
 const DownloadsPage = lazyPage(async () => (await import('@/pages/downloads')).DownloadsPage);
@@ -59,6 +60,7 @@ function App() {
                     <Route path="/routes" element={<RoutesPage />} />
                     <Route path="/storage" element={<StoragePage />} />
                     <Route path="/qr-codes" element={<QrCodesPage />} />
+                    <Route path="/gallery" element={<GalleryPage />} />
                     <Route path="/analytics/redirects" element={<RedirectsPage />} />
                     <Route path="/analytics/views" element={<ViewsPage />} />
                     <Route path="/analytics/downloads" element={<DownloadsPage />} />

@@ -1,5 +1,6 @@
 import {
   canonicalJson,
+  clearGalleryFields,
   type InvalidRouteRow,
   isPreviewImageBucket,
   MAX_CACHE_CONTROL_LENGTH,
@@ -17,6 +18,7 @@ import { CodedHTTPException } from '../utils/coded-http-exception';
 import { KVDeleteError, KVReadError, KVWriteError } from '../utils/kv-errors';
 import { kvListingPage, nextCursor } from '../utils/list-cursor';
 import { normalizePath } from './lookup';
+import { applyGalleryPatch, normalizeNewGallery } from './route-gallery';
 import {
   applyPreviewPatch,
   normalizeNewPreview,
@@ -183,9 +185,9 @@ export type NewRouteRecord = CreateRouteInput & Partial<PreviewImageSize>;
 /** A new route record as createRoute stores it. */
 function buildNewRoute(input: NewRouteRecord, normalizedPath: string, now: number): KVRouteConfig {
   return {
-    // Link-preview fields (v1.48.0): sanitised, empty values dropped, the
-    // image size kept only beside an image
-    ...normalizeNewPreview(input),
+    // Link-preview (v1.48.0) and gallery fields: sanitised, empty values
+    // dropped, the image size kept only beside an image
+    ...normalizeNewGallery(normalizeNewPreview(input)),
     path: normalizedPath,
     preserveQuery: input.preserveQuery ?? true,
     enabled: input.enabled ?? true,
@@ -482,11 +484,12 @@ export function mergeRoutePatch(
 /**
  * A stored route with a patch's fields applied, path and timestamps
  * unchanged (v1.48.0): the one definition the update and migrate handlers
- * check the preview rules on, and {@link mergeRoutePatch} writes. The patch's
- * fields replace the stored ones; every field it leaves out (or carries as
- * `undefined`) keeps its stored value. Preview fields:
+ * check the preview and gallery rules on, and {@link mergeRoutePatch} writes.
+ * The patch's fields replace the stored ones; every field it leaves out (or
+ * carries as `undefined`) keeps its stored value. Preview fields:
  * {@link applyPreviewPatch} (sanitised; an empty title clears them all, an
- * empty image bucket or key the whole image, `null` a video size).
+ * empty image bucket or key the whole image, `null` a video size); gallery
+ * fields: {@link applyGalleryPatch}.
  */
 export function applyRoutePatch(existing: KVRouteConfig, patch: RoutePatch): KVRouteConfig {
   const updated = {
@@ -499,8 +502,16 @@ export function applyRoutePatch(existing: KVRouteConfig, patch: RoutePatch): KVR
     target: patch.target ?? existing.target,
   } as KVRouteConfig;
   applyPreviewPatch(updated, patch);
+  applyGalleryPatch(updated, patch);
   return updated;
 }
+
+/**
+ * Run right before the first KV write of an update, a move or a transfer,
+ * after every check that can still refuse it: a link leaves its gallery page
+ * there, so a refused write leaves the page as it is.
+ */
+export type BeforeWrite = () => Promise<void>;
 
 /**
  * Update an existing route
@@ -515,7 +526,8 @@ export function applyRoutePatch(existing: KVRouteConfig, patch: RoutePatch): KVR
  * served from the same edge cache as the first, so a concurrent change is
  * seen only when it has reached this location; one that lands after this
  * read is not seen at all. Without `checked`, the patch merges into whatever
- * is stored.
+ * is stored. `beforeWrite` ({@link BeforeWrite}) runs once nothing but the
+ * write is left.
  */
 export async function updateRoute(
   kv: KVNamespace,
@@ -523,6 +535,7 @@ export async function updateRoute(
   path: string,
   updates: RoutePatch,
   checked?: KVRouteConfig,
+  beforeWrite?: BeforeWrite,
 ): Promise<KVRouteConfig | null> {
   const normalizedPath = normalizePath(path);
   const key = routeKey(domain, normalizedPath);
@@ -544,6 +557,7 @@ export async function updateRoute(
     ([field, value]) => field === 'enabled' || field === 'path' || value === undefined,
   );
   const serialized = serializeStoredRoute(key, updated, { checkSize: !onlyEnabled });
+  await beforeWrite?.();
 
   try {
     await kv.put(key, serialized);
@@ -557,17 +571,20 @@ export async function updateRoute(
  * Delete a route, also one whose stored record cannot be read (v1.38.0):
  * deleting it is how an operator recovers it. Answers the state it found, read
  * once: `missing` (nothing deleted), or the `ok` record or `invalid` state it
- * deleted, for the caller's audit row and cache purge. Throws KVReadError or
- * KVDeleteError on a KV failure.
+ * deleted, for the caller's audit row and cache purge. `beforeDelete` runs with
+ * that state right before the delete, when there is something to delete. Throws
+ * KVReadError or KVDeleteError on a KV failure.
  */
 export async function deleteRoute(
   kv: KVNamespace,
   domain: string,
   path: string,
+  beforeDelete?: (stored: BoundaryRead<KVRouteConfig>) => Promise<void>,
 ): Promise<BoundaryRead<KVRouteConfig>> {
   const key = routeKey(domain, normalizePath(path));
   const state = await readStateOrThrow(kv, key);
   if (state.status === 'missing') return state;
+  await beforeDelete?.(state);
 
   try {
     await kv.delete(key);
@@ -784,11 +801,12 @@ async function confirmSource(
  * {@link confirmSource}), and `patch` an update applied to the moved record
  * with {@link mergeRoutePatch}, written ONCE at the new key (KV takes one
  * write per key per second, so a move followed by an update of the same key
- * could lose the update).
+ * could lose the update). `beforeWrite`: {@link BeforeWrite}.
  */
 export interface MigrateOptions {
   source?: KVRouteConfig | undefined;
   patch?: RoutePatch | undefined;
+  beforeWrite?: BeforeWrite | undefined;
 }
 
 /**
@@ -825,7 +843,7 @@ export async function migrateRoute(
   domain: string,
   oldPath: string,
   newPath: string,
-  { source, patch }: MigrateOptions = {},
+  { source, patch, beforeWrite }: MigrateOptions = {},
 ): Promise<KVRouteConfig | null> {
   const normalizedOldPath = normalizePath(oldPath);
   const normalizedNewPath = normalizePath(newPath);
@@ -858,6 +876,7 @@ export async function migrateRoute(
   // anything is written
   const migratedRoute = mergeRoutePatch(existing, patch ?? {}, normalizedNewPath);
   const serialized = serializeStoredRoute(newKey, migratedRoute);
+  await beforeWrite?.();
 
   try {
     // Write to new key first
@@ -885,7 +904,8 @@ export async function migrateRoute(
  * Preserves all route configuration and original createdAt timestamp.
  * Non-atomic: writes to new domain first, then deletes from old domain.
  * `source` is the record the caller checked, confirmed as for a migrate
- * ({@link confirmSource}); null when it has gone.
+ * ({@link confirmSource}); null when it has gone. The gallery fields stay
+ * behind: they were written for the page of the domain the route leaves.
  */
 export async function transferRoute(
   kv: KVNamespace,
@@ -893,6 +913,7 @@ export async function transferRoute(
   toDomain: string,
   path: string,
   source?: KVRouteConfig,
+  beforeWrite?: BeforeWrite,
 ): Promise<KVRouteConfig | null> {
   const normalizedPath = normalizePath(path);
 
@@ -921,7 +942,9 @@ export async function transferRoute(
     createdAt: existing.createdAt,
     updatedAt: Date.now(),
   };
+  clearGalleryFields(transferredRoute);
   const serialized = serializeStoredRoute(newKey, transferredRoute);
+  await beforeWrite?.();
 
   try {
     await kv.put(newKey, serialized);

@@ -304,7 +304,7 @@ Update **all 8 locations** — missing any one causes silent failures (routes re
 | 7 | `shared/src/link-preview.ts` | `PREVIEW_SITE_NAMES` and `PREVIEW_DEFAULT_IMAGES`: classify the domain in both (`null` for no site name, no default image; v1.48.0) |
 | 8 | `admin/src/lib/preview-image.ts` | `PREVIEW_BRAND_BACKGROUNDS`: the letterbox colour of an image the dashboard makes for the domain (`null` for white; v1.49.0) |
 
-A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts that copies 1-4 stay in sync — CI will fail if they drift. `shared/src/link-preview.test.ts` fails until the domain is in both link-preview maps (row 7), and `admin/src/lib/preview-image.test.ts` until it is in the background map (row 8).
+A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts that copies 1-4 stay in sync — CI will fail if they drift. A link gallery is optional and not in this table (`GALLERY_SITES`, see [Link galleries](#link-galleries-off-by-default)). `shared/src/link-preview.test.ts` fails until the domain is in both link-preview maps (row 7), and `admin/src/lib/preview-image.test.ts` until it is in the background map (row 8).
 
 ## Route Types
 
@@ -340,6 +340,13 @@ interface KVRouteConfig {
   previewImageHeight?: number;
   previewVideoWidth?: number;  // MP4/WebM playback size; null clears on update
   previewVideoHeight?: number;
+  // Link gallery (docs/link-galleries.md; only on a domain in GALLERY_SITES):
+  showInGallery?: boolean;     // listed on the public page at the domain's root
+  galleryTitle?: string;       // ≤ 80, public; required while listed
+  galleryDescription?: string; // ≤ 160, public, one line
+  galleryGroup?: string;       // forms, brochures, reports, other; '' clears it
+  galleryKind?: string;        // pdf, document, form, video, page; '' clears it
+  galleryFeatured?: boolean;   // shown first, as "Start here"
 }
 ```
 
@@ -363,6 +370,7 @@ interface KVRouteConfig {
 | `GET /api/routes/by-target` | Find routes that use an R2 object (`?bucket=&target=`, both required, `bucket` a storage bucket or 400): serving it (`usage: 'file'`) or showing it as their link-preview image (`usage: 'preview-image'`), `previewImage: true` on every route showing it as its image (also one that serves it), each named by its KV key's domain and path (v1.48.0). `unreadable` counts the stored routes that could not be read, any of which may use the object too: Storage's file dialog and Delete say so |
 | `GET /api/metadata/og?url=` | Open Graph preview of a URL: every hop passes the shared outbound host policy (`src/utils/host-policy.ts`), 1 MB body cap, at most 5 redirects (the cap is checked before the `Location` is read), all within one 5 s deadline for the whole preview (v1.40.0; each hop used to get its own 5 s, so five slow redirects took about 30 s); every unread body is cancelled, and a cancel that rejects never replaces the result. `og:image` and `og:url` must be http(s) on a host the policy allows. Meta tags and the title are parsed in one linear pass that reads every tag with HTML's attribute tokenizer states (a quote opens a value only after `=`; tag names end only at ASCII whitespace, `/` or `>`); a tag over 16 KiB is skipped whole to its real end. Comments are skipped as HTML ends them (`<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`, or at the end of input), `script` (with its escaped states), `style`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` are raw text and `title` and `textarea` RCDATA, so no meta tag inside them or inside another tag's attribute is read. A `<title>` that is never closed gives no title, and an end tag at the very end of the input (no `>` or delimiter after the name) is text, as in HTML. A `<!DOCTYPE …>` ends at its first `>`, a quoted public or system identifier included, as in every HTML DOCTYPE state (checked against parse5). A hop on a supported domain or the admin host is resolved in process, never fetched (see [Own-domain link previews](#own-domain-link-previews-v1372)). A failure answers a fixed message per class, never an error's own text (`describeOpenGraphFailure`, v1.38.0): 403 `URL blocked for security reasons` with `Invalid URL format`, `Blocked scheme`, `Blocked hostname`, `Blocked private IP address` or `Blocked IPv6 address`; 413 `Response too large`; 502 `Failed to fetch URL` with `Too many redirects (max 5)`, `HTTP <status>`, `The page did not answer in time` or `The page could not be fetched` |
 | `GET /api/changelog` | The engineering changelog as Markdown (authenticated) |
+| `GET /api/gallery`, `GET /api/gallery/preview?domain=`, `PUT /api/gallery/settings?domain=` | Link galleries: switches and listed links; the page as a visitor would get it; the two switches (see [Link galleries](#link-galleries-off-by-default)) |
 | `GET /api/analytics/*` | Analytics endpoints |
 | `GET /api/storage/buckets` | List R2 buckets |
 | `GET /api/storage/:bucket/objects` | List objects. Without `offset`, cursor mode (MCP `list_objects`, the shared client): no `meta`. With `offset`, offset mode (the Storage tab): the folder is read in ONE R2 call of at most `STORAGE_LIST_MATERIALISE_CAP` (1,000, `@bifrost/shared`) direct entries and the answer adds `meta` (`total`, `count`, `offset`, `limit`, `hasMore`, `totalIsExact`) and `capped`. A larger folder answers `capped: true` and `meta.totalIsExact: false`: `total` is a floor and paging stops at the cap, so the Storage tab shows "More beyond the first 1,000" with a **Narrow prefix** button. The dashboard client declares `totalIsExact` in its Zod schema too, or it would be stripped |
@@ -745,6 +753,19 @@ domain's default image. Nothing is stored.
   stored; the live card says that it is automatic and which apps get the file.
 - Tests: `shared/src/automatic-{title,card}.test.ts` (the second checks the
   configured domains), `test/handlers/r2-automatic-card.test.ts`.
+
+## Link galleries (off by default)
+
+One public page at the root of a link domain, listing only the links somebody marked. Full description: [docs/link-galleries.md](docs/link-galleries.md); steps for an operator: README, "Optional: Link galleries". What to keep when you change it:
+
+- **`GALLERY_SITES` (`shared/src/gallery-config.ts`) is the one list and the one configuration object,** shipped empty: a domain, and its name, colours, typeface, picture and links. Never ship an entry, a picture, a font file or an address of another host. Each domain also has its own switches in D1 (`enabled`, `indexable`); no row means off.
+- **Never on a website's own domain.** `gallerySiteProblem` drops a wrong entry everywhere; `src/gallery/domains.ts` adds the service bindings and the Admin API's host; and `serveGallery` is called after the service binding. Keep all three.
+- **Only `listableEntry` (`src/gallery/store.ts`) decides whether a link is shown,** on every save, when the page is made (`checkedContent` holds each entry against its stored link) and in the comparison. A new reason to hide a link goes into `galleryBlock` (shared) or `workerBlock` (needs the Worker), never into one caller.
+- **A route never depends on the gallery.** No write fails, waits more than three seconds, or loses its audit row or purge because of the list. The answer says `galleryNote` when the page follows later.
+- **Order of writes:** a removal takes the row off first, through the `BeforeWrite` hook of `src/kv/routes.ts`, after every check; a listing writes the route first. A new writer of routes needs `beforeRouteWrite` and `settleGallery`.
+- **The page is `no-store`, without a script,** and its policy names only hosts the operator configured. No outside statistics.
+- `clearGalleryFields` runs on a transfer: the texts were written for another page.
+- Migration `drizzle/0014_link_galleries.sql` goes before the Worker. Before it, nothing is served and nothing breaks (`isBeforeMigration`).
 
 ## Preview image maker (v1.49.0, dashboard only)
 
@@ -1690,6 +1711,10 @@ If the domain is missing from this list, the binding was never created.
 | `scripts/check-dashboard-gzip.mjs` | Dashboard size gate: start-up and on-demand ceilings, pdf.js data contract |
 | `src/utils/media-address.ts`, `src/middleware/media-address.ts` | Signed media addresses: the token, and the check of a request carrying one (v1.49.0) |
 | `src/utils/byte-range.ts` | One `Range: bytes=` read against an object's size, for file routes and the storage download |
+| `shared/src/gallery-config.ts` | Link galleries: the domains and how each page looks (operator configuration, shipped empty) |
+| `shared/src/gallery.ts` | Link galleries: limits, texts, and whether a link may be listed |
+| `src/gallery/` | The public page, its list in D1, the check at the page and the half-hourly comparison |
+| `src/routes/gallery.ts`, `src/routes/route-gallery.ts` | The gallery endpoints; the gallery's part in a route write |
 | `scripts/upload-api-shield.mjs` | Auto-upload schema to API Shield (called by CI/CD) |
 
 ## MCP Server
@@ -1826,7 +1851,7 @@ Unified QR resource with optional route linking. Feature files: `shared/src/qr.t
 
 ## User Guide + Resources (v1.30.0)
 
-In-dashboard guide at `/guide` (lazy-loaded, 11 sections + first-visit welcome dialog), MCP tab at `/integrations/mcp` (stdio install + live tool catalog), sidebar Resources group (User Guide → MCP → Changelog — order pinned by `guide-coverage.test.ts`, which also fails CI when a sidebar page ships without guide coverage; items in `layout/nav-items.ts`). Changelog headers carry release dates rendered on the Changelog page. **Release step: update the User Guide when a release adds/changes user-facing behaviour.**
+In-dashboard guide at `/guide` (lazy-loaded, 12 sections + first-visit welcome dialog), MCP tab at `/integrations/mcp` (stdio install + live tool catalog), sidebar Resources group (User Guide → MCP → Changelog — order pinned by `guide-coverage.test.ts`, which also fails CI when a sidebar page ships without guide coverage; items in `layout/nav-items.ts`). Changelog headers carry release dates rendered on the Changelog page. **Release step: update the User Guide when a release adds/changes user-facing behaviour.**
 
 ## Backup System
 
@@ -1870,7 +1895,7 @@ D1 analytics are **not** backed up to R2. Cloudflare D1 Time Travel provides aut
 
 **Database:** `bifrost-analytics` (`your-d1-database-id`)
 **Region:** the location you choose when you create the database
-**Tables:** `link_clicks`, `page_views`, `file_downloads`, `proxy_requests`, `audit_logs`, and (v1.41.0) `qr_recent`, a two-minute working set of recent QR creates that Time Travel need not restore (an empty table only delays a new code's listing until KV catches up)
+**Tables:** `link_clicks`, `page_views`, `file_downloads`, `proxy_requests`, `audit_logs`, `gallery_links` and `gallery_settings` (the [link galleries](#link-galleries-off-by-default); the first is derived from the routes and rebuilt by the half-hourly comparison), and (v1.41.0) `qr_recent`, a two-minute working set of recent QR creates that Time Travel need not restore (an empty table only delays a new code's listing until KV catches up)
 
 ### Database migrations (v1.41.0)
 

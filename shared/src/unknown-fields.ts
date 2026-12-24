@@ -20,6 +20,7 @@ export const ROUTE_FIELDS_SET_BY_SERVER = [
   'updatedAt',
   'previewImageWidth',
   'previewImageHeight',
+  'galleryNote',
 ] as const;
 
 /** How many names a refusal lists, and how long each may be. */

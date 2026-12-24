@@ -85,6 +85,7 @@
 import { z } from 'zod';
 import { isRecord } from '../utils/boundary';
 import { errorName } from '../utils/error-name';
+import { isMissingTable } from '../utils/missing-table';
 
 /** How long a created code is merged into listings: past KV's listing lag, with room. */
 export const QR_RECENT_WINDOW_MS = 120_000;
@@ -150,21 +151,6 @@ function succeeded(result: unknown): boolean {
   return isRecord(result) && result['success'] === true;
 }
 
-/**
- * Whether a D1 failure is the `qr_recent` table missing (migration 0013 not
- * applied). The message is matched, never logged; the word boundary keeps a
- * table whose name merely starts with `qr_recent` out. The cause chain is
- * followed a few levels, since D1 can wrap the SQLite error.
- */
-function isMissingTable(error: unknown): boolean {
-  let current: unknown = error;
-  for (let depth = 0; depth < 3 && current instanceof Error; depth += 1) {
-    if (/\bno such table: qr_recent\b/.test(current.message)) return true;
-    current = current.cause;
-  }
-  return false;
-}
-
 /** The earliest `noted_at` the window (and its skew margin) still reads at `now`. */
 function windowStart(now: number): number {
   return now - QR_RECENT_WINDOW_MS - QR_RECENT_SKEW_MARGIN_MS;
@@ -211,7 +197,7 @@ async function writeAndPrune(
     count = batched.length;
     results = await db.batch([...batched, pruneExpired(db, domain, now)]);
   } catch (error) {
-    if (isMissingTable(error)) {
+    if (isMissingTable(error, ['qr_recent'])) {
       console.warn(`[QR] Recent ${kind} not recorded: table qr_recent is missing`);
       return;
     }
@@ -373,7 +359,7 @@ export async function recentQrs(
       .all();
     rows = read.results;
   } catch (error) {
-    if (!isMissingTable(error)) {
+    if (!isMissingTable(error, ['qr_recent'])) {
       console.warn(`[QR] Recent creates could not be read: ${errorName(error)}`);
     } else if (!missingTableReadLogged) {
       missingTableReadLogged = true;

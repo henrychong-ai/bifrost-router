@@ -15,8 +15,8 @@ info:
 
     A route or QR code that this API wrote can be read and sent back whole, as
     long as it meets the current rules. The fields the server sets are ignored:
-    `createdAt` and `updatedAt`, for a route `previewImageWidth` and
-    `previewImageHeight`, and for a QR code `createdBy`. `domain`, and on an
+    `createdAt` and `updatedAt`, for a route `previewImageWidth`,
+    `previewImageHeight` and `galleryNote`, and for a QR code `createdBy`. `domain`, and on an
     update `path` or `id`, are accepted when they name the very record. A record
     written straight to KV may hold an extra field or a `null`, and an older
     contact card a website that is refused now (such as `ftp://`); those are
@@ -188,7 +188,9 @@ paths:
           description: >-
             Deleted, also a route whose stored record cannot be read (its public
             URL is purged, as stored and percent-encoded for a recovery, and its
-            audit row names its key with `state: invalid`)
+            audit row names its key with `state: invalid`). `data.galleryNote`
+            is there only when the link's entry on its gallery page could not be
+            taken off at the same moment
         '400':
           description: >-
             No path, an unsupported domain, an invalid `recover` value, or (an
@@ -1708,6 +1710,108 @@ paths:
         '409':
           $ref: '#/components/responses/QrRecordInvalid'
 
+  # Link galleries
+  /api/gallery:
+    get:
+      summary: List the link galleries
+      description: >-
+        One public page at the root of a link domain, on the domains the
+        operator names. Without a domain, every
+        gallery; with one that has no gallery, 400. Which links a page lists is
+        set on the links themselves (`showInGallery` on /api/routes).
+      tags: [Link galleries]
+      parameters:
+        - $ref: '#/components/parameters/DomainQuery'
+      responses:
+        '200':
+          description: The switches of each gallery and the links it shows
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      galleries:
+                        type: array
+                        items:
+                          $ref: '#/components/schemas/Gallery'
+        '400':
+          description: >-
+            No domain where one is needed, or one that has no gallery
+            (`{ success: false, error }`)
+
+  /api/gallery/preview:
+    get:
+      summary: Draw one gallery page
+      description: >-
+        The page a visitor of the domain would get, switched on or not. While
+        no link is marked it shows made-up ones, which the page says.
+      tags: [Link galleries]
+      parameters:
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      responses:
+        '200':
+          description: The page, as text in JSON
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    properties:
+                      domain:
+                        type: string
+                      html:
+                        type: string
+                        description: The whole page
+                      sample:
+                        type: boolean
+                        description: Nothing is marked yet, so the links are made up
+        '400':
+          description: >-
+            No domain where one is needed, or one that has no gallery
+            (`{ success: false, error }`)
+
+  /api/gallery/settings:
+    put:
+      summary: Change the switches of one gallery
+      description: >-
+        A switch left out keeps its value; an unknown one is refused. All are
+        off until they are switched on. Audited as `gallery_settings_update`.
+      tags: [Link galleries]
+      parameters:
+        - $ref: '#/components/parameters/DomainQueryWrite'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GallerySettings'
+      responses:
+        '200':
+          description: The switches as stored
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    $ref: '#/components/schemas/GallerySettings'
+        '400':
+          description: >-
+            No domain where one is needed, or one that has no gallery
+            (`{ success: false, error }`)
+        '413':
+          description: Request body over 1 KB (`PAYLOAD_TOO_LARGE`)
 
 components:
   securitySchemes:
@@ -1970,6 +2074,7 @@ components:
           - qr_create
           - qr_update
           - qr_delete
+          - gallery_settings_update
 
     SourceQuery:
       name: source
@@ -2158,6 +2263,37 @@ components:
         enabled:
           type: boolean
           default: true
+        showInGallery:
+          type: boolean
+          description: >-
+            Listed on the public gallery page at the root of its domain
+            (only a domain with a gallery has one). Needs galleryTitle. Refused
+            for a wildcard, the link at /, a target on the Admin API or a
+            private network, and one that looks like it carries a credential.
+        galleryTitle:
+          type: string
+          maxLength: 80
+          description: >-
+            Public title on the gallery page; an empty value clears it.
+        galleryDescription:
+          type: string
+          maxLength: 160
+          description: >-
+            Public one-line description; an empty value clears it.
+        galleryGroup:
+          type: string
+          enum: ['', forms, brochures, reports, other]
+          description: >-
+            Group on the page (other when absent); an empty value clears it.
+        galleryKind:
+          type: string
+          enum: ['', pdf, document, form, video, page]
+          description: >-
+            What the link opens (read from the file when absent); an empty value clears it.
+        galleryFeatured:
+          type: boolean
+          description: >-
+            Shown first, as "Start here"; of several, the one saved last.
         previewMode:
           type: string
           enum: ['', none]
@@ -2233,6 +2369,37 @@ components:
           description: R2 bucket for file serving (R2 only)
         enabled:
           type: boolean
+        showInGallery:
+          type: boolean
+          description: >-
+            Listed on the public gallery page at the root of its domain
+            (only a domain with a gallery has one). Needs galleryTitle. Refused
+            for a wildcard, the link at /, a target on the Admin API or a
+            private network, and one that looks like it carries a credential.
+        galleryTitle:
+          type: string
+          maxLength: 80
+          description: >-
+            Public title on the gallery page; an empty value clears it.
+        galleryDescription:
+          type: string
+          maxLength: 160
+          description: >-
+            Public one-line description; an empty value clears it.
+        galleryGroup:
+          type: string
+          enum: ['', forms, brochures, reports, other]
+          description: >-
+            Group on the page (other when absent); an empty value clears it.
+        galleryKind:
+          type: string
+          enum: ['', pdf, document, form, video, page]
+          description: >-
+            What the link opens (read from the file when absent); an empty value clears it.
+        galleryFeatured:
+          type: boolean
+          description: >-
+            Shown first, as "Start here"; of several, the one saved last.
         previewMode:
           type: string
           enum: ['', none]
@@ -2448,6 +2615,60 @@ components:
             False in an environment without the daily backup cron
             (development), where an empty bucket or an old backup is not a
             fault. Absent otherwise.
+    GallerySettings:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        enabled:
+          type: boolean
+          description: The page is served at the root of the domain
+        indexable:
+          type: boolean
+          description: Search engines may index the page
+
+    Gallery:
+      type: object
+      properties:
+        domain:
+          type: string
+        settings:
+          $ref: '#/components/schemas/GallerySettings'
+        rootLinkEnabled:
+          type: boolean
+          description: >-
+            A link at / that is enabled, or that cannot be read, answers the
+            root, so the page is not shown there
+        links:
+          type: array
+          description: The links the page shows, in its order
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              title:
+                type: string
+              description:
+                type: string
+                nullable: true
+              group:
+                type: string
+                enum: [forms, brochures, reports, other]
+              kind:
+                type: string
+                enum: [pdf, document, form, video, page]
+              featured:
+                type: boolean
+        omitted:
+          type: integer
+          description: Marked links left out because the page is full
+        pending:
+          type: integer
+          description: >-
+            Listed links held back because the stored link does not carry the
+            mark, or not yet
+
     RouteConfig:
       type: object
       properties:
@@ -2475,6 +2696,24 @@ components:
           type: string
         enabled:
           type: boolean
+        showInGallery:
+          type: boolean
+          description: Listed on its domain's gallery page, as stored
+        galleryTitle:
+          type: string
+        galleryDescription:
+          type: string
+        galleryGroup:
+          type: string
+        galleryKind:
+          type: string
+        galleryFeatured:
+          type: boolean
+        galleryNote:
+          type: string
+          description: >-
+            Only in the answer to a change: it is saved, and the
+            gallery page follows later or has no room.
         previewMode:
           type: string
           description: '`none`: no link-preview card'

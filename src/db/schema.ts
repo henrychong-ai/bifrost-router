@@ -581,3 +581,38 @@ export const qrRecent = sqliteTable(
     domainNoted: index('idx_qr_recent_domain_noted').on(table.domain, table.notedAt),
   }),
 );
+
+/**
+ * The links on (or taken off) a domain's gallery page (migration 0014). Derived from the routes in KV and holding public text only; a row
+ * with `listed` 0 is a tombstone that keeps the removal's `version`. The index
+ * its listed rows are read by is in the migration.
+ */
+export const galleryLinks = sqliteTable(
+  'gallery_links',
+  {
+    domain: text('domain').notNull(),
+    path: text('path').notNull(),
+    listed: integer('listed', { mode: 'boolean' }).notNull().default(false),
+    /** Marked, but the full page has no room for it yet: not listed. */
+    waiting: integer('waiting', { mode: 'boolean' }).notNull().default(false),
+    title: text('title').notNull().default(''),
+    description: text('description'),
+    /** One of GALLERY_GROUPS; read as text and checked when the page is drawn. */
+    linkGroup: text('link_group').notNull().default('other'),
+    /** One of GALLERY_KINDS; likewise. */
+    kind: text('kind').notNull().default('page'),
+    featured: integer('featured', { mode: 'boolean' }).notNull().default(false),
+    /** Unix milliseconds of the save this row reflects: the newer save wins. */
+    version: integer('version').notNull(),
+  },
+  table => [primaryKey({ columns: [table.domain, table.path] })],
+);
+
+/** The gallery switches of a domain; no row means everything is off. */
+export const gallerySettings = sqliteTable('gallery_settings', {
+  domain: text('domain').notNull().primaryKey(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(false),
+  indexable: integer('indexable', { mode: 'boolean' }).notNull().default(false),
+  updatedAt: integer('updated_at').notNull(),
+  updatedBy: text('updated_by'),
+});

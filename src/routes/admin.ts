@@ -1,7 +1,9 @@
 import {
   canonicalJson,
   ExistingRoutePathSchema,
+  GALLERY_ERRORS,
   type InvalidRouteRow,
+  isGalleryDomain,
   isWildcardRoutePath,
   NewRoutePathSchema,
   previewRuleError,
@@ -18,8 +20,18 @@ import { isDailyBackupScheduled } from '../backup/constants';
 import { checkBackupHealth } from '../backup/health';
 import type { AuditAction } from '../db/analytics';
 import { recordAuditLog } from '../db/analytics';
+import { logGalleryFailure } from '../gallery/log';
+import {
+  afterRouteWrite,
+  afterUnmarkedSeed,
+  beforeRouteWrite,
+  type GalleryStep,
+  galleryIsFull,
+  listableEntry,
+} from '../gallery/store';
 import { CHANGELOG_MARKDOWN } from '../generated/changelog-text';
 import { normalizePath } from '../kv/lookup';
+import { normalizeNewGallery, patchAppliesGalleryRules } from '../kv/route-gallery';
 import { normalizeNewPreview, patchAppliesPreviewRules } from '../kv/route-preview';
 import {
   applyRoutePatch,
@@ -64,6 +76,7 @@ import { servesAdminApi } from '../utils/admin-host';
 import { isRecord } from '../utils/boundary';
 import { purgeRouteUrl } from '../utils/cache';
 import { CodedHTTPException } from '../utils/coded-http-exception';
+import { credentialTargetParameters } from '../utils/credential-target';
 import { validateApiKey } from '../utils/crypto';
 import { errorName } from '../utils/error-name';
 import { adminKeyFromAuthorization } from '../utils/internal-headers';
@@ -77,10 +90,11 @@ import {
 } from '../utils/known-fields';
 import { ownHostResolver } from '../utils/og-own-host';
 import { describeOpenGraphFailure, parseOpenGraph } from '../utils/og-parser';
-import { findCredentialParams } from '../utils/unified-traffic';
+import { withinTime } from '../utils/time-limit';
 import { writeBodyLimit } from '../utils/write-body-limit';
 import { analyticsRoutes } from './analytics';
 import { feedbackRoutes } from './feedback';
+import { galleryRoutes } from './gallery';
 import { qrRoutes } from './qr';
 import {
   getActorInfo,
@@ -88,6 +102,7 @@ import {
   getDomainOrDefaultFromRequest,
   getRequiredDomainFromRequest,
 } from './request-context';
+import { galleryFullRefusal, galleryRefusal, settleGallery } from './route-gallery';
 import {
   isPreviewImageRefusal,
   patchTouchesPreviewImage,
@@ -210,40 +225,6 @@ interface CredentialTargetRefusal {
   details: { parameters: string[] };
 }
 
-/**
- * ⚠️ The WHATWG URL parser STRIPS tab, LF and CR from anywhere in a URL, so a
- * target whose query reads `to<TAB>ken=LIVE` scans clean and then SERVES
- * `?token=LIVE`. The schema now refuses control characters outright, but the
- * guard must not depend on that alone — a stored route predating this release,
- * or any future caller bypassing the schema, would slip through. So the scan
- * runs on the target with those three characters removed, and for a URL target
- * it ALSO scans what the parser actually produced, taking the union.
- */
-const URL_STRIPPED_CHARACTERS = /[\t\n\r]/g;
-
-export function credentialTargetParameters(route: {
-  type?: string | undefined;
-  target?: string | undefined;
-  enabled?: boolean | undefined;
-}): string[] {
-  if (route.enabled === false) return [];
-  if (route.type === 'r2') return [];
-  if (!route.target) return [];
-
-  const names = new Set(findCredentialParams(route.target.replace(URL_STRIPPED_CHARACTERS, '')));
-
-  // What the redirect/proxy handler will actually emit, as the parser sees it.
-  try {
-    const parsed = new URL(route.target);
-    for (const name of findCredentialParams(`${parsed.search}${parsed.hash}`)) names.add(name);
-  } catch {
-    // Not an absolute URL (a relative target, or an R2-shaped one on a
-    // mistyped type) — the raw scan above is the whole answer.
-  }
-
-  return [...names];
-}
-
 function credentialTargetRefusal(parameters: string[], subject: string): CredentialTargetRefusal {
   return {
     success: false,
@@ -275,16 +256,17 @@ interface SeedEntryRefusal {
 }
 
 /**
- * The link-preview refusals of the entries a seed was about to create
- * (v1.48.0): the preview rules, or a preview image that is missing, too large
- * or not a JPEG or PNG. Thrown from seedRoutes' check before any write; every
- * refused entry is listed against its path, and the handler answers 400 as
- * for any other entry that fails validation.
+ * The refusals of the entries a seed was about to create: the link-preview
+ * rules (v1.48.0), a preview image that is missing, too large or not a JPEG or
+ * PNG, the gallery rules, or a gallery with no room for them. Thrown from
+ * seedRoutes' check before any write; every refused entry is listed against its
+ * path, and the handler answers 400 as for any other entry that fails
+ * validation.
  */
-class SeedPreviewRefusal extends Error {
+class SeedEntriesRefusal extends Error {
   constructor(readonly details: SeedEntryRefusal[]) {
-    super('Some seeded routes have a link preview that is refused');
-    this.name = 'SeedPreviewRefusal';
+    super('Some seeded routes are refused');
+    this.name = 'SeedEntriesRefusal';
   }
 }
 
@@ -300,6 +282,9 @@ const seedEntryRefusal = (path: string, message: string): SeedEntryRefusal => ({
   path,
   issues: [{ code: 'custom', message, path: [] }],
 });
+
+/** Longest a seed waits for the gallery list, however many of its links are marked. */
+const SEED_LIST_LIMIT_MS = 10_000;
 
 /**
  * The raw request body's acknowledgement flag. Read from the RAW body on
@@ -647,11 +632,13 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
     );
   }
 
-  // Link-preview fields (v1.48.0) as they will be stored (sanitised, empty
-  // values dropped), so the rules below check the record that is written
-  const input = normalizeNewPreview(result.data);
-  const previewRefusal = previewRuleErrorAtStoredPath(input);
-  if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
+  // Link-preview fields (v1.48.0) and gallery fields as they will be stored
+  // (sanitised, empty values dropped), so the rules below check the record
+  // that is written
+  const input = normalizeNewGallery(normalizeNewPreview(result.data));
+  const ruleRefusal =
+    previewRuleErrorAtStoredPath(input) ?? galleryRefusal(c, domain, input.path, input);
+  if (ruleRefusal) return c.json({ success: false, error: ruleRefusal }, 400);
 
   // Credential-shaped target guard. After validation and before the existence
   // check: a refusal must not disclose whether the path is already taken.
@@ -659,6 +646,11 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
   if (credentialParams.length > 0 && !readCredentialAcknowledgement(body)) {
     return c.json(credentialTargetRefusal(credentialParams, 'This route target'), 400);
   }
+
+  // Before the existence check: it can wait seconds for a slow list, and nothing
+  // may lie between that check and the write that relies on it
+  const fullRefusal = await galleryFullRefusal(c, domain, null, input);
+  if (fullRefusal) return c.json({ success: false, error: fullRefusal }, 400);
 
   // Check if route already exists. A stored record that cannot be read is
   // present too: never overwritten, 409 ROUTE_RECORD_INVALID (v1.38.0)
@@ -710,11 +702,12 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
 
   // A create can land on a URL that previously 404'd or served a deleted route.
   purgeRouteUrlIfR2(c, route, domain, input.path);
+  const noted = await settleGallery(c, domain, route);
 
   return c.json(
     {
       success: true,
-      data: route,
+      data: { ...route, ...noted },
     },
     201,
   );
@@ -808,6 +801,11 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     const previewRefusal = previewRuleErrorAtStoredPath(effectiveRoute);
     if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
   }
+  // The gallery rules likewise: a stored mark never refuses an unrelated edit
+  if (patchAppliesGalleryRules(result.data, beforeRoute, effectiveRoute)) {
+    const refusal = galleryRefusal(c, domain, path, effectiveRoute);
+    if (refusal) return c.json({ success: false, error: refusal }, 400);
+  }
 
   // Credential-shaped target guard — on the EFFECTIVE post-update route, so a
   // patch that leaves a credential target in place, or a re-enable of a stored
@@ -833,6 +831,13 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     return c.json({ success: false, error: imageSize.error }, 400);
   }
 
+  const fullRefusal = await galleryFullRefusal(c, domain, beforeRoute, effectiveRoute);
+  if (fullRefusal) return c.json({ success: false, error: fullRefusal }, 400);
+
+  // A link this save takes off its gallery page leaves the page right before
+  // the write, so a refused save leaves the page as it is
+  const gallery: GalleryStep = { unlistLater: null };
+
   // The record checked above is the one written (v1.39.0): a route that has
   // changed since that read is refused with 409 ROUTE_SOURCE_CHANGED, never
   // merged, and one deleted since is 404, never recreated (best effort; see
@@ -843,6 +848,15 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     path,
     { ...result.data, ...imageSize },
     beforeRoute,
+    async () => {
+      gallery.unlistLater = await beforeRouteWrite(
+        c.env,
+        domain,
+        normalizePath(path),
+        beforeRoute,
+        effectiveRoute,
+      );
+    },
   );
 
   if (!route) {
@@ -896,9 +910,16 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   // the same URL. Both sides share one URL, so one purge covers either case.
   purgeRouteUrlIfR2(c, route.type === 'r2' ? route : beforeRoute, domain, path);
 
+  // A removal still outstanding has its own retry
+  const { unlistLater } = gallery;
+  const noted = await settleGallery(c, domain, unlistLater ? null : route, {
+    unlistLater,
+    wasListed: listableEntry(c.env, domain, route.path, beforeRoute) !== null,
+  });
+
   return c.json({
     success: true,
-    data: route,
+    data: { ...route, ...noted },
   });
 });
 
@@ -1005,8 +1026,18 @@ adminRoutes.delete(
 
     // One read: the state the delete found, for the audit row and the purge.
     // A record that cannot be read is deleted too, which is how it is recovered
-    // (v1.38.0)
-    const deleted = await deleteRoute(c.env.ROUTES, domain, path);
+    // (v1.38.0). Off the gallery page right before the route goes; when the list
+    // cannot be reached the route goes all the same, and its entry follows
+    const gallery: GalleryStep = { unlistLater: null };
+    const deleted = await deleteRoute(c.env.ROUTES, domain, path, async stored => {
+      gallery.unlistLater = await beforeRouteWrite(
+        c.env,
+        domain,
+        normalizedDeletePath,
+        stored.status === 'ok' ? stored.value : null,
+        null,
+      );
+    });
 
     if (deleted.status === 'missing') {
       throw new HTTPException(404, { message: `Route not found: ${path}` });
@@ -1040,10 +1071,13 @@ adminRoutes.delete(
     // URL that was not cached is harmless.
     if (deleted.status === 'ok') purgeRouteUrlIfR2(c, deleted.value, domain, path);
     else purgeRoutePublicUrl(c, domain, path);
+    const { unlistLater } = gallery;
+    const noted = await settleGallery(c, domain, null, { unlistLater });
 
     return c.json({
       success: true,
       message: `Route deleted: ${path}`,
+      ...(noted.galleryNote ? { data: noted } : {}),
     });
   },
 );
@@ -1126,6 +1160,9 @@ async function recoverInvalidRouteRecord(
     // executionCtx not available (e.g., in tests) - skip audit logging
   }
   purgeStoredPathUrl(c, domain, path);
+  // Its gallery entry, if there is one: the page has not shown it since the
+  // record became unreadable
+  await beforeRouteWrite(c.env, domain, path, null, null);
   return c.json({ success: true, message: `Unreadable route record deleted: ${path}` });
 }
 
@@ -1191,9 +1228,9 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     }
     const result = CreateRouteSchema.safeParse(route);
     if (result.success) {
-      // Link-preview fields as they will be stored (v1.48.0); the preview
-      // rules and images are checked on the entries seed will create only
-      validRoutes.push(normalizeNewPreview(result.data));
+      // Link-preview (v1.48.0) and gallery fields as they will be stored; their
+      // rules and the images are checked on the entries seed will create only
+      validRoutes.push(normalizeNewGallery(normalizeNewPreview(result.data)));
     } else {
       // A seed entry may be `null` or a primitive, which has no path to report.
       errors.push({
@@ -1240,17 +1277,25 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   // The checks on exactly the entries the seed will create (seedRoutes hands
   // them over after its existence reads, before any write), in order: the
   // link-preview rules (v1.48.0; a skipped entry never refuses the batch for
-  // its preview), the credential acknowledgement, then each preview image,
+  // its preview) and the gallery rules, room on the gallery page, the
+  // credential acknowledgement, then each preview image,
   // measured once per distinct bucket and key, in parallel, its size shared
   // by every route naming it. Every refused rule or image is listed against
   // the route naming it; nothing is written. The answer is the records to
   // write, each image's measured size added
   const checkWrites = async (toWrite: NewRouteRecord[]): Promise<NewRouteRecord[]> => {
     const ruleRefusals = toWrite.flatMap(route => {
-      const refusal = previewRuleErrorAtStoredPath(route);
+      const refusal =
+        previewRuleErrorAtStoredPath(route) ?? galleryRefusal(c, domain, route.path, route);
       return refusal ? [seedEntryRefusal(route.path, refusal)] : [];
     });
-    if (ruleRefusals.length > 0) throw new SeedPreviewRefusal(ruleRefusals);
+    if (ruleRefusals.length > 0) throw new SeedEntriesRefusal(ruleRefusals);
+    const marking = toWrite.filter(route => route.showInGallery === true);
+    if (await galleryIsFull(c.env, domain, marking.length)) {
+      throw new SeedEntriesRefusal(
+        marking.map(({ path }) => seedEntryRefusal(path, GALLERY_ERRORS.full)),
+      );
+    }
     checkCredentialTargets(toWrite);
 
     const distinct = new Map<string, NewRouteRecord>();
@@ -1275,7 +1320,7 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
       }
       return size ? { ...route, ...size } : route;
     });
-    if (imageRefusals.length > 0) throw new SeedPreviewRefusal(imageRefusals);
+    if (imageRefusals.length > 0) throw new SeedEntriesRefusal(imageRefusals);
     return prepared;
   };
 
@@ -1319,19 +1364,52 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     }
   };
 
+  // The created links that are marked for the gallery, read back as stored so
+  // that each row carries its route's own save time; an unmarked one takes off
+  // what a link before it left on the page. Never fails the seed, and one time
+  // limit covers all of it: what is not done by then, or cannot be read back,
+  // is left to the half-hourly comparison
+  const listSeeded = async (outcome: SeedResult): Promise<void> => {
+    if (!isGalleryDomain(domain)) return;
+    const unmarked = new Set(outcome.createdStoredPaths);
+    const marked = new Set<string>();
+    const seen = new Set<string>();
+    for (const route of validRoutes) {
+      // The first entry per stored path is the one written (seed's dedupe)
+      const path = normalizePath(route.path);
+      if (seen.has(path)) continue;
+      seen.add(path);
+      if (route.showInGallery === true && unmarked.delete(path)) marked.add(path);
+    }
+    try {
+      await withinTime(SEED_LIST_LIMIT_MS, async signal => {
+        await afterUnmarkedSeed(c.env, domain, unmarked);
+        for (const path of marked) {
+          if (signal.aborted) return;
+          const stored = await getRoute(c.env.ROUTES, domain, path).catch(() => null);
+          if (signal.aborted) return;
+          if (stored?.status === 'ok') await afterRouteWrite(c.env, domain, stored.value);
+        }
+      });
+    } catch (error) {
+      logGalleryFailure('gallery-seed-unfinished', domain, error);
+    }
+  };
+
   // A refusal before any write records nothing. A write that failed part-way
   // records what was written, then answers with the original error, as before
   const result = await seedRoutes(c.env.ROUTES, domain, validRoutes, checkWrites).catch(
-    (error: unknown) => {
-      if (error instanceof SeedCredentialRefusal || error instanceof SeedPreviewRefusal) {
+    async (error: unknown) => {
+      if (error instanceof SeedCredentialRefusal || error instanceof SeedEntriesRefusal) {
         return error;
       }
       if (!(error instanceof SeedWriteFailure)) throw error;
       recordSeed(error.partial, true);
+      await listSeeded(error.partial);
       throw error.error;
     },
   );
-  if (result instanceof SeedPreviewRefusal) {
+  if (result instanceof SeedEntriesRefusal) {
     return c.json(
       { success: false, error: 'Some routes failed validation', details: result.details },
       400,
@@ -1347,6 +1425,7 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     );
   }
   recordSeed(result, false);
+  await listSeeded(result);
 
   // The answer keeps its shape: the counts and the input paths written
   return c.json({
@@ -1482,6 +1561,10 @@ adminRoutes.post(
       const previewRefusal = previewRuleError(effectiveRoute);
       if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
     }
+    if (patch && patchAppliesGalleryRules(patch, source, effectiveRoute)) {
+      const refusal = galleryRefusal(c, domain, effectiveRoute.path, effectiveRoute);
+      if (refusal) return c.json({ success: false, error: refusal }, 400);
+    }
 
     let credentialParams: string[] = [];
     if (patch) {
@@ -1508,10 +1591,28 @@ adminRoutes.post(
         return c.json({ success: false, error: imageSize.error }, 400);
       }
       if (imageSize) patch = { ...patch, ...imageSize };
+      const fullRefusal = await galleryFullRefusal(c, domain, source, effectiveRoute);
+      if (fullRefusal) return c.json({ success: false, error: fullRefusal }, 400);
     }
 
+    // The old address leaves the gallery page right before the move, so a
+    // refused move leaves the page as it is
+    const gallery: GalleryStep = { unlistLater: null };
+
     try {
-      const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, { source, patch });
+      const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, {
+        source,
+        patch,
+        beforeWrite: async () => {
+          gallery.unlistLater = await beforeRouteWrite(
+            c.env,
+            domain,
+            normalizePath(oldPath),
+            source,
+            null,
+          );
+        },
+      });
 
       if (!route) {
         throw new HTTPException(404, { message: `Route not found: ${oldPath}` });
@@ -1550,10 +1651,12 @@ adminRoutes.post(
       // cached 404 or a previously-deleted route's body.
       purgeRouteUrlIfR2(c, route.type === 'r2' ? route : source, domain, oldPath);
       purgeRouteUrlIfR2(c, route, domain, newPath);
+      const { unlistLater } = gallery;
+      const noted = await settleGallery(c, domain, route, { unlistLater });
 
       return c.json({
         success: true,
-        data: route,
+        data: { ...route, ...noted },
         message: `Route migrated from ${oldPath} to ${newPath}`,
       });
     } catch (error) {
@@ -1779,6 +1882,11 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
     );
   }
 
+  // The link leaves its old domain's gallery page right before the move, and
+  // arrives without gallery fields (transferRoute), so the new domain's page
+  // lists it only when somebody marks it there
+  const gallery: GalleryStep = { unlistLater: null };
+
   try {
     const route = await transferRoute(
       c.env.ROUTES,
@@ -1786,6 +1894,15 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
       toDomain,
       path,
       existingForTransfer,
+      async () => {
+        gallery.unlistLater = await beforeRouteWrite(
+          c.env,
+          fromDomain,
+          normalizePath(path),
+          existingForTransfer,
+          null,
+        );
+      },
     );
 
     if (!route) {
@@ -1821,8 +1938,11 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
     // the destination URL may hold a cached 404 from before the transfer.
     purgeRouteUrlIfR2(c, route, fromDomain, path);
     purgeRouteUrlIfR2(c, route, toDomain, path);
+    // It arrives unmarked: nothing a link before it left there stays listed
+    const { unlistLater } = gallery;
+    const noted = await settleGallery(c, toDomain, route, { unlistLater });
 
-    return c.json({ success: true, data: route });
+    return c.json({ success: true, data: { ...route, ...noted } });
   } catch (error) {
     // As for a migrate. A write that failed is a 500, never a 400: the route
     // may already answer on both domains
@@ -2006,3 +2126,10 @@ adminRoutes.route('/feedback', feedbackRoutes);
  * Inherits domain restriction, CORS, and ADMIN_API_KEY auth from parent middleware
  */
 adminRoutes.route('/qr', qrRoutes);
+
+/**
+ * Link galleries: each gallery domain's switches, list and preview
+ * Mounted at /api/gallery/*
+ * Inherits domain restriction, CORS, and ADMIN_API_KEY auth from parent middleware
+ */
+adminRoutes.route('/gallery', galleryRoutes);

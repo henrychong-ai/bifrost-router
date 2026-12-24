@@ -5,6 +5,7 @@
  * Cloudflare-specific bindings for use in API clients such as the MCP server.
  */
 
+import type { GalleryGroup, GalleryKind, RouteGalleryFields } from './gallery.js';
 import type { PreviewMode, RoutePreviewFields } from './link-preview.js';
 
 // =============================================================================
@@ -179,7 +180,10 @@ export function isRedirectStatusCode(value: unknown): value is RedirectStatusCod
  * Route configuration as stored in KV and returned by API (v1.48.0: with the
  * optional link-preview fields)
  */
-export interface Route extends RoutePreviewFields {
+export interface Route extends RoutePreviewFields, RouteGalleryFields {
+  /** Only in the answer to a change: its gallery entry follows later. */
+  galleryNote?: string;
+
   /** Path pattern (e.g., "/github", "/blog/*") */
   path: string;
 
@@ -220,10 +224,20 @@ export interface Route extends RoutePreviewFields {
   updatedAt: number;
 }
 
+/** The gallery fields a write may send; '' clears a text. */
+export interface GalleryInputFields {
+  showInGallery?: boolean | undefined;
+  galleryTitle?: string | undefined;
+  galleryDescription?: string | undefined;
+  galleryGroup?: GalleryGroup | '' | undefined;
+  galleryKind?: GalleryKind | '' | undefined;
+  galleryFeatured?: boolean | undefined;
+}
+
 /**
  * Input for creating a new route
  */
-export interface CreateRouteInput {
+export interface CreateRouteInput extends GalleryInputFields {
   path: string;
   type: RouteType;
   target: string;
@@ -248,7 +262,7 @@ export interface CreateRouteInput {
 /**
  * Input for updating an existing route (path cannot be changed)
  */
-export interface UpdateRouteInput {
+export interface UpdateRouteInput extends GalleryInputFields {
   type?: RouteType | undefined;
   target?: string | undefined;
   statusCode?: RedirectStatusCode | undefined;

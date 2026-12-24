@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasLoneSurrogate, replaceLoneSurrogates } from './text-scan.js';
+import { hasLoneSurrogate, replaceLoneSurrogates, stripHiddenCharacters } from './text-scan.js';
 
 /** Every string over `alphabet` up to `maxLength` characters. */
 function* strings(alphabet: readonly string[], maxLength: number): Generator<string> {
@@ -69,5 +69,26 @@ describe('replaceLoneSurrogates (v1.42.1)', () => {
   it('returns well-formed text unchanged', () => {
     const text = 'BEGIN:VCARD \u0080 ࠀ 😀 \u{10ffff}';
     expect(replaceLoneSurrogates(text)).toBe(text);
+  });
+});
+
+describe('stripHiddenCharacters', () => {
+  it.each([
+    ['a zero-width space and a byte-order mark', 'a\u200bb\ufeff', 'ab'],
+    ['a text-direction control', 'abc\u202edef', 'abcdef'],
+    ['a soft hyphen and a combining joiner', 'a\u00adb\u034fc', 'abc'],
+    [
+      'a hidden tag, but not the tags of a flag',
+      'a\u{e0041}\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}',
+      'a\u{1f3f4}\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}',
+    ],
+    [
+      'a joiner at an edge, but not inside an emoji',
+      '\u200d\u{1f468}\u200d\u{1f469} \u200c',
+      '\u{1f468}\u200d\u{1f469} ',
+    ],
+    ['nothing of ordinary text', 'Café 香港 2026', 'Café 香港 2026'],
+  ])('takes %s away', (_label, value, expected) => {
+    expect(stripHiddenCharacters(value)).toBe(expected);
   });
 });

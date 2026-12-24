@@ -59,3 +59,30 @@ export function replaceLoneSurrogates(value: string): string {
  * them in another order.
  */
 export const hasBidiControl = (value: string): boolean => /\p{Bidi_Control}/u.test(value);
+
+/**
+ * Characters that show as nothing or as blank space, besides the
+ * joiners: C1 controls, soft hyphen, combining grapheme joiner, Hangul and
+ * Braille fillers, Mongolian vowel separator, zero-width space, word joiner,
+ * the invisible operators, the deprecated format characters and the byte-order
+ * mark. Alternatives, not one class: some of them are combining characters.
+ */
+const HIDDEN =
+  /[\u0080-\u009f\u00ad\u115f\u1160\u180e\u200b\u2060-\u2064\u206a-\u206f\u2800\u3164\ufeff\uffa0]|\u034f|\p{Bidi_Control}/gu;
+
+/** A flag of a region (black flag, three to six tags, end tag), or a tag character outside one. */
+const TAGS =
+  /(\u{1f3f4}[\u{e0030}-\u{e0039}\u{e0061}-\u{e007a}]{3,6}\u{e007f})|[\u{e0000}-\u{e007f}]/gu;
+
+/**
+ * `value` without the characters that hide or reorder text: those
+ * above, every bidi control, and tag characters outside a flag. The two
+ * joiners (U+200C, U+200D) stay between two visible characters, where emoji
+ * and scripts such as Persian and Hindi need them, and go anywhere else.
+ */
+export function stripHiddenCharacters(value: string): string {
+  return value
+    .replace(HIDDEN, '')
+    .replace(TAGS, '$1')
+    .replace(/(?<![^\s\u200c\u200d])[\u200c\u200d]+|[\u200c\u200d]+(?![^\s\u200c\u200d])/gu, '');
+}

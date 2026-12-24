@@ -1,6 +1,8 @@
 import {
   automaticCardsOn,
+  galleryEntry,
   getContentTypeFromKey,
+  isGalleryDomain,
   LINK_NAMING_HINT,
   linkNamingIssues,
   QRDesignSchema,
@@ -28,6 +30,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import { CredentialTargetDialog } from '@/components/credential-target-dialog';
 import { FieldHint, InfoHint } from '@/components/field-hint';
+import { GalleryFields } from '@/components/gallery-fields';
 import { LinkNamingWarnings } from '@/components/link-naming-warnings';
 import { LinkPreview } from '@/components/link-preview';
 import { LinkPreviewFields } from '@/components/link-preview-fields';
@@ -44,6 +47,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import {
@@ -106,6 +110,13 @@ import { credentialTargetParametersFromError } from '@/lib/credential-target';
 import { livePreviewCard, previewFileStatus } from '@/lib/live-preview-card';
 import { navEditRoute, useClearNavigationState } from '@/lib/navigation-state';
 import type { QrPageNavState } from '@/lib/qr-page-domain';
+import {
+  formGalleryBlock,
+  galleryEditPatch,
+  galleryFormValues,
+  gallerySubmission,
+  galleryTitleError,
+} from '@/lib/route-gallery-form';
 import {
   formAllowsPreview,
   NEW_ROUTE_FORM_VALUES,
@@ -229,8 +240,11 @@ function RouteForm(props: RouteFormProps) {
   const [opened] = useState<RouteFormValues>(() =>
     route ? routeFormValues(route) : NEW_ROUTE_FORM_VALUES,
   );
+  // The link-gallery section, beside them: it depends on the domain too
+  const [openedGallery] = useState(() => galleryFormValues(route));
   const [formData, setFormData] = useState({
     ...opened,
+    ...openedGallery,
     path: route?.path || '',
     domain: 'example.com' as SupportedDomain, // Default to example.com
   });
@@ -380,14 +394,31 @@ function RouteForm(props: RouteFormProps) {
     }),
   });
 
+  // Link gallery. The reason a link cannot be listed is shown while somebody
+  // types, and changes nothing: an address passes through forms that cannot be
+  // listed on the way to one that can. The save decides (gallerySubmission),
+  // and says so
+  const galleryForm = { ...formData, target: finalTarget ?? formData.target };
+  const galleryBlocked = formGalleryBlock(galleryForm, previewHost);
+  const galleryTitleNeeded = galleryTitleError(galleryForm, previewHost);
+  /** A marked link that cannot be listed is saved without its mark: say so. */
+  const sayIfUnlisted = () => {
+    if (isGalleryDomain(previewHost) && formData.showInGallery && galleryBlocked !== null) {
+      toast.warning(`${galleryBlocked}. This save goes without the gallery.`);
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     // A target the type cannot serve: nothing is saved, the alert says why
     if (finalTarget === null || targetError !== null) return;
     // A link-preview field error holds the save too (v1.48.0)
     if (previewBlocked) return;
+    // A link shown in the gallery needs a title
+    if (galleryTitleNeeded !== null) return;
 
     if (mode === 'create') {
+      sayIfUnlisted();
       onSubmit(
         {
           path: formData.path,
@@ -406,6 +437,7 @@ function RouteForm(props: RouteFormProps) {
             formData.type === 'r2' && isR2BucketName(formData.bucket) ? formData.bucket : undefined,
           enabled: formData.enabled,
           ...previewCreateFields(formData, previewAllowed),
+          ...gallerySubmission(galleryForm, previewHost, 'create'),
         },
         formData.domain,
       );
@@ -416,7 +448,18 @@ function RouteForm(props: RouteFormProps) {
       // never re-sent and refused; a value no write accepts is never sent
       const updates = toUpdateRouteInput(editPatch);
       if (updates === null) return;
-      onSubmit(updates, pathChanged, pathChanged ? formData.path : undefined);
+      const { path, type, target } = route;
+      const galleryPatch = galleryEditPatch(
+        { ...openedGallery, path, type, target },
+        galleryForm,
+        previewHost,
+      );
+      sayIfUnlisted();
+      onSubmit(
+        { ...updates, ...galleryPatch },
+        pathChanged,
+        pathChanged ? formData.path : undefined,
+      );
     }
   };
 
@@ -1008,6 +1051,19 @@ function RouteForm(props: RouteFormProps) {
         />
       </div>
 
+      {isGalleryDomain(previewHost) && (
+        <GalleryFields
+          values={formData}
+          onChange={patch => setFormData(current => ({ ...current, ...patch }))}
+          domain={previewHost}
+          isRoot={formData.path.trim() === '/'}
+          block={galleryBlocked}
+          titleError={galleryTitleNeeded}
+          route={galleryForm}
+          disabled={isSubmitting}
+        />
+      )}
+
       {previewUploadPending && (
         <output className="block font-inter text-tiny text-muted-foreground">
           {PREVIEW_UPLOAD_PENDING}
@@ -1025,7 +1081,8 @@ function RouteForm(props: RouteFormProps) {
             finalTarget === null ||
             targetError !== null ||
             unsupported.length > 0 ||
-            previewBlocked
+            previewBlocked ||
+            galleryTitleNeeded !== null
           }
           title={previewUploadPending ? PREVIEW_UPLOAD_PENDING : undefined}
           className="font-inter bg-blue-950 hover:bg-blue-900"
@@ -1892,7 +1949,15 @@ export function RoutesPage() {
                         </TableCell>
                       )}
                       <TableCell className="font-mono text-small font-medium text-blue-600">
-                        {route.path}
+                        <span className="inline-flex items-center gap-1.5">
+                          {route.path}
+                          {galleryEntry(route.domain ?? filters.domain ?? '', route.path, route) !==
+                            null && (
+                            <Badge variant="outline" className="font-inter text-tiny">
+                              In gallery
+                            </Badge>
+                          )}
+                        </span>
                       </TableCell>
                       <TableCell>
                         <RouteTypeBadge type={route.type} />

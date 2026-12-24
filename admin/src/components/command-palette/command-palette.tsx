@@ -11,6 +11,7 @@ import {
   Globe,
   HardDrive,
   LayoutDashboard,
+  LayoutList,
   Loader2,
   Plus,
   QrCode,
@@ -130,6 +131,13 @@ export function CommandPalette() {
         label: 'QR Codes',
         icon: QrCode,
         action: () => navigate('/qr-codes'),
+        group: 'navigation',
+      },
+      {
+        id: 'gallery',
+        label: 'Link Gallery',
+        icon: LayoutList,
+        action: () => navigate('/gallery'),
         group: 'navigation',
       },
       {

@@ -169,3 +169,24 @@ async function readRouteChunk(
     return [key, read];
   });
 }
+
+/**
+ * The readable routes among `keys`, in one bulk read: for the gallery page,
+ * which would rather show nothing than wait. Unlike {@link readRouteStates} it never falls back to one read per key, logs no
+ * invalid record (the page leaves it out), and takes at most
+ * KV_BULK_GET_MAX_KEYS keys. A KV error is thrown unchanged.
+ */
+export async function readRoutesOnce(
+  kv: KVNamespace,
+  keys: readonly string[],
+): Promise<Map<string, KVRouteConfig>> {
+  const readable = keys.filter(key => fitsKvKey(key));
+  if (readable.length === 0) return new Map();
+  const texts = await kv.get(readable, 'text');
+  return new Map(
+    readable.flatMap(key => {
+      const read = readStoredJson(texts.get(key), storedRoute);
+      return read.status === 'ok' ? [[key, read.value] as const] : [];
+    }),
+  );
+}

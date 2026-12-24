@@ -1,5 +1,6 @@
 import {
   ExistingRoutePathSchema,
+  galleryInputShape,
   MAX_ROUTE_KEY_BYTES,
   NewRoutePathSchema,
   previewCreateVideoShape,
@@ -135,6 +136,9 @@ export const RouteConfigSchema = z.object({
   ...previewModeShape,
   ...previewInputShape,
   ...previewCreateVideoShape,
+
+  // Link-gallery fields: the shared input shape
+  ...galleryInputShape,
 });
 
 /**

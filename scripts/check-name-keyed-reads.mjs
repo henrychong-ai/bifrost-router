@@ -56,6 +56,7 @@ export const NAME_KEYED_TABLES = [
   'EXTENSION_MIME_MAP',
   'PREVIEW_SITE_NAMES',
   'PREVIEW_DEFAULT_IMAGES',
+  'GALLERY_SITES',
   // The words of a link's address, the name of a preview app (automatic-*.ts)
   'KNOWN_WORDS',
   'LANGUAGES',

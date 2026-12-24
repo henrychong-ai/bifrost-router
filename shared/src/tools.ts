@@ -8,6 +8,12 @@
 // Single source for the wording — the Zod tool schemas describe the same flag,
 // and a drifted description is a drifted instruction to an agent.
 import {
+  GALLERY_DESCRIPTION_MAX_LENGTH,
+  GALLERY_GROUPS,
+  GALLERY_KINDS,
+  GALLERY_TITLE_MAX_LENGTH,
+} from './gallery.js';
+import {
   PREVIEW_DESCRIPTION_MAX_LENGTH,
   PREVIEW_IMAGE_KEY_MAX_LENGTH,
   PREVIEW_MODES,
@@ -24,6 +30,7 @@ import {
   AUDIT_PATH_FILTER_MAX_LENGTH,
   AuditActionSchema,
   AuditSourceSchema,
+  GALLERY_FIELD_DESCRIPTIONS,
   MAX_CACHE_CONTROL_LENGTH,
   MAX_HOST_HEADER_LENGTH,
   MAX_ROUTE_TARGET_LENGTH,
@@ -214,6 +221,32 @@ function previewProperties(nullableVideo: boolean): Record<string, JsonSchemaPro
 export const AUDIT_ACTOR_NOTE =
   'The actor is as recorded when the change was made: a change sent directly with the admin key carries the login its caller declared.';
 
+/** The gallery properties of create_route and update_route. */
+const galleryProperties: Record<string, JsonSchemaProperty> = {
+  showInGallery: { type: 'boolean', description: GALLERY_FIELD_DESCRIPTIONS.showInGallery },
+  galleryTitle: {
+    type: 'string',
+    description: GALLERY_FIELD_DESCRIPTIONS.galleryTitle,
+    maxLength: GALLERY_TITLE_MAX_LENGTH,
+  },
+  galleryDescription: {
+    type: 'string',
+    description: GALLERY_FIELD_DESCRIPTIONS.galleryDescription,
+    maxLength: GALLERY_DESCRIPTION_MAX_LENGTH,
+  },
+  galleryGroup: {
+    type: 'string',
+    description: GALLERY_FIELD_DESCRIPTIONS.galleryGroup,
+    enum: ['', ...GALLERY_GROUPS],
+  },
+  galleryKind: {
+    type: 'string',
+    description: GALLERY_FIELD_DESCRIPTIONS.galleryKind,
+    enum: ['', ...GALLERY_KINDS],
+  },
+  galleryFeatured: { type: 'boolean', description: GALLERY_FIELD_DESCRIPTIONS.galleryFeatured },
+};
+
 /**
  * Where a move is listed (v1.50.0; where a link came from since v1.51.0): a
  * `migrate` row records the new path, a `transfer` row the destination
@@ -327,6 +360,7 @@ export const toolDefinitions: ToolDefinition[] = [
           description: `R2 bucket for file serving (R2 only). Available: ${R2_BUCKETS.join(', ')}. Default: files`,
           enum: [...R2_BUCKETS],
         },
+        ...galleryProperties,
         ...previewProperties(false),
         acknowledgeCredentialTarget: {
           type: 'boolean',
@@ -382,6 +416,7 @@ export const toolDefinitions: ToolDefinition[] = [
           description: `R2 bucket for file serving (R2 only). Available: ${R2_BUCKETS.join(', ')}`,
           enum: [...R2_BUCKETS],
         },
+        ...galleryProperties,
         ...previewProperties(true),
         acknowledgeCredentialTarget: {
           type: 'boolean',

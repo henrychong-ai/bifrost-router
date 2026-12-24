@@ -228,6 +228,9 @@ export function AuditPage() {
               <SelectItem value="cf_config_change" className="font-inter">
                 CF Config Change
               </SelectItem>
+              <SelectItem value="gallery_settings_update" className="font-inter">
+                Gallery Switches
+              </SelectItem>
             </SelectContent>
           </Select>
         </div>

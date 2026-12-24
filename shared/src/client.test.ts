@@ -227,7 +227,7 @@ describe('EdgeRouterClient', () => {
         json: async () => ({ success: true }),
       });
 
-      await client.deleteRoute('/test', 'links.example.com');
+      expect(await client.deleteRoute('/test', 'links.example.com')).toEqual({});
 
       // Path is passed as query parameter
       expect(mockFetch).toHaveBeenCalledWith(
@@ -236,6 +236,16 @@ describe('EdgeRouterClient', () => {
       );
       const url = mockFetch.mock.calls[0][0];
       expect(url).toContain('path=%2Ftest');
+    });
+
+    it('passes on that the gallery entry follows later', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ success: true, data: { galleryNote: 'Follows later.' } }),
+      });
+      expect(await client.deleteRoute('/test', 'links.example.com')).toEqual({
+        galleryNote: 'Follows later.',
+      });
     });
   });
 

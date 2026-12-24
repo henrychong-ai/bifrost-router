@@ -7,6 +7,7 @@ import {
   FolderEdit,
   Globe,
   Layers,
+  LayoutList,
   type LucideIcon,
   MessageSquare,
   MessageSquarePlus,
@@ -48,6 +49,7 @@ const ACTION_ICONS: Record<AuditAction, LucideIcon> = {
   qr_create: QrCode,
   qr_update: QrCode,
   qr_delete: QrCode,
+  gallery_settings_update: LayoutList,
 };
 
 export function AuditActionIcon({

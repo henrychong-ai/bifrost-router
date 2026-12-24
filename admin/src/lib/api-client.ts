@@ -5,6 +5,9 @@ import {
   capSearchParam,
   type FeedbackItem,
   type FeedbackListParams,
+  GALLERY_GROUPS,
+  GALLERY_KINDS,
+  type GallerySettings,
   type HealthChecks,
   type HealthIssue,
   type InvalidQRRow,
@@ -30,11 +33,14 @@ import {
   OfflineWriteError,
   UNCONFIRMED_ANSWER_STATUS,
 } from './api-error';
+
 import {
   DASHBOARD_REQUEST_HEADER,
   DASHBOARD_REQUEST_VALUE,
   MEDIA_ADDRESS_TARGET,
 } from './dashboard-request';
+import { showGalleryNote } from './gallery-note';
+
 import {
   type AnalyticsQueryParams,
   type AnalyticsSummary,
@@ -382,6 +388,21 @@ function confirmedRoute<T>(
 // Routes API
 // =============================================================================
 
+/**
+ * A route write: its answer read by `schema`, and the note it may carry about
+ * the link's gallery entry shown, which no reader of a route keeps.
+ */
+async function writeRoute<T>(
+  path: string,
+  schema: z.ZodSchema<T>,
+  options: RequestInit,
+): Promise<T> {
+  const answer = await fetchApi(path, z.unknown(), options);
+  const parsed = schema.parse(answer);
+  showGalleryNote(answer);
+  return parsed;
+}
+
 export const routesApi = {
   /**
    * List all routes for a domain with optional search and pagination
@@ -461,7 +482,7 @@ export const routesApi = {
     const query = buildQueryString({ domain });
     // Request-only override, never part of the stored route — the Worker reads
     // it off the raw body and Zod strips it before KV.
-    const response = await fetchApi(`/api/routes${query}`, RouteResponseSchema, {
+    const response = await writeRoute(`/api/routes${query}`, RouteResponseSchema, {
       method: 'POST',
       body: JSON.stringify(
         acknowledgeCredentialTarget ? { ...data, acknowledgeCredentialTarget } : data,
@@ -486,7 +507,7 @@ export const routesApi = {
     expectedUpdatedAt?: number,
   ): Promise<Route> {
     const query = buildQueryString({ path, domain });
-    const response = await fetchApi(`/api/routes${query}`, RouteResponseSchema, {
+    const response = await writeRoute(`/api/routes${query}`, RouteResponseSchema, {
       method: 'PUT',
       body: JSON.stringify({
         ...data,
@@ -515,7 +536,7 @@ export const routesApi = {
       domain,
       ...(options.recoverInvalid ? { recover: 'invalid' } : {}),
     });
-    const response = await fetchApi(
+    const response = await writeRoute(
       `/api/routes${query}`,
       z.object({ success: z.boolean(), error: z.string().optional() }),
       { method: 'DELETE' },
@@ -556,7 +577,7 @@ export const routesApi = {
       // refused (409 ROUTE_SOURCE_CHANGED) and nothing moves
       ...(expectedUpdatedAt !== undefined ? { expectedUpdatedAt } : {}),
     };
-    const response = await fetchApi(`/api/routes/migrate${query}`, RouteResponseSchema, {
+    const response = await writeRoute(`/api/routes/migrate${query}`, RouteResponseSchema, {
       method: 'POST',
       ...(Object.keys(body).length > 0 ? { body: JSON.stringify(body) } : {}),
     });
@@ -575,7 +596,7 @@ export const routesApi = {
     toDomain: string,
     acknowledgeCredentialTarget?: boolean,
   ): Promise<Route> {
-    const response = await fetchApi(`/api/routes/transfer`, RouteResponseSchema, {
+    const response = await writeRoute(`/api/routes/transfer`, RouteResponseSchema, {
       method: 'POST',
       // A transfer re-publishes the target to a new audience, so it needs its
       // own acknowledgement.
@@ -1521,6 +1542,61 @@ export const changelogApi = {
   },
 };
 
+// =============================================================================
+// Link galleries
+// =============================================================================
+
+const GallerySettingsSchema = z.object({ enabled: z.boolean(), indexable: z.boolean() });
+const GallerySchema = z.object({
+  domain: z.string(),
+  settings: GallerySettingsSchema,
+  rootLinkEnabled: z.boolean(),
+  links: z.array(
+    z.object({
+      path: z.string(),
+      title: z.string(),
+      description: z.string().nullable(),
+      group: z.enum(GALLERY_GROUPS),
+      kind: z.enum(GALLERY_KINDS),
+      featured: z.boolean(),
+    }),
+  ),
+  omitted: z.number(),
+  pending: z.number(),
+});
+export type Gallery = z.infer<typeof GallerySchema>;
+
+const answerOf = <T>(data: z.ZodSchema<T>) => z.object({ success: z.literal(true), data });
+
+export const galleryApi = {
+  async list(): Promise<Gallery[]> {
+    const schema = answerOf(z.object({ galleries: z.array(GallerySchema) }));
+    return (await fetchApi('/api/gallery', schema)).data.galleries;
+  },
+
+  /** The page a visitor of `domain` would get; `sample` when its links are made up. */
+  async preview(domain: string): Promise<{ domain: string; html: string; sample: boolean }> {
+    const schema = answerOf(
+      z.object({ domain: z.string(), html: z.string(), sample: z.boolean() }),
+    );
+    const query = buildQueryString({ domain });
+    return (await fetchApi(`/api/gallery/preview${query}`, schema)).data;
+  },
+
+  async updateSettings(
+    domain: string,
+    changes: Partial<GallerySettings>,
+  ): Promise<GallerySettings> {
+    const query = buildQueryString({ domain });
+    const response = await fetchApi(
+      `/api/gallery/settings${query}`,
+      answerOf(GallerySettingsSchema),
+      { method: 'PUT', body: JSON.stringify(changes) },
+    );
+    return response.data;
+  },
+};
+
 export const api = {
   routes: routesApi,
   analytics: analyticsApi,
@@ -1530,6 +1606,7 @@ export const api = {
   storage: storageApi,
   feedback: feedbackApi,
   qr: qrApi,
+  gallery: galleryApi,
 };
 
 export { ApiError };

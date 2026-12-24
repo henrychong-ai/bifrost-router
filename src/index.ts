@@ -17,6 +17,8 @@ import {
   shouldRecordFileDownload,
   type UnifiedTrafficEventType,
 } from './db/analytics';
+import { compareGalleries } from './gallery/compare';
+import { serveGallery } from './gallery/serve';
 import { CACHE_STATUS_HEADER, handleProxy, handleR2, handleRedirect } from './handlers';
 import { proxyDestination } from './handlers/proxy';
 import { lookupRoute, rawWildcardRemainder } from './kv/lookup';
@@ -389,6 +391,26 @@ app.all('*', async c => {
       return response;
     }
 
+    // The root of a link domain whose gallery is switched on. After the service
+    // binding, so a domain with a website behind it never shows one
+    const gallery = await serveGallery(c, domain, path);
+    if (gallery) {
+      c.set('unifiedEventType', 'service');
+      if (gallery.shown && c.req.method === 'GET') {
+        const analyticsData = getAnalyticsData(c);
+        c.executionCtx.waitUntil(
+          recordPageView(c.env.DB, {
+            domain,
+            path: '/',
+            ...analyticsData,
+            queryString: legacyQueryString(url),
+            referrer: legacyReferrer(analyticsData.referrer),
+          }),
+        );
+      }
+      return gallery.response;
+    }
+
     c.set('unifiedEventType', 'not_found');
     return c.json(
       {
@@ -664,7 +686,8 @@ export default {
    * Scheduled event handler — explicit cron dispatch (v1.28.0). The literals
    * MUST match the crons array in wrangler.toml ([triggers]):
    *  - "*\/30 * * * *" → Cloudflare account audit-log poller (Layer 2 of the
-   *    external R2 audit capture; no-ops unless CF_AUDIT_POLL="on")
+   *    external R2 audit capture; no-ops unless CF_AUDIT_POLL="on"), and the
+   *    comparison of the link galleries' list with the routes (never fails)
    *  - "0 20 * * *" → daily KV backup (8 PM UTC). An empty cron
    *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup,
    *    preserving the pre-v1.28.0 manual-test behaviour.
@@ -675,6 +698,7 @@ export default {
   scheduled: async (event: ScheduledEvent, env: Bindings, ctx: ExecutionContext) => {
     if (event.cron === '*/30 * * * *') {
       ctx.waitUntil(pollCfAuditLogs(env));
+      ctx.waitUntil(compareGalleries(env, Date.now()));
       return;
     }
     if (event.cron === BACKUP_CRON || !event.cron) {

@@ -3,6 +3,7 @@ import {
   getZoneIdForDomain,
   ownEntry,
   R2_BUCKET_CUSTOM_DOMAINS,
+  type RouteGalleryFields,
   type RoutePreviewFields,
 } from '@bifrost/shared';
 
@@ -385,7 +386,7 @@ export type TypedRouteConfig = RedirectRouteConfig | ProxyRouteConfig | R2RouteC
  * Route configuration stored in KV
  * Union type for backwards compatibility
  */
-export interface KVRouteConfig extends RoutePreviewFields {
+export interface KVRouteConfig extends RoutePreviewFields, RouteGalleryFields {
   /** Path pattern (e.g., "/github", "/blog/*") */
   path: string;
 

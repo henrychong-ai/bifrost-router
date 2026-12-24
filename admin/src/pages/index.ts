@@ -3,6 +3,7 @@ export { ChangelogPage } from './changelog';
 export { DashboardPage } from './dashboard';
 export { DownloadsPage } from './downloads';
 export { FeedbackPage } from './feedback';
+export { GalleryPage } from './gallery';
 export { McpPage } from './mcp';
 export { ProxyPage } from './proxy';
 export { QrCodesPage } from './qr-codes';

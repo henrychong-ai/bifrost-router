@@ -12,6 +12,7 @@ import { FaqSection } from './sections/faq';
 import { FeedbackAndHelpSection } from './sections/feedback-and-help';
 import { FilesAndStorageSection } from './sections/files-and-storage';
 import { FirstShortLinkSection } from './sections/first-short-link';
+import { LinkGalleriesSection } from './sections/link-galleries';
 import { PowerToolsSection } from './sections/power-tools';
 import { QrCodesSection } from './sections/qr-codes';
 import { RouteTypesSection } from './sections/route-types';
@@ -30,6 +31,7 @@ const SECTION_COMPONENTS: Record<GuideSectionId, React.ComponentType> = {
   'route-types': RouteTypesSection,
   'qr-codes': QrCodesSection,
   'files-and-storage': FilesAndStorageSection,
+  'link-galleries': LinkGalleriesSection,
   'analytics-and-audit': AnalyticsAndAuditSection,
   'power-tools': PowerToolsSection,
   'ai-and-automation': AiAndAutomationSection,

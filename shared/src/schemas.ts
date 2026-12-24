@@ -8,6 +8,13 @@
 import { z } from 'zod';
 import { CommentSchema } from './comment.js';
 import {
+  GALLERY_DESCRIPTION_MAX_LENGTH,
+  GALLERY_GROUP_LABELS,
+  GALLERY_GROUPS,
+  GALLERY_KINDS,
+  GALLERY_TITLE_MAX_LENGTH,
+} from './gallery.js';
+import {
   isPreviewImageBucket,
   PREVIEW_DESCRIPTION_MAX_LENGTH,
   PREVIEW_IMAGE_KEY_MAX_LENGTH,
@@ -489,6 +496,71 @@ const previewStoredShape = {
   previewVideoHeight: z.number().int().optional().describe('Video playback height (px)'),
 };
 
+// =============================================================================
+// Link gallery fields
+// =============================================================================
+
+/** Descriptions of the gallery fields, shared by every route schema and the MCP catalogue. */
+export const GALLERY_FIELD_DESCRIPTIONS = {
+  showInGallery:
+    'Show this link on the public gallery page at the root of its domain (default false). Anyone can then find it, and the page may be open to search engines. Set it only when a person asks for it. Only on a link domain that has a gallery. Refused for a wildcard link, the link at /, one that opens the Admin API or a private network, and one whose target looks like it carries a credential',
+  galleryTitle: `Public title on the gallery page (up to ${GALLERY_TITLE_MAX_LENGTH} characters; required when showInGallery is true). Never put a private note here. An empty value clears it`,
+  galleryDescription: `Public one-line description on the gallery page (up to ${GALLERY_DESCRIPTION_MAX_LENGTH} characters). An empty value clears it`,
+  galleryGroup: `Group on the gallery page: ${GALLERY_GROUPS.map(group => `${group} (${GALLERY_GROUP_LABELS[group]})`).join(', ')}. Default other. An empty value clears it`,
+  galleryKind: `What the link opens, shown with an icon: ${GALLERY_KINDS.join(', ')}. Read from the file type when not set. An empty value clears it`,
+  galleryFeatured:
+    'Show this link first on the gallery page, as "Start here". Of several, the one saved last is shown first',
+} as const;
+
+const GalleryTitleInputSchema = z.string().max(GALLERY_TITLE_MAX_LENGTH, {
+  message: `Gallery title must be at most ${GALLERY_TITLE_MAX_LENGTH} characters`,
+});
+const GalleryDescriptionInputSchema = z.string().max(GALLERY_DESCRIPTION_MAX_LENGTH, {
+  message: `Gallery description must be at most ${GALLERY_DESCRIPTION_MAX_LENGTH} characters`,
+});
+
+/** The gallery text fields a create or an update may send; '' clears one. */
+const galleryTextInputShape = {
+  galleryTitle: GalleryTitleInputSchema.optional().describe(
+    GALLERY_FIELD_DESCRIPTIONS.galleryTitle,
+  ),
+  galleryDescription: GalleryDescriptionInputSchema.optional().describe(
+    GALLERY_FIELD_DESCRIPTIONS.galleryDescription,
+  ),
+  galleryGroup: z
+    .enum(['', ...GALLERY_GROUPS])
+    .optional()
+    .describe(GALLERY_FIELD_DESCRIPTIONS.galleryGroup),
+  galleryKind: z
+    .enum(['', ...GALLERY_KINDS])
+    .optional()
+    .describe(GALLERY_FIELD_DESCRIPTIONS.galleryKind),
+};
+/**
+ * Every gallery field, with the two switches as booleans. Exported for the
+ * Worker's write schemas (`src/kv/schema.ts`), which take the same shape.
+ */
+export const galleryInputShape = {
+  showInGallery: z.boolean().optional().describe(GALLERY_FIELD_DESCRIPTIONS.showInGallery),
+  ...galleryTextInputShape,
+  galleryFeatured: z.boolean().optional().describe(GALLERY_FIELD_DESCRIPTIONS.galleryFeatured),
+};
+/** Every gallery field, with the switches as an MCP client may send them. */
+const galleryToolInputShape = {
+  showInGallery: mcpBoolean().optional().describe(GALLERY_FIELD_DESCRIPTIONS.showInGallery),
+  ...galleryTextInputShape,
+  galleryFeatured: mcpBoolean().optional().describe(GALLERY_FIELD_DESCRIPTIONS.galleryFeatured),
+};
+/** The stored gallery fields, as returned: by type only, like the preview fields. */
+const galleryStoredShape = {
+  showInGallery: z.boolean().optional().describe('Listed on the gallery page of its domain'),
+  galleryTitle: z.string().optional().describe('Public title on the gallery page'),
+  galleryDescription: z.string().optional().describe('Public description on the gallery page'),
+  galleryGroup: z.string().optional().describe('Group on the gallery page'),
+  galleryKind: z.string().optional().describe('What the link opens, on the gallery page'),
+  galleryFeatured: z.boolean().optional().describe('Shown first on the gallery page'),
+};
+
 /**
  * Full route configuration schema (from API response).
  *
@@ -515,6 +587,7 @@ export const RouteSchema = z.object({
   ),
   enabled: z.boolean().optional().default(true).describe('Enable/disable route'),
   ...previewStoredShape,
+  ...galleryStoredShape,
   createdAt: z.number().describe('Creation timestamp (Unix milliseconds)'),
   updatedAt: z.number().describe('Last update timestamp (Unix milliseconds)'),
 });
@@ -541,6 +614,7 @@ export const CreateRouteInputSchema = z.object({
   ),
   enabled: z.boolean().optional().default(true).describe('Enable/disable route'),
   ...previewModeShape,
+  ...galleryInputShape,
   ...previewInputShape,
   ...previewCreateVideoShape,
 });
@@ -563,6 +637,7 @@ export const UpdateRouteInputSchema = z.object({
   bucket: R2BucketSchema.optional().describe('R2 bucket for file serving (R2 only)'),
   enabled: z.boolean().optional().describe('Enable/disable route'),
   ...previewModeShape,
+  ...galleryInputShape,
   ...previewInputShape,
   ...previewUpdateVideoShape,
 });
@@ -656,6 +731,7 @@ export const CreateRouteToolInputSchema = z.object({
     'R2 bucket for file serving (R2 only, default: "files")',
   ),
   ...previewModeShape,
+  ...galleryToolInputShape,
   ...previewInputShape,
   previewVideoWidth: mcpNumber(PreviewVideoDimensionSchema)
     .optional()
@@ -684,6 +760,7 @@ export const UpdateRouteToolInputSchema = z.object({
   forceDownload: mcpBoolean().optional().describe('New force download setting (R2 only)'),
   bucket: R2BucketSchema.optional().describe('R2 bucket for file serving (R2 only)'),
   ...previewModeShape,
+  ...galleryToolInputShape,
   ...previewInputShape,
   previewVideoWidth: mcpNumber(PreviewVideoDimensionSchema)
     .nullable()
@@ -1061,6 +1138,8 @@ export const AuditActionSchema = z.enum([
   'r2_object_create',
   'r2_object_delete',
   'cf_config_change',
+  // A link gallery's switches (src/routes/gallery.ts)
+  'gallery_settings_update',
 ]);
 export type AuditAction = z.infer<typeof AuditActionSchema>;
 

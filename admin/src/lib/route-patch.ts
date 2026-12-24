@@ -6,6 +6,8 @@ import {
   normalizeRoutePath,
   PREVIEW_VIDEO_DIMENSION_MAX,
   type PreviewMode,
+  sanitizeGalleryDescription,
+  sanitizeGalleryTitle,
   sanitizePreviewDescription,
   sanitizePreviewTitle,
   storedContentTypeOf,
@@ -420,6 +422,14 @@ export function routeTargetProblem(type: Route['type'], target: string): string 
   return null;
 }
 
+/** The fields the Worker stores sanitised, each with its stored form. */
+const STORED_TEXTS: ReadonlyMap<string, (raw: string) => string | null> = new Map([
+  ['previewTitle', sanitizePreviewTitle],
+  ['previewDescription', sanitizePreviewDescription],
+  ['galleryTitle', sanitizeGalleryTitle],
+  ['galleryDescription', sanitizeGalleryDescription],
+]);
+
 /**
  * The fields of a migrate-with-patch that the moved route does not show
  * (v1.38.0): an older Worker moves the record and ignores the patch, so its
@@ -436,15 +446,10 @@ export function unappliedPatchFields(patch: UpdateRouteInput, route: Route): str
       if (previewCleared && field !== 'previewMode' && field.startsWith('preview')) {
         return stored !== undefined;
       }
-      // The Worker sanitises preview text and stores a cleared size as none
+      // The Worker sanitises these texts and stores a cleared size as none
+      const storedText = STORED_TEXTS.get(field);
       const sent =
-        field === 'previewTitle' && typeof value === 'string'
-          ? (sanitizePreviewTitle(value) ?? '')
-          : field === 'previewDescription' && typeof value === 'string'
-            ? (sanitizePreviewDescription(value) ?? '')
-            : value === null
-              ? ''
-              : value;
+        storedText && typeof value === 'string' ? (storedText(value) ?? '') : (value ?? '');
       if (sent === '' && (stored === undefined || stored === '')) return false;
       return stored !== sent;
     })

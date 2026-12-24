@@ -431,18 +431,21 @@ export class EdgeRouterClient {
    * Delete a route
    *
    * Uses query parameter for path to handle "/" and other special characters correctly.
+   * `galleryNote` says that the link's gallery entry follows later.
    */
   async deleteRoute(
     path: string,
     domain: string,
     options: { recoverInvalid?: boolean } = {},
-  ): Promise<void> {
+  ): Promise<{ galleryNote?: string }> {
     // `recoverInvalid` (v1.38.0): delete the record at EXACTLY this key, only
     // when it cannot be read — the recovery for a listed unreadable record,
     // whose path may not round-trip through the ordinary delete's normalising
-    await this.request<void>('DELETE', '/api/routes', {
+    const data = await this.request<unknown>('DELETE', '/api/routes', {
       params: { path, domain, ...(options.recoverInvalid ? { recover: 'invalid' } : {}) },
     });
+    const note = isRecord(data) ? data['galleryNote'] : undefined;
+    return typeof note === 'string' ? { galleryNote: note } : {};
   }
 
   /**

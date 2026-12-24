@@ -9,6 +9,7 @@ import {
   Globe,
   HardDrive,
   LayoutDashboard,
+  LayoutList,
   MessageSquarePlus,
   QrCode,
   Route,
@@ -52,6 +53,11 @@ export const navigationItems: NavItem[] = [
     title: 'QR Codes',
     href: '/qr-codes',
     icon: QrCode,
+  },
+  {
+    title: 'Link Gallery',
+    href: '/gallery',
+    icon: LayoutList,
   },
   {
     title: 'Audit',

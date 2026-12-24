@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { GALLERY_BOOLEAN_FIELDS, GALLERY_TEXT_FIELDS, type RouteGalleryFields } from './gallery.js';
 import { isRecord } from './guards.js';
 import { PREVIEW_DIMENSION_FIELDS, PREVIEW_TEXT_FIELDS } from './link-preview.js';
 
@@ -31,9 +32,10 @@ const ROUTE_TYPES: ReadonlySet<unknown> = new Set(['redirect', 'proxy', 'r2']);
  * by the record's readability.
  */
 export const STORED_ROUTE_FIELDS = {
-  boolean: ['preserveQuery', 'preservePath', 'forceDownload', 'enabled'],
+  // The gallery fields by type only: `galleryEntry` decides what is shown
+  boolean: ['preserveQuery', 'preservePath', 'forceDownload', 'enabled', ...GALLERY_BOOLEAN_FIELDS],
   number: ['statusCode', 'createdAt', 'updatedAt'],
-  string: ['cacheControl', 'hostHeader', 'bucket', 'previewMode'],
+  string: ['cacheControl', 'hostHeader', 'bucket', 'previewMode', ...GALLERY_TEXT_FIELDS],
   previewText: PREVIEW_TEXT_FIELDS,
   previewDimension: PREVIEW_DIMENSION_FIELDS,
 } as const;
@@ -46,7 +48,7 @@ export const STORED_ROUTE_REQUIRED = ['path', 'target'] as const;
  * one possibly absent, and values not narrowed beyond their type (a status
  * code is a number, a bucket a string).
  */
-export interface StoredRoute {
+export interface StoredRoute extends RouteGalleryFields {
   path: string;
   type: 'redirect' | 'proxy' | 'r2';
   target: string;
