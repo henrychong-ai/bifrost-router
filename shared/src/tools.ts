@@ -722,7 +722,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'get_object_meta',
     description:
-      'Get metadata for an R2 object including size, content type, ETag, upload date, and custom metadata.',
+      'Get metadata for an R2 object including size, content type, ETag, upload date, and its comment/note.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -767,7 +767,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'upload_object',
     description:
-      'Upload a file to an R2 bucket. Provide either file_path (reads file from disk) or content_base64 (base64-encoded content), not both. MIME type is auto-detected from the key extension if content_type is omitted. Maximum upload size is 25MB. Set overwrite=true to replace existing objects.',
+      'Upload a file to an R2 bucket. Provide either file_path (reads file from disk) or content_base64 (base64-encoded content), not both. MIME type is auto-detected from the key extension if content_type is omitted. Maximum upload size is 25MB. Set overwrite=true to replace an existing object: it keeps its Cache-Control and Content-Disposition, not its custom metadata, and nothing is stored if it changes meanwhile. A new key must not hold control or text-direction characters.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -805,7 +805,8 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: 'delete_object',
-    description: 'Permanently delete an object from an R2 bucket. This action cannot be undone.',
+    description:
+      'Permanently delete an object from an R2 bucket. This action cannot be undone. Nothing is deleted if the object is replaced while the call runs.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -825,7 +826,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'rename_object',
     description:
-      'Rename or move an object within an R2 bucket. Copies to the new key and deletes the original. Preserves all metadata.',
+      'Rename or move an object within an R2 bucket. Copies to the new key and deletes the original. Preserves the content type, headers, custom metadata and note. On the error STORE_MOVE_INCOMPLETE, do not call this again and delete nothing. Call get_object_meta for the old and the new key, then report what exists at each to the user and let them decide.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -849,7 +850,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'move_object',
     description:
-      'Move an object from one R2 bucket to another. Copies to destination and deletes from source. Preserves all metadata. Use rename_object for within-bucket moves.',
+      'Move an object from one R2 bucket to another. Copies to destination and deletes from source. Preserves the content type, headers, custom metadata and note. On the error STORE_MOVE_INCOMPLETE, do not call this again and delete nothing. Call get_object_meta for the old and the new key, then report what exists at each to the user and let them decide. Use rename_object for within-bucket moves.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -878,7 +879,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'update_object_metadata',
     description:
-      'Update HTTP metadata on an existing R2 object. Only specified fields are changed. Uses copy-with-metadata internally.',
+      'Update HTTP metadata on an existing R2 object. Only specified fields are changed; without one nothing is written. Uses copy-with-metadata internally.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -910,7 +911,7 @@ export const toolDefinitions: ToolDefinition[] = [
   {
     name: 'update_object_comment',
     description:
-      'Set or clear the free-text comment/note on an existing R2 object (D1 sidecar — no object copy, any file size). The comment field is required: pass null or an empty string to clear the note.',
+      'Set or clear the free-text comment/note on an existing R2 object (D1 sidecar — no object copy, any file size). The comment field is required: pass null or an empty string to clear the note. Nothing is saved if somebody else changes the note while the call runs.',
     inputSchema: {
       type: 'object',
       properties: {

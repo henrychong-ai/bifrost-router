@@ -5,11 +5,40 @@
 import { readFileSync, statSync } from 'node:fs';
 import {
   type EdgeRouterClient,
+  EdgeRouterError,
   formatByteSize,
   getContentTypeFromKey,
   type R2ObjectInfo,
+  STORE_MOVE_INCOMPLETE,
+  STORE_NOTE_UNREADABLE,
+  STORE_WRITE_UNCONFIRMED,
 } from '@bifrost/shared';
 import { errorText, quotedText, storedLines, storedText } from './stored-text.js';
+
+/** The 5xx answers whose own text says what happened and what to do. */
+const TELLING_CODES: readonly (string | undefined)[] = [
+  STORE_MOVE_INCOMPLETE,
+  STORE_NOTE_UNREADABLE,
+  STORE_WRITE_UNCONFIRMED,
+];
+
+/**
+ * A write that failed. Only a 4xx answer, or one that explains itself, says what
+ * was done; after anything else (no answer, an unreadable one, another 5xx) the
+ * write may have been carried out, and the caller is told so.
+ */
+function writeFailure(action: string, error: unknown): string {
+  const known =
+    error instanceof EdgeRouterError &&
+    ((error.status >= 400 && error.status < 500) || TELLING_CODES.includes(error.code));
+  return known
+    ? `Error ${action}: ${errorText(error)}`
+    : `Error ${action}: the outcome is unknown (${errorText(error)}). It may have been carried out: check what is stored before repeating it.`;
+}
+
+/** The warning of an answer whose note was not saved, as lines to append. */
+const noteWarningLines = ({ noteWarning }: R2ObjectInfo): string[] =>
+  noteWarning === undefined ? [] : ['', `Warning: ${storedText(noteWarning)}`];
 
 /**
  * Format R2 object metadata for display
@@ -31,6 +60,12 @@ function formatObjectInfo(obj: R2ObjectInfo, bucket: string): string {
   }
   if (obj.httpMetadata?.contentDisposition) {
     lines.push(`Content-Disposition: ${storedText(obj.httpMetadata.contentDisposition)}`);
+  }
+  if (obj.commentUnreadable) {
+    lines.push('Comment: could not be read just now, which does not mean that there is none');
+  } else if (obj.comment) {
+    const [first, ...block] = storedLines(obj.comment);
+    lines.push(`Comment: ${first}`, ...block);
   }
 
   return lines.join('\n');
@@ -206,6 +241,7 @@ export async function uploadObject(
     overwrite?: boolean | undefined;
   },
 ): Promise<string> {
+  let sent = false;
   try {
     // Validate: exactly one source must be provided
     if (args.file_path && args.content_base64) {
@@ -262,6 +298,7 @@ export async function uploadObject(
       return `Error: File size (${formatByteSize(buffer.length)}) exceeds maximum upload size of ${formatByteSize(MAX_UPLOAD_SIZE)}.`;
     }
 
+    sent = true;
     const result = await client.uploadObject(args.bucket, args.key, buffer, contentType, {
       overwrite: args.overwrite,
     });
@@ -284,10 +321,14 @@ export async function uploadObject(
     if (result.routeError) {
       lines.push('', `Route creation failed: ${storedText(result.routeError)}`);
     }
+    lines.push(...noteWarningLines(result));
 
     return lines.join('\n');
   } catch (error) {
-    return `Error uploading object: ${errorText(error)}`;
+    // A file that could not be read never left this machine
+    return sent
+      ? writeFailure('uploading object', error)
+      : `Error uploading object: ${errorText(error)}`;
   }
 }
 
@@ -302,7 +343,7 @@ export async function deleteObject(
     await client.deleteObject(args.bucket, args.key);
     return `Deleted: ${storedText(args.key)} from ${args.bucket}`;
   } catch (error) {
-    return `Error deleting object: ${errorText(error)}`;
+    return writeFailure('deleting object', error);
   }
 }
 
@@ -322,9 +363,10 @@ export async function renameObject(
       `To: ${storedText(result.key)}`,
       `Bucket: ${args.bucket}`,
       `Size: ${formatByteSize(result.size)}`,
+      ...noteWarningLines(result),
     ].join('\n');
   } catch (error) {
-    return `Error renaming object: ${errorText(error)}`;
+    return writeFailure('renaming object', error);
   }
 }
 
@@ -353,9 +395,10 @@ export async function moveObject(
       `From: ${args.bucket}/${storedText(args.key)}`,
       `To: ${args.destination_bucket}/${storedText(result.key)}`,
       `Size: ${formatByteSize(result.size)}`,
+      ...noteWarningLines(result),
     ].join('\n');
   } catch (error) {
-    return `Error moving object: ${errorText(error)}`;
+    return writeFailure('moving object', error);
   }
 }
 
@@ -379,9 +422,14 @@ export async function updateObjectMetadata(
       contentDisposition: args.content_disposition,
     });
 
-    return [`Metadata updated successfully!`, '', formatObjectInfo(result, args.bucket)].join('\n');
+    // A call without a field writes nothing, so it says so
+    const fields = [args.content_type, args.cache_control, args.content_disposition];
+    const outcome = fields.some(value => value !== undefined)
+      ? 'Metadata updated successfully!'
+      : 'No field was sent, so nothing was changed.';
+    return [outcome, '', formatObjectInfo(result, args.bucket)].join('\n');
   } catch (error) {
-    return `Error updating metadata: ${errorText(error)}`;
+    return writeFailure('updating metadata', error);
   }
 }
 
@@ -447,6 +495,6 @@ export async function updateObjectComment(
       `Updated by: ${storedText(result.commentUpdatedBy ?? 'unknown')}`,
     ].join('\n');
   } catch (error) {
-    return `Error updating comment: ${errorText(error)}`;
+    return writeFailure('updating comment', error);
   }
 }

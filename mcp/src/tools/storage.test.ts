@@ -1,6 +1,6 @@
 import { readFileSync, statSync } from 'node:fs';
-import type { EdgeRouterClient } from '@bifrost/shared';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EdgeRouterClient } from '@bifrost/shared';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('node:fs', () => ({
   readFileSync: vi.fn<typeof readFileSync>(),
@@ -20,16 +20,25 @@ import {
   uploadObject,
 } from './storage.js';
 
+const mockObject = {
+  key: 'documents/report.pdf',
+  size: 1024,
+  etag: '"abc123"',
+  uploaded: '2024-01-01T00:00:00.000Z',
+  httpMetadata: { contentType: 'application/pdf' },
+};
+
+/** Whether the server marks the answer as an error (`mcp/src/server.ts`). */
+const isFailure = (answer: string) => /^Error[: ]/.test(answer);
+
+/** The details of an object with `extra`, as the tool prints them. */
+const shown = async (extra: object) => {
+  const client = { getObjectMeta: async () => ({ ...mockObject, ...extra }) };
+  return getObjectMeta(client as unknown as EdgeRouterClient, { bucket: 'files', key: 'a' });
+};
+
 describe('Storage tool handlers', () => {
   let mockClient: EdgeRouterClient;
-
-  const mockObject = {
-    key: 'documents/report.pdf',
-    size: 1024,
-    etag: '"abc123"',
-    uploaded: '2024-01-01T00:00:00.000Z',
-    httpMetadata: { contentType: 'application/pdf' },
-  };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -162,6 +171,13 @@ describe('Storage tool handlers', () => {
   });
 
   describe('getObjectMeta', () => {
+    it('shows the note, that it could not be read, or neither', async () => {
+      expect(await shown({ comment: 'Q2 pack' })).toContain('\nComment: Q2 pack');
+      expect(await shown({ comment: 'one\ntwo' })).toContain('\n| one\n| two');
+      expect(await shown({ commentUnreadable: true })).toContain('Comment: could not be read');
+      expect(await shown({})).not.toContain('Comment');
+    });
+
     it('returns formatted metadata', async () => {
       vi.mocked(mockClient.getObjectMeta).mockResolvedValue(mockObject);
 
@@ -663,6 +679,13 @@ describe('Storage tool handlers', () => {
   });
 
   describe('updateObjectMetadata', () => {
+    it('says so when no field was sent', async () => {
+      vi.mocked(mockClient.updateObjectMetadata).mockResolvedValue(mockObject);
+      const result = await updateObjectMetadata(mockClient, { bucket: 'files', key: 'doc.pdf' });
+      expect(result).toContain('No field was sent, so nothing was changed.');
+      expect(result).not.toContain('updated successfully');
+    });
+
     it('returns success message with updated metadata', async () => {
       vi.mocked(mockClient.updateObjectMetadata).mockResolvedValue({
         ...mockObject,
@@ -793,5 +816,106 @@ describe('Storage tool handlers', () => {
       expect(result).toContain('Error updating comment');
       expect(result).toContain('Object not found');
     });
+  });
+});
+
+/** The real client, given `status` and the Worker's envelope. */
+const clientAnswered = (status: number, code: string, message: string) => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ success: false, error: code, message }, { status }),
+  );
+  return new EdgeRouterClient({ baseUrl: 'https://api.example.test', apiKey: 'k' });
+};
+
+describe('what the API says of a write that did not end well', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    [500, 'STORE_MOVE_INCOMPLETE', 'The file was copied to b.txt, but the original a.txt remains.'],
+    [503, 'STORE_NOTE_UNREADABLE', 'The note could not be read, so nothing was changed.'],
+    [409, 'STORE_OBJECT_CHANGED', 'a.txt was changed or deleted meanwhile, so it was not renamed.'],
+  ])('a %i %s reaches the caller whole, as a failure', async (status, code, message) => {
+    const result = await renameObject(clientAnswered(status, code, message), {
+      bucket: 'files',
+      old_key: 'a.txt',
+      new_key: 'b.txt',
+    });
+    expect(isFailure(result)).toBe(true);
+    expect(result).toContain(code);
+    expect(result).toContain(message);
+  });
+
+  const writes: [string, (client: EdgeRouterClient) => Promise<string>][] = [
+    ['an upload', c => uploadObject(c, { bucket: 'files', key: 'a.txt', content_base64: 'eA==' })],
+    ['a delete', c => deleteObject(c, { bucket: 'files', key: 'a.txt' })],
+    ['a rename', c => renameObject(c, { bucket: 'files', old_key: 'a.txt', new_key: 'b.txt' })],
+    ['a move', c => moveObject(c, { bucket: 'files', key: 'a.txt', destination_bucket: 'assets' })],
+    [
+      'a details update',
+      c => updateObjectMetadata(c, { bucket: 'files', key: 'a.txt', cache_control: 'no-cache' }),
+    ],
+    ['a note', c => updateObjectComment(c, { bucket: 'files', key: 'a.txt', comment: 'x' })],
+  ];
+  const unclear = 'It may have been carried out: check what is stored before repeating it.';
+
+  it.each(writes)('%s with an unclear outcome is said to be unclear', async (_what, write) => {
+    const failed = await write(clientAnswered(502, 'UPSTREAM', 'Bad gateway'));
+    expect(isFailure(failed)).toBe(true);
+    expect(failed).toContain(unclear);
+
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('fetch failed');
+    });
+    const unanswered = await write(
+      new EdgeRouterClient({ baseUrl: 'https://api.example.test', apiKey: 'k' }),
+    );
+    expect(unanswered).toContain(unclear);
+  });
+
+  it('a refusal, and an answer that explains itself, are not called unclear', async () => {
+    for (const [status, code] of [
+      [409, 'STORE_OBJECT_CHANGED'],
+      [500, 'STORE_WRITE_UNCONFIRMED'],
+      [500, 'STORE_MOVE_INCOMPLETE'],
+      [503, 'STORE_NOTE_UNREADABLE'],
+    ] as const) {
+      const result = await deleteObject(clientAnswered(status, code, 'text'), {
+        bucket: 'files',
+        key: 'a.txt',
+      });
+      expect(result).toContain(`${code}: text`);
+      expect(result).not.toContain('the outcome is unknown');
+    }
+  });
+
+  it('a file that cannot be read before the upload is no unclear outcome', async () => {
+    vi.mocked(statSync).mockReturnValue({ isFile: () => true, size: 1 } as ReturnType<
+      typeof statSync
+    >);
+    vi.mocked(readFileSync).mockImplementation(() => {
+      throw new Error('EACCES: permission denied');
+    });
+    const result = await uploadObject(clientAnswered(500, 'X', 'never called'), {
+      bucket: 'files',
+      key: 'a.txt',
+      file_path: '/tmp/file.txt',
+    });
+    expect(result).toBe('Error uploading object: EACCES: permission denied');
+  });
+
+  it.each([
+    ['an upload', writes[0]?.[1]],
+    ['a rename', writes[2]?.[1]],
+    ['a move', writes[3]?.[1]],
+  ])('%s passes on the warning about its note', async (_what, write) => {
+    const data = { ...mockObject, noteWarning: 'Its note was not carried.\nObject: "forged"' };
+    vi.stubGlobal('fetch', async () => Response.json({ success: true, data }));
+    const client = new EdgeRouterClient({ baseUrl: 'https://api.example.test', apiKey: 'k' });
+    const text = (await write?.(client)) ?? '';
+    expect(text.split('\n').at(-1)).toBe(
+      `Warning: ${JSON.stringify(data.noteWarning)} [exact value as JSON]`,
+    );
   });
 });
