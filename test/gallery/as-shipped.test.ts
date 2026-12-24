@@ -5,7 +5,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vites
 import { clearAllRoutes } from '../helpers';
 import { call, create, DOMAIN, freshGalleryTables, link, update } from './helpers';
 
-const DEVELOPMENT = { env: { ENVIRONMENT: 'development' } };
+const DEVELOPMENT = { env: { ENVIRONMENT: 'development' as const } };
 
 beforeEach(async () => {
   await clearAllRoutes();
@@ -44,7 +44,7 @@ describe('without the tables', () => {
   it('a mark is saved, and the answer says that no page shows it', async () => {
     const made = await create(link());
     expect(made).toMatchObject({ status: 201, body: { data: { showInGallery: true } } });
-    expect(made.body.data?.galleryNote).toBe(GALLERY_UNREADY_NOTE);
+    expect(made.body.data?.['galleryNote']).toBe(GALLERY_UNREADY_NOTE);
     const plain = await create(link({ path: '/plain', showInGallery: undefined }));
     expect(plain.body.data).not.toHaveProperty('galleryNote');
     const off = await update('/onboarding', { showInGallery: false });

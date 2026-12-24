@@ -85,7 +85,7 @@ describe('listing a link', () => {
       link_group: 'forms',
       kind: 'form',
       featured: 1,
-      version: (await stored('/onboarding'))?.updatedAt,
+      version: (await stored('/onboarding'))?.['updatedAt'],
     });
     expect(JSON.stringify(row)).not.toMatch(/hidden-target|forms\.example/);
   });
@@ -238,12 +238,12 @@ describe('refusals', () => {
     );
     const enabled = await update('/off', { enabled: true });
     expect(enabled.status).toBe(200);
-    expect(enabled.body.data?.galleryNote).toBe(GALLERY_FULL_NOTE);
+    expect(enabled.body.data?.['galleryNote']).toBe(GALLERY_FULL_NOTE);
     expect(await stored('/off')).toMatchObject({ enabled: true, showInGallery: true });
     expect(await listedPaths()).toHaveLength(GALLERY_MAX_LINKS);
     expect(await rowOf('/off')).toMatchObject({ listed: 0, waiting: 1 });
     const { body } = await call('GET', `/gallery?domain=${DOMAIN}`);
-    expect(body.data?.galleries).toMatchObject([{ omitted: 1 }]);
+    expect(body.data?.['galleries']).toMatchObject([{ omitted: 1 }]);
     // Taken off again, it no longer waits
     await update('/off', { showInGallery: false });
     expect(await rowOf('/off')).toMatchObject({ listed: 0, waiting: 0, title: '' });
@@ -303,7 +303,7 @@ describe('refusals', () => {
     await scheduler.wait(500);
     expect((await create(other)).status).toBe(201);
     expect((await first).status).toBe(409);
-    expect((await stored('/onboarding'))?.target).toBe(other.target);
+    expect((await stored('/onboarding'))?.['target']).toBe(other.target);
   });
 
   it('refuses the mark on a domain without a gallery, by update, seed and move too', async () => {
@@ -464,10 +464,12 @@ describe('taking a link off', () => {
     async (_what, method, path, body) => {
       const answer = await call(method, path, body, { env: { DB: brokenDb } });
       expect(answer.status).toBe(200);
-      expect(answer.body.data?.galleryNote).toBe(GALLERY_DELAYED_NOTE);
+      expect(answer.body.data?.['galleryNote']).toBe(GALLERY_DELAYED_NOTE);
       const now = await stored('/onboarding');
       expect(
-        now?.enabled !== false && now?.showInGallery === true && now?.target === link().target,
+        now?.['enabled'] !== false &&
+          now?.['showInGallery'] === true &&
+          now?.['target'] === link().target,
       ).toBe(false);
       const logged = errors.mock.calls.map(String).join();
       expect(logged).toContain('gallery-unlist-delayed');
@@ -506,7 +508,7 @@ describe('taking a link off', () => {
       },
     });
     const answer = await update('/onboarding', { enabled: false }, { env: { DB: recovering } });
-    expect(answer.body.data?.galleryNote).toBe(GALLERY_DELAYED_NOTE);
+    expect(answer.body.data?.['galleryNote']).toBe(GALLERY_DELAYED_NOTE);
     expect(await listedPaths()).toEqual([]);
   });
 
@@ -573,7 +575,7 @@ describe('taking a link off', () => {
 
   it('a save of an unmarked link takes off the row another save left', async () => {
     await update('/onboarding', { showInGallery: false });
-    const saved = (await stored('/onboarding'))?.updatedAt as number;
+    const saved = (await stored('/onboarding'))?.['updatedAt'] as number;
     const row = { ...unlistedRow(saved + 1), listed: true, title: 'Left behind' };
     await putRow(env.DB, DOMAIN, '/onboarding', row);
     const unmarked = { path: '/onboarding', updatedAt: saved } as KVRouteConfig;

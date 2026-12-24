@@ -138,7 +138,9 @@ describe('pollCfAuditLogs', () => {
 
     it('no-ops (with a warning, not a throw) when the token is missing', async () => {
       const stub = stubFetch([[cfEntry()]]);
-      await pollCfAuditLogs(envWith({ CF_AUDIT_API_TOKEN: undefined }));
+      await pollCfAuditLogs(
+        envWith({ CF_AUDIT_API_TOKEN: undefined } as unknown as Partial<Bindings>),
+      );
       expect(stub).not.toHaveBeenCalled();
       expect(await allAudit()).toHaveLength(0);
     });

@@ -49,7 +49,7 @@ describe('route target credential guard', () => {
       new Request(`http://example.com${path}`, {
         method,
         headers: { 'X-Admin-Key': validApiKey, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
       testEnv,
     );
@@ -353,7 +353,7 @@ describe('admin pre-reads resolve the stored record through an alias', () => {
       new Request(`http://example.com${path}`, {
         method,
         headers: { 'X-Admin-Key': validApiKey, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
       testEnv,
     );
@@ -588,7 +588,7 @@ describe('audit rows record credentialTargetAcknowledged', () => {
       new Request(`http://example.com${path}`, {
         method,
         headers: { 'X-Admin-Key': validApiKey, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
       { ...env, ADMIN_API_DOMAIN: 'example.com' },
       ctx,
@@ -618,7 +618,7 @@ describe('audit rows record credentialTargetAcknowledged', () => {
     // recording it is the point of a create audit row. The names-never-values
     // guarantee is about the acknowledgement field and the refusal response.)
     expect(
-      JSON.stringify((await auditDetails('create')).credentialTargetAcknowledged),
+      JSON.stringify((await auditDetails('create'))['credentialTargetAcknowledged']),
     ).not.toContain('LIVE');
 
     await callWithAudit(`/api/routes?domain=${domain}`, 'POST', {
@@ -783,7 +783,7 @@ describe('route-path schema on every write path', () => {
       new Request(`http://example.com${path}`, {
         method,
         headers: { 'X-Admin-Key': validApiKey, 'Content-Type': 'application/json' },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        ...(body !== undefined && { body: JSON.stringify(body) }),
       }),
       testEnv,
     );

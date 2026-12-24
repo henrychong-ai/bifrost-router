@@ -250,12 +250,12 @@ describe('link previews on file routes (v1.48.0)', () => {
     // Warm the cache the way a person's visit does, then delete the object
     const cached = new Map<string, Response>();
     vi.spyOn(caches.default, 'put').mockImplementation(async (key, value) => {
-      cached.set(typeof key === 'string' ? key : key.url, value);
+      cached.set(key instanceof Request ? key.url : String(key), value);
     });
     const match = vi
       .spyOn(caches.default, 'match')
       .mockImplementation(async key =>
-        cached.get(typeof key === 'string' ? key : key.url)?.clone(),
+        cached.get(key instanceof Request ? key.url : String(key))?.clone(),
       );
     await send('/briefing', { 'User-Agent': CHROME });
     expect(cached.size).toBe(1);

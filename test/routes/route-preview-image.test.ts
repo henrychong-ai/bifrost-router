@@ -35,6 +35,7 @@ import {
   createAuditLogsTable,
   createFileCommentsTable,
   createSettlingExecutionContext,
+  newRoute,
 } from '../helpers';
 import { pngBytes } from '../image-bytes';
 import { usePreviewBuckets } from '../link-preview-config';
@@ -110,16 +111,20 @@ const move = (bucket: string, key: string, destinationBucket: string, destinatio
 
 /** A route that shows the image as its link-preview image (and serves a PDF). */
 async function imageRoute(path: string, domain = DOMAIN, key = IMAGE_KEY, bucket = 'assets') {
-  await createRoute(env.ROUTES, domain, {
-    path,
-    type: 'r2',
-    target: 'previews-test/briefing.pdf',
-    previewTitle: 'Briefing',
-    previewImageBucket: bucket,
-    previewImageKey: key,
-    previewImageWidth: 1200,
-    previewImageHeight: 630,
-  });
+  await createRoute(
+    env.ROUTES,
+    domain,
+    newRoute({
+      path,
+      type: 'r2',
+      target: 'previews-test/briefing.pdf',
+      previewTitle: 'Briefing',
+      previewImageBucket: bucket,
+      previewImageKey: key,
+      previewImageWidth: 1200,
+      previewImageHeight: 630,
+    }),
+  );
 }
 
 async function storedBytes(bucket: R2Bucket, key: string): Promise<Uint8Array | null> {
@@ -172,7 +177,7 @@ describe('measurePreviewImage', () => {
     // Configured but not bound in this deployment
     expect(
       await measurePreviewImage(
-        { ...env, ASSETS_BUCKET: undefined } as Bindings,
+        { ...env, ASSETS_BUCKET: undefined } as unknown as Bindings,
         'assets',
         IMAGE_KEY,
       ),
@@ -275,29 +280,37 @@ describe('replacing a preview image is refused', () => {
   });
 
   it('a route that serves the object and names it as its image counts too', async () => {
-    await createRoute(env.ROUTES, DOMAIN, {
-      path: '/self',
-      type: 'r2',
-      target: IMAGE_KEY,
-      bucket: 'assets',
-      previewTitle: 'Self',
-      previewImageBucket: 'assets',
-      previewImageKey: IMAGE_KEY,
-      previewImageWidth: 1200,
-      previewImageHeight: 630,
-    });
+    await createRoute(
+      env.ROUTES,
+      DOMAIN,
+      newRoute({
+        path: '/self',
+        type: 'r2',
+        target: IMAGE_KEY,
+        bucket: 'assets',
+        previewTitle: 'Self',
+        previewImageBucket: 'assets',
+        previewImageKey: IMAGE_KEY,
+        previewImageWidth: 1200,
+        previewImageHeight: 630,
+      }),
+    );
     const { status, body } = await upload('assets', IMAGE_KEY);
     expect(status).toBe(409);
     expect(body.message).toContain('links.example.com/self');
   });
 
   it('an overwrite of an object no route shows as its image succeeds as before', async () => {
-    await createRoute(env.ROUTES, DOMAIN, {
-      path: '/serves',
-      type: 'r2',
-      target: IMAGE_KEY,
-      bucket: 'assets',
-    });
+    await createRoute(
+      env.ROUTES,
+      DOMAIN,
+      newRoute({
+        path: '/serves',
+        type: 'r2',
+        target: IMAGE_KEY,
+        bucket: 'assets',
+      }),
+    );
     const { status } = await upload('assets', IMAGE_KEY);
     expect(status).toBe(201);
     expect(await auditActions()).toEqual(['r2_replace']);
@@ -349,19 +362,27 @@ describe('replacing a preview image is refused', () => {
     try {
       const key = 'previews/served.png';
       await env.ASSETS_BUCKET.put(key, IMAGE);
-      await createRoute(env.ROUTES, DOMAIN, {
-        path: '/served',
-        type: 'r2',
-        target: key,
-        bucket: 'assets',
-      });
+      await createRoute(
+        env.ROUTES,
+        DOMAIN,
+        newRoute({
+          path: '/served',
+          type: 'r2',
+          target: key,
+          bucket: 'assets',
+        }),
+      );
       // The same key in another bucket serves another object: not purged
-      await createRoute(env.ROUTES, DOMAIN, {
-        path: '/other-bucket',
-        type: 'r2',
-        target: key,
-        bucket: 'files',
-      });
+      await createRoute(
+        env.ROUTES,
+        DOMAIN,
+        newRoute({
+          path: '/other-bucket',
+          type: 'r2',
+          target: key,
+          bucket: 'files',
+        }),
+      );
       const list = vi.spyOn(env.ROUTES, 'list');
       const { status } = await upload('assets', key, true, { CLOUDFLARE_API_TOKEN: 'test-token' });
       expect(status).toBe(201);

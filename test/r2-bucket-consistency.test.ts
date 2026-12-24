@@ -106,8 +106,8 @@ describe('R2 bucket catalogue consistency', () => {
     // PROD physical names for the out-of-catalogue pair — the name invariant
     // above does not cover them, and a typo would break KV backups / feedback
     // attachments silently.
-    expect(prod.BACKUP_BUCKET).toBe('bifrost-backups');
-    expect(prod.FEEDBACK_BUCKET).toBe('bifrost-feedback');
+    expect(prod['BACKUP_BUCKET']).toBe('bifrost-backups');
+    expect(prod['FEEDBACK_BUCKET']).toBe('bifrost-feedback');
     // Enforce (not just document) the boundary: FEEDBACK_BUCKET must never
     // join the generic storage resolver.
     expect(Object.values(ALL_BUCKET_BINDINGS)).not.toContain('FEEDBACK_BUCKET');

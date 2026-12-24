@@ -155,20 +155,20 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('links.example.com');
-      expect(row.slug).toBe('/minimal');
-      expect(row.target_url).toBe('https://example.com');
-      expect(row.query_string).toBeNull();
-      expect(row.referrer).toBeNull();
-      expect(row.user_agent).toBeNull();
-      expect(row.country).toBeNull();
-      expect(row.city).toBeNull();
-      expect(row.colo).toBeNull();
-      expect(row.continent).toBeNull();
-      expect(row.http_protocol).toBeNull();
-      expect(row.timezone).toBeNull();
-      expect(row.ip_address).toBeNull();
-      expect(row.created_at).toBeTypeOf('number');
+      expect(row['domain']).toBe('links.example.com');
+      expect(row['slug']).toBe('/minimal');
+      expect(row['target_url']).toBe('https://example.com');
+      expect(row['query_string']).toBeNull();
+      expect(row['referrer']).toBeNull();
+      expect(row['user_agent']).toBeNull();
+      expect(row['country']).toBeNull();
+      expect(row['city']).toBeNull();
+      expect(row['colo']).toBeNull();
+      expect(row['continent']).toBeNull();
+      expect(row['http_protocol']).toBeNull();
+      expect(row['timezone']).toBeNull();
+      expect(row['ip_address']).toBeNull();
+      expect(row['created_at']).toBeTypeOf('number');
     });
 
     it('inserts a row with all optional fields populated', async () => {
@@ -196,19 +196,19 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('links.example.com');
-      expect(row.slug).toBe('/full-click');
-      expect(row.target_url).toBe('https://github.com/example-user');
-      expect(row.query_string).toBe('?utm_source=twitter');
-      expect(row.referrer).toBe('https://twitter.com');
-      expect(row.user_agent).toBe('Mozilla/5.0');
-      expect(row.country).toBe('SG');
-      expect(row.city).toBe('Singapore');
-      expect(row.colo).toBe('SIN');
-      expect(row.continent).toBe('AS');
-      expect(row.http_protocol).toBe('HTTP/2');
-      expect(row.timezone).toBe('Asia/Singapore');
-      expect(row.ip_address).toBe('1.2.3.4');
+      expect(row['domain']).toBe('links.example.com');
+      expect(row['slug']).toBe('/full-click');
+      expect(row['target_url']).toBe('https://github.com/example-user');
+      expect(row['query_string']).toBe('?utm_source=twitter');
+      expect(row['referrer']).toBe('https://twitter.com');
+      expect(row['user_agent']).toBe('Mozilla/5.0');
+      expect(row['country']).toBe('SG');
+      expect(row['city']).toBe('Singapore');
+      expect(row['colo']).toBe('SIN');
+      expect(row['continent']).toBe('AS');
+      expect(row['http_protocol']).toBe('HTTP/2');
+      expect(row['timezone']).toBe('Asia/Singapore');
+      expect(row['ip_address']).toBe('1.2.3.4');
     });
 
     it('does not throw on database error (swallows errors)', async () => {
@@ -249,13 +249,13 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/about');
-      expect(row.query_string).toBeNull();
-      expect(row.referrer).toBeNull();
-      expect(row.user_agent).toBeNull();
-      expect(row.country).toBeNull();
-      expect(row.created_at).toBeTypeOf('number');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/about');
+      expect(row['query_string']).toBeNull();
+      expect(row['referrer']).toBeNull();
+      expect(row['user_agent']).toBeNull();
+      expect(row['country']).toBeNull();
+      expect(row['created_at']).toBeTypeOf('number');
     });
 
     it('inserts a row with all optional fields populated', async () => {
@@ -282,18 +282,18 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/full-view');
-      expect(row.query_string).toBe('?page=2');
-      expect(row.referrer).toBe('https://google.com');
-      expect(row.user_agent).toBe('Chrome/120');
-      expect(row.country).toBe('MY');
-      expect(row.city).toBe('Kuala Lumpur');
-      expect(row.colo).toBe('KUL');
-      expect(row.continent).toBe('AS');
-      expect(row.http_protocol).toBe('HTTP/3');
-      expect(row.timezone).toBe('Asia/Kuala_Lumpur');
-      expect(row.ip_address).toBe('10.0.0.1');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/full-view');
+      expect(row['query_string']).toBe('?page=2');
+      expect(row['referrer']).toBe('https://google.com');
+      expect(row['user_agent']).toBe('Chrome/120');
+      expect(row['country']).toBe('MY');
+      expect(row['city']).toBe('Kuala Lumpur');
+      expect(row['colo']).toBe('KUL');
+      expect(row['continent']).toBe('AS');
+      expect(row['http_protocol']).toBe('HTTP/3');
+      expect(row['timezone']).toBe('Asia/Kuala_Lumpur');
+      expect(row['ip_address']).toBe('10.0.0.1');
     });
 
     it('does not throw on database error (swallows errors)', async () => {
@@ -328,15 +328,15 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/files/doc.pdf');
-      expect(row.r2_key).toBe('documents/doc.pdf');
-      expect(row.content_type).toBeNull();
-      expect(row.file_size).toBeNull();
-      expect(row.cache_status).toBeNull();
-      expect(row.query_string).toBeNull();
-      expect(row.referrer).toBeNull();
-      expect(row.created_at).toBeTypeOf('number');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/files/doc.pdf');
+      expect(row['r2_key']).toBe('documents/doc.pdf');
+      expect(row['content_type']).toBeNull();
+      expect(row['file_size']).toBeNull();
+      expect(row['cache_status']).toBeNull();
+      expect(row['query_string']).toBeNull();
+      expect(row['referrer']).toBeNull();
+      expect(row['created_at']).toBeTypeOf('number');
     });
 
     it('inserts a row with all optional fields populated', async () => {
@@ -367,22 +367,22 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/files/full-doc.pdf');
-      expect(row.r2_key).toBe('documents/full-doc.pdf');
-      expect(row.content_type).toBe('application/pdf');
-      expect(row.file_size).toBe(1048576);
-      expect(row.cache_status).toBe('HIT');
-      expect(row.query_string).toBe('?v=2');
-      expect(row.referrer).toBe('https://example.com/docs');
-      expect(row.user_agent).toBe('Safari/17');
-      expect(row.country).toBe('US');
-      expect(row.city).toBe('New York');
-      expect(row.colo).toBe('EWR');
-      expect(row.continent).toBe('NA');
-      expect(row.http_protocol).toBe('HTTP/2');
-      expect(row.timezone).toBe('America/New_York');
-      expect(row.ip_address).toBe('192.168.1.1');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/files/full-doc.pdf');
+      expect(row['r2_key']).toBe('documents/full-doc.pdf');
+      expect(row['content_type']).toBe('application/pdf');
+      expect(row['file_size']).toBe(1048576);
+      expect(row['cache_status']).toBe('HIT');
+      expect(row['query_string']).toBe('?v=2');
+      expect(row['referrer']).toBe('https://example.com/docs');
+      expect(row['user_agent']).toBe('Safari/17');
+      expect(row['country']).toBe('US');
+      expect(row['city']).toBe('New York');
+      expect(row['colo']).toBe('EWR');
+      expect(row['continent']).toBe('NA');
+      expect(row['http_protocol']).toBe('HTTP/2');
+      expect(row['timezone']).toBe('America/New_York');
+      expect(row['ip_address']).toBe('192.168.1.1');
     });
 
     it('does not throw on database error (swallows errors)', async () => {
@@ -421,15 +421,15 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/api/data');
-      expect(row.target_url).toBe('https://api.example.com/api/data');
-      expect(row.response_status).toBeNull();
-      expect(row.content_type).toBeNull();
-      expect(row.content_length).toBeNull();
-      expect(row.query_string).toBeNull();
-      expect(row.referrer).toBeNull();
-      expect(row.created_at).toBeTypeOf('number');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/api/data');
+      expect(row['target_url']).toBe('https://api.example.com/api/data');
+      expect(row['response_status']).toBeNull();
+      expect(row['content_type']).toBeNull();
+      expect(row['content_length']).toBeNull();
+      expect(row['query_string']).toBeNull();
+      expect(row['referrer']).toBeNull();
+      expect(row['created_at']).toBeTypeOf('number');
     });
 
     it('inserts a row with all optional fields populated', async () => {
@@ -460,22 +460,22 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.path).toBe('/api/full-proxy');
-      expect(row.target_url).toBe('https://api.example.com/api/full-proxy');
-      expect(row.response_status).toBe(200);
-      expect(row.content_type).toBe('application/json');
-      expect(row.content_length).toBe(4096);
-      expect(row.query_string).toBe('?format=json');
-      expect(row.referrer).toBe('https://example.com');
-      expect(row.user_agent).toBe('Axios/1.6');
-      expect(row.country).toBe('JP');
-      expect(row.city).toBe('Tokyo');
-      expect(row.colo).toBe('NRT');
-      expect(row.continent).toBe('AS');
-      expect(row.http_protocol).toBe('HTTP/2');
-      expect(row.timezone).toBe('Asia/Tokyo');
-      expect(row.ip_address).toBe('203.0.113.42');
+      expect(row['domain']).toBe('example.com');
+      expect(row['path']).toBe('/api/full-proxy');
+      expect(row['target_url']).toBe('https://api.example.com/api/full-proxy');
+      expect(row['response_status']).toBe(200);
+      expect(row['content_type']).toBe('application/json');
+      expect(row['content_length']).toBe(4096);
+      expect(row['query_string']).toBe('?format=json');
+      expect(row['referrer']).toBe('https://example.com');
+      expect(row['user_agent']).toBe('Axios/1.6');
+      expect(row['country']).toBe('JP');
+      expect(row['city']).toBe('Tokyo');
+      expect(row['colo']).toBe('NRT');
+      expect(row['continent']).toBe('AS');
+      expect(row['http_protocol']).toBe('HTTP/2');
+      expect(row['timezone']).toBe('Asia/Tokyo');
+      expect(row['ip_address']).toBe('203.0.113.42');
     });
 
     it('does not throw on database error (swallows errors)', async () => {
@@ -515,14 +515,14 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBeGreaterThanOrEqual(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.action).toBe('create');
-      expect(row.actor_login).toBeNull();
-      expect(row.actor_name).toBeNull();
-      expect(row.path).toBeNull();
-      expect(row.details).toBeNull();
-      expect(row.ip_address).toBeNull();
-      expect(row.created_at).toBeTypeOf('number');
+      expect(row['domain']).toBe('example.com');
+      expect(row['action']).toBe('create');
+      expect(row['actor_login']).toBeNull();
+      expect(row['actor_name']).toBeNull();
+      expect(row['path']).toBeNull();
+      expect(row['details']).toBeNull();
+      expect(row['ip_address']).toBeNull();
+      expect(row['created_at']).toBeTypeOf('number');
     });
 
     it('inserts a row with all optional fields populated', async () => {
@@ -546,15 +546,15 @@ describe('recording functions', () => {
 
       expect(result.results.length).toBe(1);
       const row = result.results[0];
-      expect(row.domain).toBe('example.com');
-      expect(row.action).toBe('update');
-      expect(row.actor_login).toBe('admin@example.com');
-      expect(row.actor_name).toBe('Example Admin');
-      expect(row.path).toBe('/linkedin');
-      expect(row.details).toBe(
+      expect(row['domain']).toBe('example.com');
+      expect(row['action']).toBe('update');
+      expect(row['actor_login']).toBe('admin@example.com');
+      expect(row['actor_name']).toBe('Example Admin');
+      expect(row['path']).toBe('/linkedin');
+      expect(row['details']).toBe(
         JSON.stringify({ before: { target: 'old' }, after: { target: 'new' } }),
       );
-      expect(row.ip_address).toBe('10.0.0.5');
+      expect(row['ip_address']).toBe('10.0.0.5');
     });
 
     it('records all audit action types', async () => {
@@ -584,7 +584,7 @@ describe('recording functions', () => {
           .all();
 
         expect(result.results.length).toBe(1);
-        expect(result.results[0].action).toBe(action);
+        expect(result.results[0]['action']).toBe(action);
       }
     });
 

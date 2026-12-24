@@ -19,7 +19,7 @@ import {
 
 const SUMMARY_RUNS = 3;
 const TEST_ENV = (import.meta as ImportMeta & { env: Record<string, string | undefined> }).env;
-const RUN_BENCHMARK = TEST_ENV.VITE_RUN_ANALYTICS_PERFORMANCE_GATE === '1';
+const RUN_BENCHMARK = TEST_ENV['VITE_RUN_ANALYTICS_PERFORMANCE_GATE'] === '1';
 
 describe.skipIf(!RUN_BENCHMARK)('analytics summary time, for information', () => {
   beforeAll(async () => {

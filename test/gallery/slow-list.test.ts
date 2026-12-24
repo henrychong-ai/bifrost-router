@@ -166,7 +166,7 @@ describe('a marked link that cannot be listed now', () => {
       env: { DB: recovering },
     });
     expect(answer.status).toBe(201);
-    expect(answer.body.data?.galleryNote).toBe(GALLERY_DELAYED_NOTE);
+    expect(answer.body.data?.['galleryNote']).toBe(GALLERY_DELAYED_NOTE);
     expect(await listedPaths()).toEqual(['/onboarding']);
   });
 

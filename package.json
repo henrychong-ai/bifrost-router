@@ -14,7 +14,7 @@
     "format": "biome check --write .",
     "format:check": "biome check .",
     "check": "pnpm run redaction:check && pnpm run lint && pnpm run boundary:check && pnpm run names:check && pnpm -C admin run lint && pnpm run format:check && pnpm run typecheck && pnpm run -r typecheck && pnpm run test:gates && pnpm run test && pnpm run -r test && pnpm run changelog:check && pnpm run types:check && pnpm -C admin run build && pnpm run check:changelog-bundle && pnpm run check:changelog-chunk && pnpm run check:dashboard-size && pnpm run benchmark:analytics && pnpm run benchmark:routing && pnpm run benchmark:unified-disabled && pnpm run wrangler:check && pnpm run public:check",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc -p test/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
@@ -79,6 +79,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.12",
     "@cloudflare/vitest-plugin": "1.13.2",
+    "@types/node": "^26.6.12",
     "@vitest/coverage-istanbul": "^5.1.2",
     "@vitest/coverage-v8": "^5.1.2",
     "drizzle-kit": "^0.31.11",

@@ -89,8 +89,9 @@ afterEach(() => vi.restoreAllMocks());
 
 const atPath = async () => (await listedPaths()).filter(path => path === '/onboarding');
 const mark = async () =>
-  ((await env.ROUTES.get(`${DOMAIN}:/onboarding`, 'json')) as Record<string, unknown>)
-    ?.showInGallery;
+  ((await env.ROUTES.get(`${DOMAIN}:/onboarding`, 'json')) as Record<string, unknown>)?.[
+    'showInGallery'
+  ];
 
 describe.each(goes)('a marked link that was %s', (_gone, go) => {
   describe.each(comes)('and an unmarked one %s at its path', (_came, come) => {

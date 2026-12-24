@@ -379,7 +379,7 @@ describe('file routes serve GET and HEAD only', () => {
 
     it('refuses before the bucket and key checks, so a broken route config is not revealed', async () => {
       const app = new Hono<AppEnv>();
-      app.all('/media', c => handleR2(c, { ...r2Route, bucket: 'no-such-bucket' }));
+      app.all('/media', c => handleR2(c, { ...r2Route, bucket: 'no-such-bucket' as 'files' }));
       const response = await app.fetch(new Request('http://localhost/media', { method: 'PUT' }), {
         ENVIRONMENT: 'development',
       });

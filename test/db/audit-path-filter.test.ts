@@ -48,26 +48,26 @@ const ids = {} as Record<string, number>;
 
 beforeAll(async () => {
   await createAuditLogsTable();
-  ids.moved = await insert({
+  ids['moved'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/brochure-2027',
     details: migrate('/Brochure-2026', '/brochure-2027'),
   });
-  ids.created = await insert({
+  ids['created'] = await insert({
     domain: A,
     action: 'create',
     path: '/brochure-2026',
     details: null,
   });
   // A non-migrate row whose details carry an oldPath key: never read
-  ids.updateWithKey = await insert({
+  ids['updateWithKey'] = await insert({
     domain: A,
     action: 'update',
     path: '/other',
     details: migrate('/brochure-2026-update', '/other'),
   });
-  ids.transfer = await insert({
+  ids['transfer'] = await insert({
     domain: B,
     action: 'transfer',
     path: '/kept',
@@ -79,64 +79,64 @@ beforeAll(async () => {
     }),
   });
   // A migrate row in a domain the search is not scoped to
-  ids.outside = await insert({
+  ids['outside'] = await insert({
     domain: OUTSIDE,
     action: 'migrate',
     path: '/new-outside',
     details: migrate('/brochure-outside', '/new-outside'),
   });
   // Malformed and wrongly typed details on migrate rows
-  ids.malformed = await insert({
+  ids['malformed'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m1',
     details: '{"oldPath": "/brochure-bad"',
   });
-  ids.nullDetails = await insert({ domain: A, action: 'migrate', path: '/m2', details: null });
-  ids.numberOldPath = await insert({
+  ids['nullDetails'] = await insert({ domain: A, action: 'migrate', path: '/m2', details: null });
+  ids['numberOldPath'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m3',
     details: migrate(918273, '/m3'),
   });
-  ids.arrayOldPath = await insert({
+  ids['arrayOldPath'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m4',
     details: migrate(['/brochure-array'], '/m4'),
   });
-  ids.nestedOldPath = await insert({
+  ids['nestedOldPath'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m5',
     details: JSON.stringify({ before: { oldPath: '/brochure-nested' } }),
   });
-  ids.arrayDetails = await insert({
+  ids['arrayDetails'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m6',
     details: '["/brochure-top"]',
   });
-  ids.notJson = await insert({
+  ids['notJson'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/m7',
     details: 'oldPath=/brochure-text',
   });
   // Literal matching on the old path
-  ids.percent = await insert({
+  ids['percent'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/sale-new',
     details: migrate('/sale-50%-off', '/sale-new'),
   });
-  ids.percentDecoy = await insert({
+  ids['percentDecoy'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/sale-new-2',
     details: migrate('/sale-50x-off', '/sale-new-2'),
   });
-  ids.accented = await insert({
+  ids['accented'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/cafe-new',
@@ -144,7 +144,7 @@ beforeAll(async () => {
   });
   // A hand-written record with duplicate oldPath keys (the Worker's writer
   // cannot produce one: it builds details with JSON.stringify of an object)
-  ids.duplicateKeys = await insert({
+  ids['duplicateKeys'] = await insert({
     domain: A,
     action: 'migrate',
     path: '/dup-new',
@@ -173,13 +173,13 @@ const idsOf = (items: Array<{ id: number }>) =>
 describe('the audit path filter on migrate entries (v1.51.0)', () => {
   it('finds a migrate entry by its old path, ASCII case-insensitively, beside path matches', async () => {
     const result = await getAuditLogs(db, { domain: A, path: 'brochure-2026' });
-    expect(idsOf(result.items)).toEqual([ids.moved, ids.created].toSorted((a, b) => a - b));
+    expect(idsOf(result.items)).toEqual([ids['moved'], ids['created']].toSorted((a, b) => a - b));
     expect(result.meta.total).toBe(2);
   });
 
   it('the new path still matches the row itself', async () => {
     const result = await getAuditLogs(db, { domain: A, path: '/brochure-2027' });
-    expect(idsOf(result.items)).toEqual([ids.moved]);
+    expect(idsOf(result.items)).toEqual([ids['moved']]);
   });
 
   it('reads oldPath on migrate rows only: an update or transfer row carrying the key is not matched', async () => {
@@ -197,16 +197,16 @@ describe('the audit path filter on migrate entries (v1.51.0)', () => {
     // The row exists, and the branch finds it in its own domain and unscoped
     expect(
       idsOf((await getAuditLogs(db, { domain: OUTSIDE, path: 'brochure-outside' })).items),
-    ).toEqual([ids.outside]);
+    ).toEqual([ids['outside']]);
     expect(idsOf((await getAuditLogs(db, { path: 'brochure-outside' })).items)).toEqual([
-      ids.outside,
+      ids['outside'],
     ]);
   });
 
   it('is ANDed with the action and actor conditions', async () => {
     expect(
       idsOf((await getAuditLogs(db, { action: 'create', path: 'brochure-2026' })).items),
-    ).toEqual([ids.created]);
+    ).toEqual([ids['created']]);
     expect(
       (await getAuditLogs(db, { actor: 'someone@example.net', path: 'brochure-2026' })).items,
     ).toEqual([]);
@@ -227,19 +227,19 @@ describe('the audit path filter on migrate entries (v1.51.0)', () => {
 
   it('a NULL details row is still found by its own path', async () => {
     const result = await getAuditLogs(db, { domain: A, path: '/m2' });
-    expect(idsOf(result.items)).toEqual([ids.nullDetails]);
+    expect(idsOf(result.items)).toEqual([ids['nullDetails']]);
   });
 
   it('the old-path match is literal: % and _ are not wildcards', async () => {
     expect(idsOf((await getAuditLogs(db, { domain: A, path: '50%-off' })).items)).toEqual([
-      ids.percent,
+      ids['percent'],
     ]);
     expect((await getAuditLogs(db, { domain: A, path: 'sale-50_-off' })).items).toEqual([]);
   });
 
   it('the old-path match folds ASCII letters only', async () => {
     expect(idsOf((await getAuditLogs(db, { domain: A, path: 'CAFÉ' })).items)).toEqual([
-      ids.accented,
+      ids['accented'],
     ]);
     expect((await getAuditLogs(db, { domain: A, path: 'café' })).items).toEqual([]);
   });
@@ -257,7 +257,7 @@ describe('the audit path filter on migrate entries (v1.51.0)', () => {
   // the last). Pinned so a SQLite change to this behaviour is noticed.
   it('accepted limit: a duplicate-key record does not error and is found by its first oldPath only', async () => {
     expect(idsOf((await getAuditLogs(db, { domain: A, path: 'dup-first-value' })).items)).toEqual([
-      ids.duplicateKeys,
+      ids['duplicateKeys'],
     ]);
     expect((await getAuditLogs(db, { domain: A, path: 'dup-second-value' })).items).toEqual([]);
   });
@@ -271,7 +271,7 @@ describe('the audit path filter on migrate entries (v1.51.0)', () => {
     expect(page.meta.hasMore).toBe(true);
     const all = await getAuditLogs(db, { domain: A, path: 'count-only-old', limit: 100 });
     expect(idsOf(all.items)).toEqual(
-      [ids.countOnlyA, ids.countOnlyB, ids.countOnlyC].toSorted((a, b) => a - b),
+      [ids['countOnlyA'], ids['countOnlyB'], ids['countOnlyC']].toSorted((a, b) => a - b),
     );
     expect(all.meta.total).toBe(3);
     expect(all.meta.hasMore).toBe(false);

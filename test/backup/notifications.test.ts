@@ -21,11 +21,12 @@ import {
   HEALTH_CHECK_UNAVAILABLE,
   notifyBackupOutcome,
 } from '../../src/backup/notifications';
+import type { BackupResult } from '../../src/backup/types';
 import type { Bindings } from '../../src/types';
 
 /** A placeholder in the incoming-webhook shape; no such hook exists. */
 const WEBHOOK = 'https://hooks.slack.com/services/T000/B000/fixture-only';
-const ok = { success: true, duration: 5, manifest: undefined } as const;
+const ok = { success: true, duration: 5 } as const;
 const bucket = {} as R2Bucket;
 const baseEnv = { ENVIRONMENT: 'production', BACKUP_BUCKET: bucket } as unknown as Bindings;
 const withHook = (extra: Partial<Bindings> = {}) =>
@@ -55,7 +56,11 @@ function withCredentials(url: string): string {
 }
 
 /** A failed run's result with `error` as its failure text. */
-const failed = (error?: string) => ({ success: false, error, duration: 1 });
+const failed = (error?: string): BackupResult => ({
+  success: false,
+  duration: 1,
+  ...(error !== undefined && { error }),
+});
 
 /** The one request sent: checks how it was sent and returns its payload. */
 function sentPayload() {
@@ -263,7 +268,11 @@ describe('notifyBackupOutcome', () => {
 
   it('alerts as failed when the bucket is unbound even on a reported success', async () => {
     const check = vi.fn<HealthCheck>();
-    await notifyBackupOutcome(withHook({ BACKUP_BUCKET: undefined }), ok, check);
+    await notifyBackupOutcome(
+      withHook({ BACKUP_BUCKET: undefined } as unknown as Partial<Bindings>),
+      ok,
+      check,
+    );
     expect(check).not.toHaveBeenCalled();
     expect(sentPayload().text).toBe('Bifrost backup FAILED (production)');
   });
@@ -373,8 +382,8 @@ describe('notifyBackupOutcome', () => {
   });
 
   it.each([200, 404])('discards the response body unread (HTTP %i)', async status => {
-    const cancel = vi.fn<UnderlyingSourceCancelCallback>();
-    const pull = vi.fn<UnderlyingSourcePullCallback<Uint8Array>>();
+    const cancel = vi.fn<NonNullable<UnderlyingSource<Uint8Array>['cancel']>>();
+    const pull = vi.fn<NonNullable<UnderlyingSource<Uint8Array>['pull']>>();
     const body = new ReadableStream<Uint8Array>({ pull, cancel }, { highWaterMark: 0 });
     vi.mocked(fetch).mockResolvedValue(new Response(body, { status }));
     await notifyBackupOutcome(withHook(), failed('x'), vi.fn<HealthCheck>());

@@ -130,8 +130,8 @@ describe('legacy recorders never persist a credential', () => {
     // `example.com` is the one domain with a service-binding fallback, and an
     // HTML response from it is what drives `recordPageView`.
     const bindings = env as unknown as Record<string, unknown>;
-    const original = bindings.EXAMPLE_SITE;
-    bindings.EXAMPLE_SITE = {
+    const original = bindings['EXAMPLE_SITE'];
+    bindings['EXAMPLE_SITE'] = {
       fetch: async () =>
         new Response('<html lang="en"><body>hi</body></html>', {
           headers: { 'Content-Type': 'text/html; charset=utf-8' },
@@ -151,7 +151,7 @@ describe('legacy recorders never persist a credential', () => {
       expect(row?.referrer).toBe(REDACTED_REFERRER);
       expect(JSON.stringify(row)).not.toContain('LIVE-GRANT');
     } finally {
-      bindings.EXAMPLE_SITE = original;
+      bindings['EXAMPLE_SITE'] = original;
     }
   });
 

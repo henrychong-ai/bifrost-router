@@ -6,13 +6,17 @@ import {
   MISSING_DOMAIN_ERROR,
 } from '../../src/routes/request-context';
 
-function context(options: { adminDomain?: string; headerDomain?: string; queryDomain?: string }) {
+function context(options: {
+  adminDomain?: string | undefined;
+  headerDomain?: string;
+  queryDomain?: string;
+}) {
   return {
     req: {
       header: (name: string) => (name === 'X-Domain' ? options.headerDomain : undefined),
       query: (name: string) => (name === 'domain' ? options.queryDomain : undefined),
     },
-    env: { ADMIN_API_DOMAIN: options.adminDomain },
+    env: options.adminDomain === undefined ? {} : { ADMIN_API_DOMAIN: options.adminDomain },
   };
 }
 

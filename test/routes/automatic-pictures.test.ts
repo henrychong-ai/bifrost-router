@@ -60,7 +60,7 @@ async function call(method: string, path: string, body?: Record<string, unknown>
         'CF-Connecting-IP': '203.0.113.7',
         ...(json && { 'Content-Type': 'application/json' }),
       },
-      body: json ? JSON.stringify(body) : (body as FormData | undefined),
+      ...(body !== undefined && { body: json ? JSON.stringify(body) : (body as FormData) }),
     }),
     { ...env, ADMIN_API_DOMAIN: 'bifrost.example.com', FILES_USER1_BUCKET: PRIVATE, ...overrides },
     ctx,

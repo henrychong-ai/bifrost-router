@@ -23,7 +23,7 @@ interface Gallery {
   links: { path: string }[];
 }
 const galleries = async (query = '', options = {}) =>
-  (await call('GET', `/gallery${query}`, undefined, options)).body.data?.galleries as Gallery[];
+  (await call('GET', `/gallery${query}`, undefined, options)).body.data?.['galleries'] as Gallery[];
 const put = (body: unknown, options = {}, domain: string = DOMAIN) =>
   call('PUT', `/gallery/settings?domain=${domain}`, body, options);
 /** A change whose body is this very text. */
@@ -105,7 +105,7 @@ describe('PUT /api/gallery/settings', () => {
       actor_login: 'owner@example.com',
       ip_address: '203.0.113.7',
     });
-    expect(JSON.parse(String(row?.details))).toMatchObject({
+    expect(JSON.parse(String(row?.['details']))).toMatchObject({
       changes: { enabled: true },
       after: { ...OFF, enabled: true },
     });
@@ -129,7 +129,7 @@ describe('PUT /api/gallery/settings', () => {
     });
     const answer = await put({ enabled: true }, { env: { DB: unreadable } });
     expect(answer).toMatchObject({ status: 503, body: { success: false } });
-    expect((await galleries(`?domain=${DOMAIN}`))[0]?.settings.enabled).toBe(true);
+    expect((await galleries(`?domain=${DOMAIN}`))[0]?.settings['enabled']).toBe(true);
     const details = await env.DB.prepare(
       "SELECT details FROM audit_logs WHERE action = 'gallery_settings_update'",
     ).first<string>('details');

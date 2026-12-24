@@ -827,7 +827,7 @@ development shadow stream enabled beyond short-lived testing.
 ```bash
 pnpm run dev          # Local dev server (localhost:8787)
 pnpm run check        # Full quality, test, build, performance, and dry-run gate
-pnpm run typecheck    # TypeScript check
+pnpm run typecheck    # TypeScript check of the Worker and the root tests
 pnpm run lint         # Lint all packages
 pnpm run deploy:dev   # Deploy to dev environment
 ```

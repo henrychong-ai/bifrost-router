@@ -216,7 +216,7 @@ describe('scheduled backup alerting', () => {
   const WEBHOOK = 'https://hooks.slack.com/services/T000/B000/fixture-only';
   const configured = (extra: Partial<Bindings> = {}) =>
     ({ ...env, BACKUP_ALERT_SLACK_WEBHOOK: WEBHOOK, ...extra }) as unknown as Bindings;
-  const unbound = { BACKUP_BUCKET: undefined } as Partial<Bindings>;
+  const unbound = { BACKUP_BUCKET: undefined } as unknown as Partial<Bindings>;
 
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response('ok')));

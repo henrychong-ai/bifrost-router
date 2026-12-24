@@ -18,6 +18,10 @@ describe('writeManifest', () => {
     domains: ['links.example.com', 'example.com'],
     totalRoutes: 150,
     file: 'daily/20260219/kv-routes.ndjson.gz',
+    skippedNotJson: 0,
+    skippedOverLineLimit: 0,
+    skippedOverLineLimitKeys: [],
+    runId: 'run-a',
   };
 
   beforeEach(async () => {

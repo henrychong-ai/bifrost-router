@@ -86,14 +86,18 @@ const EXEMPTION = /^\/\/\s*boundary-ok:\s*\S/;
 let api;
 
 /**
+ * TypeScript's own compiler. It is a native program the package talks to: started on
+ * first use, once per process, and it ends with the process.
+ */
+export const compiler = () => (api ??= new API());
+
+/**
  * The syntax tree of one text, as the compiler reads a file of that name (its
- * extension decides between TypeScript, JavaScript and JSX). The compiler is a native
- * program the package talks to: started on first use, once per process, and it ends
- * with the process. The tree is a copy here, so the compiler's own goes at once.
+ * extension decides between TypeScript, JavaScript and JSX). The tree is a copy here,
+ * so the compiler's own goes at once.
  */
 export function parseSource(fileName, text) {
-  api ??= new API();
-  const parsed = api.createSourceFile(fileName, text);
+  const parsed = compiler().createSourceFile(fileName, text);
   parsed.dispose();
   return parsed.sourceFile;
 }

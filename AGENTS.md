@@ -164,7 +164,7 @@ pnpm run benchmark:routing # Processor time of a route lookup, information only 
 pnpm run lint         # Lint (oxlint)
 pnpm run format       # Format and sort imports (biome check --write)
 pnpm run format:check # Format and import-order check (CI)
-pnpm run typecheck    # TypeScript check
+pnpm run typecheck    # TypeScript check of the Worker and the root tests
 pnpm run check        # Full quality, test, build, performance, dry-run, and public gate
 pnpm run boundary:check # Boundary-read gate (scripts/check-boundary-reads.mjs)
 pnpm run names:check  # Name-keyed read gate (scripts/check-name-keyed-reads.mjs, v1.51.1)
@@ -2187,7 +2187,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Oxlint override — test setup files:** `import/no-unassigned-import` is off for `test/setup.*`, `*.setup.*` and `setupTests.*`, as in the lint template.
 
-**Oxlint override — files outside every tsconfig (`test/**`, `scripts/**`, `shared/src/**/*.test.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. No tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; the root tsconfig covers `src/` only; the scripts are plain JavaScript), so tsgolint has no type information for them: the Worker bindings, `cloudflare:test` and the ES2023 library read as error types, and the rules cannot judge the code. The non-type-aware rules still run. To close the gap, give each a lint tsconfig, with the root tests' `cloudflare:test` environment typed as the Worker bindings.
+**Oxlint override — files outside every tsconfig (`test/**`, `scripts/**`, `shared/src/**/*.test.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. Except for the root tests no tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; the scripts are plain JavaScript), so tsgolint has no type information for them and the rules cannot judge the code. The non-type-aware rules still run. The root tests have a project now (`test/tsconfig.json`), so the rules can be turned on for them, one at a time.
 
 **Oxlint rule options:** `no-underscore-dangle` takes `allow: ["__APP_VERSION__", "_internal"]` — Vite's build-time version define and the `_internal` test seams exported by the audit poller and the R2 event consumer. Function parameters keep the `^_` unused convention (the rule allows them); an unused local is removed rather than renamed `_x`, which the rule flags. `vitest/expect-expect` takes `assertFunctionNames: ["expect", "expect*"]`, so a test asserting through a helper named `expect…` counts as having an assertion. `jsx-a11y/label-has-associated-control` takes `controlComponents: ["Input", "Select", "Switch"]` and `depth: 3`, so a `<label>` wrapping a shadcn control counts as associated; a sibling label needs `htmlFor` and the control an `id` (on a Select, the `SelectTrigger`).
 
@@ -2196,6 +2196,8 @@ preview id beside the production binding while it deploys `database_id`.
 **Oxlint override — vendored credential-policy test (`test/utils/credential-redaction.test.ts`):** `no-shadow` is off for this one file. It is byte-pinned by `credential-redaction.json` (`pnpm run redaction:check`), so neither a rename nor an inline disable comment can be applied locally; fix the shadowed `target` in the canonical copy when the policy is next revised.
 
 ### TypeScript configuration
+
+**The root tests are type-checked, with no error allowed.** `pnpm run typecheck` checks the Worker, then `test/tsconfig.json`: every file in `test/`, as strict as the Worker. `test/env.d.ts` types the `env` of `cloudflare:test` as the Worker's bindings, and names those `vitest.config.ts` always gives. `test/loose-json.d.ts` lets a test read `await response.json()` without a type; no project of deployed code reads it, where an answer stays `unknown`. A new route for the KV layer comes from `newRoute` (`test/helpers.ts`). `scripts/check-test-types.test.mjs` holds all of this.
 
 **Compiler:** `typescript@~7.1.2` in all four packages. It is a native program: it checks types, and builds `shared` and the MCP server; Wrangler and Vite build what the Worker and the dashboard run. Keep the range `~7.1`: a minor version can change what is an error.
 
@@ -2207,6 +2209,7 @@ preview id beside the production binding while it deploys `database_id`.
 | `shared`, `mcp` | on | on | on | on |
 | `admin/tsconfig.app.json` | **off** (below) | on | on | on |
 | `admin/tsconfig.node.json` | on | on | on | on |
+| Root tests (`test/tsconfig.json`) | on | on | on | **off**, as the Worker |
 
 - No tsconfig sets `baseUrl` (an error in TypeScript 7); `paths` is relative to the tsconfig. `types` is `[]` by default, so every project lists its own.
 - **`exactOptionalPropertyTypes` is off for the dashboard app.** 43 findings: 39 need only the own-type widening below, but the other four pass possibly-undefined props to third-party components (Radix `Select` `value` twice, and the vendored shadcn `dropdown-menu` `checked` and `sonner` `theme`). Satisfying those means leaving React props out in vendored `components/ui/**` and relying on each library reading an omitted prop as it reads `undefined`, which no dashboard test renders.

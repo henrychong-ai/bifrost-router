@@ -28,6 +28,7 @@ import { createRoute, listAllDomainRoutes } from '../../src/kv/routes';
 import { qrKey, routeKey } from '../../src/kv/schema';
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv } from '../../src/types';
+import { newRoute } from '../helpers';
 
 const VALID_KEY = 'test-api-key-12345'; // gitleaks:allow — test placeholder, not a credential
 const DOMAIN = 'example.com';
@@ -506,11 +507,15 @@ describe('QR API (v1.30.0 port seams)', () => {
     expect(missing.status).toBe(404);
 
     // …and an SVG once the route exists.
-    await createRoute(env.ROUTES, DOMAIN, {
-      path: '/qr-target',
-      type: 'redirect',
-      target: 'https://example.com/target',
-    });
+    await createRoute(
+      env.ROUTES,
+      DOMAIN,
+      newRoute({
+        path: '/qr-target',
+        type: 'redirect',
+        target: 'https://example.com/target',
+      }),
+    );
     const ok = await fetchSettled(authedJson('GET', `${BASE}/from-route?path=/qr-target`));
     expect(ok.status).toBe(200);
     expect(ok.headers.get('Cache-Control')).toBe('private, no-store');
@@ -538,11 +543,15 @@ describe('QR API (v1.30.0 port seams)', () => {
   });
 
   it('includes qr: records in the daily KV backup alongside routes (v1.30.0 regression)', async () => {
-    await createRoute(env.ROUTES, DOMAIN, {
-      path: '/backup-probe',
-      type: 'redirect',
-      target: 'https://example.com',
-    });
+    await createRoute(
+      env.ROUTES,
+      DOMAIN,
+      newRoute({
+        path: '/backup-probe',
+        type: 'redirect',
+        target: 'https://example.com',
+      }),
+    );
     await fetchSettled(
       authedJson('POST', `${BASE}?domain=${DOMAIN}`, {
         type: 'text',
@@ -719,11 +728,15 @@ describe('QR API (v1.30.0 port seams)', () => {
       expect(await image()).toBe(renderQrSvg(`https://${DOMAIN}/linked-img`, design));
       // A readable route: its short URL
       await env.ROUTES.delete(routeKey(DOMAIN, '/linked-img'));
-      await createRoute(env.ROUTES, DOMAIN, {
-        path: '/linked-img',
-        type: 'redirect',
-        target: 'https://example.com/t',
-      });
+      await createRoute(
+        env.ROUTES,
+        DOMAIN,
+        newRoute({
+          path: '/linked-img',
+          type: 'redirect',
+          target: 'https://example.com/t',
+        }),
+      );
       expect(await image()).toBe(renderQrSvg(`https://${DOMAIN}/linked-img`, design));
       // from-route refuses an unreadable route as every route read does
       await env.ROUTES.put(routeKey(DOMAIN, '/linked-img'), '{"broken"');
@@ -753,7 +766,7 @@ describe('QR API (v1.30.0 port seams)', () => {
         success: true,
         data: { deleted: true, id: 'test-unreadable' },
       });
-      expect(get.mock.calls.filter(call => call[0] === key)).toHaveLength(1);
+      expect(get.mock.calls.filter(([read]) => String(read) === key)).toHaveLength(1);
     } finally {
       get.mockRestore();
       warn.mockRestore();
@@ -784,7 +797,7 @@ describe('QR API (v1.30.0 port seams)', () => {
         authedJson('DELETE', `${BASE}/test-one-read?domain=${DOMAIN}`),
       );
       expect(response.status).toBe(200);
-      expect(get.mock.calls.filter(call => call[0] === key)).toHaveLength(1);
+      expect(get.mock.calls.filter(([read]) => String(read) === key)).toHaveLength(1);
     } finally {
       get.mockRestore();
     }

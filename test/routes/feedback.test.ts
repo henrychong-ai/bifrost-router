@@ -168,7 +168,11 @@ describe('feedback API - auth + lifecycle', () => {
     return res;
   }
 
-  const BASE = { type: 'bug', title: 'Login broken', description: 'It does nothing' };
+  const BASE: Record<string, string> = {
+    type: 'bug',
+    title: 'Login broken',
+    description: 'It does nothing',
+  };
 
   async function submit(fields = BASE, files: File[] = []): Promise<Response> {
     return fetchSettled(submitReq(fields, files));

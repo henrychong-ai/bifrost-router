@@ -18,13 +18,22 @@ async function clearBackupBucket(): Promise<void> {
   }
 }
 
+/** The rest of a run's result, where no record was left out. */
+const NOTHING_SKIPPED = {
+  domains: [],
+  skippedNotJson: 0,
+  skippedOverLineLimit: 0,
+  skippedOverLineLimitKeys: [],
+  runId: 'run-a',
+};
+
 /**
  * Clear all keys from the ROUTES KV namespace
  */
 async function clearKV(): Promise<void> {
   let cursor: string | undefined;
   do {
-    const result = await env.ROUTES.list({ cursor });
+    const result = await env.ROUTES.list(cursor === undefined ? {} : { cursor });
     for (const key of result.keys) {
       await env.ROUTES.delete(key.name);
     }
@@ -507,7 +516,7 @@ describe('handleScheduled', () => {
       await gzipCompress('{"key":"a","value":1}\n{"key":"b","value":2}'),
     );
     await writeManifest(env.BACKUP_BUCKET, date, {
-      domains: [],
+      ...NOTHING_SKIPPED,
       totalRoutes: 2,
       file: `daily/${date}/kv-routes.ndjson.gz`,
     });
@@ -537,7 +546,7 @@ describe('handleScheduled', () => {
         customMetadata: { date, type: 'kv-routes', routeCount },
       });
       await writeManifest(env.BACKUP_BUCKET, date, {
-        domains: [],
+        ...NOTHING_SKIPPED,
         totalRoutes: 2,
         file: `daily/${date}/kv-routes.ndjson.gz`,
       });

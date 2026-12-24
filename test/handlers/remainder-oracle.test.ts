@@ -207,7 +207,7 @@ function escapes(path: string, base: string): boolean {
   if (path === HOST_CHANGE || path === ABOVE_ROOT) return true;
   if (path.startsWith('//')) return true; // host-relative at an upstream that reparses
   if (base !== '' && path.startsWith(`${base}//`)) return true; // host-relative after a prefix-stripping upstream
-  const resolved = MODELS.resolveDots(MODELS.backslashAsSlash(path) ?? path) ?? path;
+  const resolved = MODELS['resolveDots'](MODELS['backslashAsSlash'](path) ?? path) ?? path;
   if (resolved === ABOVE_ROOT || resolved === HOST_CHANGE) return true;
   if (base === '') return false;
   return !(resolved === base || resolved.startsWith(`${base}/`));

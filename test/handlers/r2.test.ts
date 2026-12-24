@@ -1672,7 +1672,9 @@ describe('handleR2', () => {
           .fn<BucketGet>()
           .mockRejectedValueOnce(new Error('Invalid ETag in if-none-match header'))
           .mockResolvedValueOnce(whole),
-        head: vi.fn<BucketHead>().mockResolvedValue({ ...whole, body: undefined } as R2Object),
+        head: vi
+          .fn<BucketHead>()
+          .mockResolvedValue({ ...whole, body: undefined } as unknown as R2Object),
       };
       app.get('/media', c => handleR2(c, baseRoute));
       const response = await app.fetch(

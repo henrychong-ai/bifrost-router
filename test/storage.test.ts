@@ -1200,14 +1200,14 @@ describe('storage routes', () => {
     // nothing. Install a representative configuration for this block only.
     beforeAll(() => {
       CLOUDFLARE_ZONE_IDS['example.com'] = 'test-zone-id';
-      R2_BUCKET_CUSTOM_DOMAINS.files = ['files.example.com'];
-      R2_BUCKET_CUSTOM_DOMAINS.assets = ['assets.example.com'];
+      R2_BUCKET_CUSTOM_DOMAINS['files'] = ['files.example.com'];
+      R2_BUCKET_CUSTOM_DOMAINS['assets'] = ['assets.example.com'];
     });
 
     afterAll(() => {
       delete CLOUDFLARE_ZONE_IDS['example.com'];
-      delete R2_BUCKET_CUSTOM_DOMAINS.files;
-      delete R2_BUCKET_CUSTOM_DOMAINS.assets;
+      delete R2_BUCKET_CUSTOM_DOMAINS['files'];
+      delete R2_BUCKET_CUSTOM_DOMAINS['assets'];
     });
 
     beforeEach(() => {

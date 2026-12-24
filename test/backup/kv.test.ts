@@ -29,7 +29,7 @@ async function clearBackupBucket(): Promise<void> {
 async function clearKV(): Promise<void> {
   let cursor: string | undefined;
   do {
-    const result = await env.ROUTES.list({ cursor });
+    const result = await env.ROUTES.list(cursor === undefined ? {} : { cursor });
     for (const key of result.keys) {
       await env.ROUTES.delete(key.name);
     }

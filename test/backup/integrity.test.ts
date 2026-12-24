@@ -702,7 +702,7 @@ async function decodedBytesDuring(run: () => Promise<unknown>): Promise<number[]
   const decode = TextDecoder.prototype.decode;
   const spy = vi.spyOn(TextDecoder.prototype, 'decode').mockImplementation(function (
     this: TextDecoder,
-    input?: AllowSharedBufferSource,
+    input?: ArrayBuffer | ArrayBufferView,
     options?,
   ) {
     sizes.push(input === undefined ? 0 : input.byteLength);

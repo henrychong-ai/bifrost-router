@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { handleProxy, leavesOrigin, MAX_PROXY_REDIRECTS } from '../../src/handlers/proxy';
 import type { AppEnv, KVRouteConfig } from '../../src/types';
 
-const capturedUrl = (route: KVRouteConfig, requestUrl: string) => {
+const capturedUrl = async (route: KVRouteConfig, requestUrl: string) => {
   const app = new Hono<AppEnv>();
   app.get('/svc', c => handleProxy(c, route));
   let captured = '';
@@ -14,10 +14,12 @@ const capturedUrl = (route: KVRouteConfig, requestUrl: string) => {
       typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
     return new Response('ok', { status: 200 });
   });
-  return app
-    .fetch(new Request(requestUrl), env)
-    .then(() => captured)
-    .finally(() => spy.mockRestore());
+  try {
+    await app.fetch(new Request(requestUrl), env);
+    return captured;
+  } finally {
+    spy.mockRestore();
+  }
 };
 
 describe('handleProxy', () => {
@@ -169,9 +171,8 @@ describe('handleProxy', () => {
           typeof input === 'string' ? input : input instanceof Request ? input.url : String(input);
         return new Response('ok', { status: 200 });
       });
-      const response = await app
-        .fetch(new Request('http://localhost/api/users'), env)
-        .finally(() => spy.mockRestore());
+      const response = await app.fetch(new Request('http://localhost/api/users'), env);
+      spy.mockRestore();
 
       // Validation passes (it's a valid public URL), so the request reaches the
       // upstream instead of the 502 validation_error path, and the wildcard
@@ -376,7 +377,7 @@ interface SentRequest {
   method: string;
   headers: Headers;
   hasBody: boolean;
-  redirect: RequestRedirect | undefined;
+  redirect: RequestInit['redirect'];
 }
 
 /**

@@ -22,7 +22,7 @@ import type { Bindings } from '../../src/types';
 import { createSettlingExecutionContext } from '../helpers';
 
 const ROUTES = 120;
-let archive: Uint8Array<ArrayBuffer>;
+let archive: ArrayBuffer;
 
 /** When the backup of a YYYYMMDD day is due. */
 const due = (date: string): number =>

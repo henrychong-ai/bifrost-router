@@ -95,7 +95,12 @@ describe('contact cards as vCard 3.0 (v1.42.0)', () => {
 
     const image = await fetchSettled(authedJson('GET', `${BASE}/jane-doe/image`));
     expect(image.status).toBe(200);
-    expect(await image.text()).toBe(renderQrSvg(serializeVcard(CARD), record.design));
+    expect(await image.text()).toBe(
+      renderQrSvg(
+        serializeVcard(record.payload as Parameters<typeof serializeVcard>[0]),
+        record.design,
+      ),
+    );
   });
 
   it('refuses a card without a name, a control character, a blank phone or a legacy conflict', async () => {

@@ -374,7 +374,7 @@ it('the shared client sends nothing a write does not know', async () => {
   await client.updateQr(code.id, { description: 'x' }, DOMAIN);
   await client.deleteQr(code.id, DOMAIN);
 
-  const bytes = new TextEncoder().encode('abc');
+  const bytes = new Blob(['abc']);
   await client.uploadObject('files', 'a.txt', bytes, 'text/plain');
   await client.uploadObject('files', 'a.txt', bytes, 'text/plain', { overwrite: true });
   await client.updateObjectMetadata('files', 'a.txt', { cacheControl: 'no-store' });

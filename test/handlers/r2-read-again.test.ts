@@ -66,8 +66,10 @@ type BucketGet = (key: string, options?: R2GetOptions) => Promise<unknown>;
 async function send(headers: Record<string, string>, reads: BucketGet[]) {
   const { default: worker } = await import('../../src/index');
   const { ctx, settled } = createSettlingExecutionContext();
+  let asked = 0;
   const get = vi.fn<BucketGet>(async (key, options) => {
-    const read = reads[get.mock.calls.length - 1];
+    const read = reads[asked];
+    asked += 1;
     if (!read) throw new Error('one read too many');
     return read(key, options);
   });

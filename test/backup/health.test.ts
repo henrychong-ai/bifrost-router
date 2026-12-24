@@ -831,7 +831,9 @@ describe('backup integrity health boundaries', () => {
     });
     const original = vi.mocked(bucket.get).getMockImplementation();
     vi.mocked(bucket.get).mockImplementation(async key =>
-      key.endsWith('.ndjson.gz') ? Promise.reject(new Error('R2 get failed')) : original?.(key),
+      key.endsWith('.ndjson.gz')
+        ? Promise.reject(new Error('R2 get failed'))
+        : ((await original?.(key)) ?? null),
     );
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const health = await checkBackupHealth(bucket);

@@ -101,7 +101,7 @@ beforeEach(async () => {
   await clearAllRoutes();
   await clearR2();
   const file = await env.FILES_BUCKET.put(FILE, 'report');
-  KEY = await automaticPictureKey(file.etag, '#FFFFFF', IMAGE.slice().buffer);
+  KEY = await automaticPictureKey(file?.etag ?? '', '#FFFFFF', IMAGE.slice().buffer);
   await env.FILES_BUCKET.put(IMAGE_KEY, pngBytes(1200, 630));
   await putPicture();
 });

@@ -13,7 +13,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createRoute } from '../../src/kv/routes';
 import { _internal, handleR2EventBatch, type R2EventMessage } from '../../src/queue/r2-events';
 import type { Bindings } from '../../src/types';
-import { clearAllRoutes, clearR2 } from '../helpers';
+import { clearAllRoutes, clearR2, newRoute } from '../helpers';
 import { pngBytes } from '../image-bytes';
 import { usePreviewBuckets } from '../link-preview-config';
 
@@ -52,7 +52,7 @@ let currentEtag = 'etag-external';
 
 /** Put the image object, as the external write the event reports. */
 async function putImage(value: Uint8Array | string): Promise<void> {
-  currentEtag = (await env.ASSETS_BUCKET.put(IMAGE_KEY, value)).etag;
+  currentEtag = (await env.ASSETS_BUCKET.put(IMAGE_KEY, value))?.etag ?? '';
 }
 
 function event(overrides: Partial<R2EventMessage> = {}): R2EventMessage {
@@ -103,17 +103,21 @@ async function recordedChecks(): Promise<unknown[]> {
 
 /** A file route on links.example.com that shows the image, at a stored size. */
 async function imageRoute(path: string, width = 1200, height = 630, bucket = 'assets') {
-  await createRoute(env.ROUTES, 'links.example.com', {
-    path,
-    type: 'r2',
-    target: 'briefings/external.pdf',
-    bucket: 'files',
-    previewTitle: 'Briefing',
-    previewImageBucket: bucket,
-    previewImageKey: IMAGE_KEY,
-    previewImageWidth: width,
-    previewImageHeight: height,
-  });
+  await createRoute(
+    env.ROUTES,
+    'links.example.com',
+    newRoute({
+      path,
+      type: 'r2',
+      target: 'briefings/external.pdf',
+      bucket: 'files',
+      previewTitle: 'Briefing',
+      previewImageBucket: bucket,
+      previewImageKey: IMAGE_KEY,
+      previewImageWidth: width,
+      previewImageHeight: height,
+    }),
+  );
 }
 
 async function run(events: R2EventMessage[], overrides: Record<string, unknown> = {}) {

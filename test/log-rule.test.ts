@@ -396,7 +396,11 @@ describe('the R2 serve lines', () => {
     return app.fetch(
       new Request(visitorUrl, { headers }),
       { ENVIRONMENT: 'development', FILES_BUCKET: { get, head } as unknown as R2Bucket },
-      { waitUntil: () => {}, passThroughOnException: () => {}, props: {} } as ExecutionContext,
+      {
+        waitUntil: () => {},
+        passThroughOnException: () => {},
+        props: {},
+      } as unknown as ExecutionContext,
     );
   }
 
@@ -446,7 +450,7 @@ describe('the R2 serve lines', () => {
 
   it('an unknown stored bucket is logged as invalid and answered with fixed text', async () => {
     const get = vi.fn<(key: string) => Promise<unknown>>();
-    const response = await serve(get, {}, { ...route, bucket: `bucket-${MARKER}` });
+    const response = await serve(get, {}, { ...route, bucket: `bucket-${MARKER}` as 'files' });
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'Invalid bucket' });
     expect(serveLines()).toEqual([

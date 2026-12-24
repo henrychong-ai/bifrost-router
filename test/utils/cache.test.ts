@@ -25,7 +25,7 @@ beforeAll(() => {
   zonesSnapshot = { ...CLOUDFLARE_ZONE_IDS };
   customDomainsSnapshot = { ...R2_BUCKET_CUSTOM_DOMAINS };
   CLOUDFLARE_ZONE_IDS['example.com'] = TEST_ZONE_ID;
-  R2_BUCKET_CUSTOM_DOMAINS.files = ['files.example.com'];
+  R2_BUCKET_CUSTOM_DOMAINS['files'] = ['files.example.com'];
 });
 
 afterAll(() => {

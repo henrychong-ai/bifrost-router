@@ -46,7 +46,7 @@ async function visit(
   const response = await worker.fetch(
     new Request(`https://${options.domain ?? DOMAIN}${path}`, {
       method: options.method ?? 'GET',
-      headers: options.headers,
+      ...(options.headers && { headers: options.headers }),
       redirect: 'manual',
     }),
     { ...env, ADMIN_API_DOMAIN: ADMIN_HOST, ...options.env } as Bindings,
@@ -60,7 +60,7 @@ const switchOn = (changes: Record<string, boolean> = {}, domain: string = DOMAIN
 /** The gallery of `DOMAIN` as the dashboard gets it. */
 const listing = async () => {
   const { body } = await call('GET', `/gallery?domain=${DOMAIN}`);
-  const galleries = body.data?.galleries as {
+  const galleries = body.data?.['galleries'] as {
     links: { title: string }[];
     omitted: number;
     pending: number;
@@ -345,7 +345,7 @@ describe('each entry is held against its stored link', () => {
     expect(await titles()).toEqual(['Good']);
     // The dashboard's preview is the same page
     const drawn = await call('GET', `/gallery/preview?domain=${DOMAIN}`);
-    expect(drawn.body.data?.html).toBe(await (await visit()).text());
+    expect(drawn.body.data?.['html']).toBe(await (await visit()).text());
     const { links, omitted, pending } = (await listing())!;
     expect(links.map(({ title }) => title)).toEqual(['Good']);
     expect({ omitted, pending }).toEqual({ omitted: 0, pending: 1 });
@@ -494,8 +494,8 @@ describe('GET /api/gallery/preview', () => {
   it.each(GALLERIES)('draws marked samples for %s, switched off', async domain => {
     const answer = await preview(domain);
     expect(answer.status).toBe(200);
-    expect(answer.body.data?.sample).toBe(true);
-    const html = String(answer.body.data?.html);
+    expect(answer.body.data?.['sample']).toBe(true);
+    const html = String(answer.body.data?.['html']);
     expect(html).toContain('Sample links.');
     expect(html).toContain('has no link to show now');
     // `useGalleries` names each site after its domain
@@ -510,9 +510,9 @@ describe('GET /api/gallery/preview', () => {
     await create(link({ galleryFeatured: true }));
     await create(link({ path: '/two', galleryTitle: 'Two' }));
     const before = await preview(DOMAIN);
-    expect(before.body.data?.sample).toBe(false);
+    expect(before.body.data?.['sample']).toBe(false);
     await switchOn();
-    expect(await (await visit()).text()).toBe(before.body.data?.html);
+    expect(await (await visit()).text()).toBe(before.body.data?.['html']);
   });
 
   it('takes the admin key, and a domain that has a gallery', async () => {

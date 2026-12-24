@@ -87,7 +87,7 @@ describe('a link taken off its page, while KV still answers with the marked copy
   });
 
   const isPrivate = { target: 'https://dash.your-tailnet.ts.net/pack' };
-  it.each<[string, object, object]>([
+  it.each<[string, Record<string, unknown>, Record<string, unknown>]>([
     ['disabled', { enabled: false }, { enabled: true }],
     ['pointed at a private site', isPrivate, { target: 'https://forms.example.com/public' }],
   ])('once it is %s, the mark of that copy is off, and stays off', async (_label, off, on) => {
@@ -183,7 +183,7 @@ describe('a link taken off its page, while KV still answers with the marked copy
   });
 
   it('can be marked again at once', async () => {
-    const saved = (await stored())?.updatedAt;
+    const saved = (await stored())?.['updatedAt'];
     expect((await rowOf('/onboarding'))?.version).toBe(saved);
     expect((await update('/onboarding', { showInGallery: true })).status).toBe(200);
     expect(await listedPaths()).toEqual(['/onboarding']);
@@ -299,7 +299,7 @@ it('a save is later than the one it replaces, also when that has a clock ahead o
   const ahead = Date.now() + 60_000;
   await env.ROUTES.put(KEY, JSON.stringify({ ...marked, updatedAt: ahead }));
   await env.DB.prepare('UPDATE gallery_links SET version = ?').bind(ahead).run();
-  expect((await update('/onboarding', { showInGallery: false })).body.data?.updatedAt).toBe(
+  expect((await update('/onboarding', { showInGallery: false })).body.data?.['updatedAt']).toBe(
     ahead + 1,
   );
   expect(await rowOf('/onboarding')).toMatchObject({ listed: 0, version: ahead + 1 });

@@ -11,7 +11,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { createRoute } from '../../src/kv/routes';
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv } from '../../src/types';
-import { clearAllRoutes, createSettlingExecutionContext } from '../helpers';
+import { clearAllRoutes, createSettlingExecutionContext, newRoute } from '../helpers';
 
 const API_KEY = 'test-api-key-12345'; // gitleaks:allow
 
@@ -38,11 +38,15 @@ async function listRoutes(query: string): Promise<ListedRoute[]> {
 describe('route lists name a route where it is served (v1.48.0)', () => {
   beforeEach(async () => {
     await clearAllRoutes();
-    await createRoute(env.ROUTES, 'links.example.com', {
-      path: '/served-here',
-      type: 'redirect',
-      target: 'https://example.com/a',
-    });
+    await createRoute(
+      env.ROUTES,
+      'links.example.com',
+      newRoute({
+        path: '/served-here',
+        type: 'redirect',
+        target: 'https://example.com/a',
+      }),
+    );
     // The record's `path` field now disagrees with its key
     const stored = JSON.parse((await env.ROUTES.get('links.example.com:/served-here')) ?? '{}');
     await env.ROUTES.put(
@@ -50,11 +54,15 @@ describe('route lists name a route where it is served (v1.48.0)', () => {
       JSON.stringify({ ...stored, path: '/record-says' }),
     );
     // A record that agrees with its key, as the API writes them
-    await createRoute(env.ROUTES, 'secondary.example.net', {
-      path: '/plain',
-      type: 'redirect',
-      target: 'https://example.com/b',
-    });
+    await createRoute(
+      env.ROUTES,
+      'secondary.example.net',
+      newRoute({
+        path: '/plain',
+        type: 'redirect',
+        target: 'https://example.com/b',
+      }),
+    );
   });
 
   it('per domain: the path of the KV key', async () => {

@@ -4,7 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createRoute, getRoute } from '../../src/kv/routes';
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv, Bindings } from '../../src/types';
-import { clearAllRoutes, createFileCommentsTable } from '../helpers';
+import { clearAllRoutes, createFileCommentsTable, newRoute } from '../helpers';
 
 /** The record a single-route read found, else null (missing or invalid). */
 async function recordAt(...args: Parameters<typeof getRoute>) {
@@ -361,11 +361,15 @@ describe('request-body validation (storage and route write endpoints)', () => {
   it('transfer: still accepts a non-boolean acknowledgeCredentialTarget', async () => {
     // The flag is read off the raw body, where anything but a literal `true`
     // means "not acknowledged" — it must never become a type error.
-    await createRoute(env.ROUTES, ADMIN_HOST, {
-      path: '/validation',
-      type: 'redirect',
-      target: 'https://example.com/',
-    });
+    await createRoute(
+      env.ROUTES,
+      ADMIN_HOST,
+      newRoute({
+        path: '/validation',
+        type: 'redirect',
+        target: 'https://example.com/',
+      }),
+    );
 
     const response = await send(
       realEnv,

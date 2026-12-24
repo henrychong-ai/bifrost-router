@@ -5,7 +5,7 @@
  */
 
 import { Hono } from 'hono';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
 import type { AppEnv } from '../../src/types';
 import {
   buildFeedbackSlackMessage,
@@ -38,7 +38,7 @@ async function run(env: Partial<AppEnv['Bindings']>, withCtx: boolean): Promise<
 }
 
 describe('feedback Slack notice', () => {
-  let warn: ReturnType<typeof vi.spyOn>;
+  let warn: MockInstance<typeof console.warn>;
 
   beforeEach(() => {
     mockFetch.mockReset();
@@ -64,7 +64,7 @@ describe('feedback Slack notice', () => {
   it.each([undefined, '', '   '])(
     'sends nothing and logs nothing when the secret is %j',
     async value => {
-      await sendFeedbackSlackNotice({ FEEDBACK_SLACK_WEBHOOK_URL: value }, ITEM);
+      await sendFeedbackSlackNotice({ FEEDBACK_SLACK_WEBHOOK_URL: value as string }, ITEM);
       expect(mockFetch).not.toHaveBeenCalled();
       expect(warn).not.toHaveBeenCalled();
     },
@@ -92,7 +92,7 @@ describe('feedback Slack notice', () => {
     'https://hooks.slack.com:8443/services/T000/B000/x',
     'not a url',
   ])('refuses a webhook value that is not a Slack incoming webhook (%s)', async value => {
-    await sendFeedbackSlackNotice({ FEEDBACK_SLACK_WEBHOOK_URL: value }, ITEM);
+    await sendFeedbackSlackNotice({ FEEDBACK_SLACK_WEBHOOK_URL: value as string }, ITEM);
     expect(mockFetch).not.toHaveBeenCalled();
     expect(loggedLines()).toEqual([failed('config_invalid')]);
   });

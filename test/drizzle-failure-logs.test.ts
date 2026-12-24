@@ -114,7 +114,7 @@ describe('a D1 failure through Drizzle logs no request data', () => {
           responseBytes: null,
           cacheStatus: null,
           country: null,
-          trafficClass: 'human',
+          trafficClass: 'browser',
           latencyMs: 1,
         }),
     ],
@@ -133,7 +133,7 @@ describe('a D1 failure through Drizzle logs no request data', () => {
     ],
     ['getFileComment', () => getFileComment(env.DB, 'files', `docs/${MARKER}.pdf`)],
     ['listFileComments', () => listFileComments(env.DB, 'files', [`docs/${MARKER}.pdf`])],
-    ['listFeedback', () => listFeedback(env.DB, { status: 'open' })],
+    ['listFeedback', () => listFeedback(env.DB, { status: 'new' })],
   ])('%s logs the failure as a class only', async (_name, call) => {
     // Feedback and a note answer a failed read with an error of their own (a 503)
     const thrown: unknown = await call().then(

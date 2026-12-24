@@ -91,7 +91,7 @@ describe('applyRoutePatch preview fields', () => {
     'an empty %s alone clears both image fields and both measured sizes',
     field => {
       const merged = { ...stored } as KVRouteConfig;
-      applyPreviewPatch(merged, { [field]: '' });
+      applyPreviewPatch(merged, { [field]: '' }, stored as KVRouteConfig);
       for (const gone of [
         'previewImageBucket',
         'previewImageKey',

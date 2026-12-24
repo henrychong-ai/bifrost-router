@@ -1,4 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
+import { CreateRouteInputSchema } from '@bifrost/shared';
+import type { NewRouteRecord } from '../src/kv/routes';
 import { domainPrefix, routeKey } from '../src/kv/schema';
 import type { KVRouteConfig } from '../src/types';
 
@@ -7,12 +9,31 @@ import type { KVRouteConfig } from '../src/types';
  */
 export const TEST_DOMAIN = 'example.com';
 
+const {
+  path: _path,
+  type: _type,
+  target: _target,
+  ...createDefaults
+} = CreateRouteInputSchema.parse({ path: '/', type: 'redirect', target: 'https://example.com/' });
+
+/**
+ * A new route as the handlers give it to `createRoute` and `seedRoutes`: with the
+ * defaults of the create schema. It is not parsed, so a test can still give a path or a
+ * target the schema refuses.
+ */
+export const newRoute = (
+  route: Pick<NewRouteRecord, 'path' | 'type' | 'target'> & Partial<NewRouteRecord>,
+): NewRouteRecord => ({ ...createDefaults, ...route });
+
+/** A stored route; one written outside the API may have no times. */
+type SeededRoute = Omit<KVRouteConfig, 'createdAt' | 'updatedAt'> & Partial<KVRouteConfig>;
+
 /**
  * Seed a single route into KV for testing
  * @param route - Route configuration
  * @param domain - Domain for the route (defaults to TEST_DOMAIN)
  */
-export async function seedRoute(route: KVRouteConfig, domain = TEST_DOMAIN): Promise<void> {
+export async function seedRoute(route: SeededRoute, domain = TEST_DOMAIN): Promise<void> {
   const kv = env.ROUTES;
   // Store the route with domain prefix (e.g., "example.com:/github")
   await kv.put(routeKey(domain, route.path), JSON.stringify(route));
@@ -23,7 +44,7 @@ export async function seedRoute(route: KVRouteConfig, domain = TEST_DOMAIN): Pro
  * @param routes - Array of route configurations
  * @param domain - Domain for the routes (defaults to TEST_DOMAIN)
  */
-export async function seedRoutes(routes: KVRouteConfig[], domain = TEST_DOMAIN): Promise<void> {
+export async function seedRoutes(routes: SeededRoute[], domain = TEST_DOMAIN): Promise<void> {
   for (const route of routes) {
     await seedRoute(route, domain);
   }
@@ -40,7 +61,7 @@ export async function clearRoutes(domain = TEST_DOMAIN): Promise<void> {
   // List and delete all keys with domain prefix
   let cursor: string | undefined;
   do {
-    const result = await kv.list({ prefix, cursor });
+    const result = await kv.list({ prefix, ...(cursor !== undefined && { cursor }) });
     for (const key of result.keys) {
       await kv.delete(key.name);
     }
