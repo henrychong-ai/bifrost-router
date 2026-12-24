@@ -491,7 +491,7 @@ The active CI pipeline (`.github/workflows/ci.yml`) runs secret and public-sanit
 scans, lint/format/type checks, tests with locked coverage floors, the dashboard
 build and its size gates (`pnpm run check:changelog-chunk` and
 `pnpm run check:dashboard-size`), analytics/routing/dormant-path performance gates, and production plus
-development Wrangler dry-runs on branch pushes and PRs to main; version-tag
+development Wrangler dry-runs on branch pushes (a Dependabot branch by its PR only) and PRs to main; version-tag
 pushes (v1.2.3) are skipped, and other tags still run it. It does not deploy.
 
 **Public sanitisation in a fork.** The "Public sanitization gate" and
