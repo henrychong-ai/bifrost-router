@@ -15,6 +15,7 @@
 import type { EdgeRouterClient, QRCode } from '@bifrost/shared';
 import { isInvalidQRRow } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
+import { errorText, exactJson, storedText } from './stored-text.js';
 
 /** A listed QR record that cannot be read (v1.38.0): marked, with the one thing to do. */
 export const UNREADABLE_QR_NOTE =
@@ -22,25 +23,25 @@ export const UNREADABLE_QR_NOTE =
 
 function formatQr(qr: QRCode): string {
   const lines = [
-    `QR: ${qr.id} (${qr.type})`,
+    `QR: ${storedText(qr.id)} (${qr.type})`,
     `Domain: ${qr.domain}`,
-    ...(qr.description ? [`Description: ${qr.description}`] : []),
-    ...(qr.tags && qr.tags.length > 0 ? [`Tags: ${qr.tags.join(', ')}`] : []),
-    `Payload: ${JSON.stringify(qr.payload)}`,
-    `Design: ${JSON.stringify(qr.design)}`,
+    ...(qr.description ? [`Description: ${storedText(qr.description)}`] : []),
+    ...(qr.tags && qr.tags.length > 0 ? [`Tags: ${qr.tags.map(storedText).join(', ')}`] : []),
+    `Payload: ${exactJson(qr.payload)}`,
+    `Design: ${exactJson(qr.design)}`,
     ...(qr.linkedRoute
       ? [
-          `Linked route: https://${qr.linkedRoute.domain}${qr.linkedRoute.path} (dynamic — the image encodes the short URL while the route exists)`,
+          `Linked route: ${storedText(`https://${qr.linkedRoute.domain}${qr.linkedRoute.path}`)} (dynamic — the image encodes the short URL while the route exists)`,
         ]
       : []),
-    `Created: ${new Date(qr.createdAt).toISOString()} by ${qr.createdBy}`,
+    `Created: ${new Date(qr.createdAt).toISOString()} by ${storedText(qr.createdBy)}`,
     `Updated: ${new Date(qr.updatedAt).toISOString()}`,
   ];
   return lines.join('\n');
 }
 
 function formatError(error: unknown): string {
-  return `Error: ${error instanceof Error ? error.message : String(error)}`;
+  return `Error: ${errorText(error)}`;
 }
 
 export async function listQrs(
@@ -66,8 +67,8 @@ export async function listQrs(
     // A record that cannot be read is listed and marked (v1.38.0)
     const rows = items.map(qr =>
       isInvalidQRRow(qr)
-        ? `- ${qr.id} — ${UNREADABLE_QR_NOTE}`
-        : `- ${qr.id} (${qr.type})${qr.description ? ` — ${qr.description}` : ''}${qr.linkedRoute ? ` → ${qr.linkedRoute.path}` : ''}`,
+        ? `- ${storedText(qr.id)} — ${UNREADABLE_QR_NOTE}`
+        : `- ${storedText(qr.id)} (${qr.type})${qr.description ? ` — ${storedText(qr.description)}` : ''}${qr.linkedRoute ? ` → ${storedText(qr.linkedRoute.path)}` : ''}`,
     );
     return [
       `${meta.total} QR code(s) (showing ${meta.count}, offset ${meta.offset}):`,
@@ -170,7 +171,7 @@ export async function deleteQr(
       typeof result.createdAt === 'number'
         ? ` Created ${new Date(result.createdAt).toISOString()}.`
         : ' Its stored record could not be read.';
-    return `QR code deleted: ${result.id} (hard delete; the audit log preserves the record).${created}`;
+    return `QR code deleted: ${storedText(result.id)} (hard delete; the audit log preserves the record).${created}`;
   } catch (error) {
     return formatError(error);
   }
@@ -198,7 +199,7 @@ export async function getRouteQr(
       bg: args.bg,
       size: args.size,
     });
-    return `QR SVG for ${args.path} (ephemeral — use create_qr with linkedRoute to persist):\n\n${svg}`;
+    return `QR SVG for ${storedText(args.path)} (ephemeral — use create_qr with linkedRoute to persist):\n\n${svg}`;
   } catch (error) {
     return formatError(error);
   }

@@ -5,6 +5,7 @@
 import type { EdgeRouterClient, InvalidRouteRow, Route } from '@bifrost/shared';
 import { isInvalidRouteRow, SUPPORTED_DOMAINS_LIST } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
+import { errorText, quotedText, storedText } from './stored-text.js';
 
 /** The refusal of a transfer without both domains, naming which is missing. */
 export const transferDomainsError = (missing: string[]): string =>
@@ -17,21 +18,24 @@ function formatRoute(route: Route): string {
   const status = route.enabled !== false ? '✓' : '✗';
   const statusCode = route.statusCode ? ` (${route.statusCode})` : '';
   // v1.48.0: a route with link-preview details says so, with its title
-  const preview = route.previewTitle ? ` [link preview: ${route.previewTitle}]` : '';
-  return `${status} ${route.path} → ${route.type}${statusCode} → ${route.target}${preview}`;
+  const preview = route.previewTitle ? ` [link preview: ${storedText(route.previewTitle)}]` : '';
+  return `${status} ${storedText(route.path)} → ${route.type}${statusCode} → ${storedText(route.target)}${preview}`;
 }
 
 /** The link-preview lines of a route's details (v1.48.0), empty when it has none. */
 function formatPreviewDetails(route: Route): string[] {
   if (!route.previewTitle) return [];
-  const lines = [`Preview Title: ${route.previewTitle}`];
-  if (route.previewDescription) lines.push(`Preview Description: ${route.previewDescription}`);
+  const lines = [`Preview Title: ${storedText(route.previewTitle)}`];
+  if (route.previewDescription)
+    lines.push(`Preview Description: ${storedText(route.previewDescription)}`);
   if (route.previewImageBucket && route.previewImageKey) {
     const size =
       route.previewImageWidth && route.previewImageHeight
         ? ` (${route.previewImageWidth} x ${route.previewImageHeight})`
         : '';
-    lines.push(`Preview Image: ${route.previewImageBucket}/${route.previewImageKey}${size}`);
+    lines.push(
+      `Preview Image: ${route.previewImageBucket}/${storedText(route.previewImageKey)}${size}`,
+    );
   }
   if (route.previewVideoWidth && route.previewVideoHeight) {
     lines.push(`Preview Video Size: ${route.previewVideoWidth} x ${route.previewVideoHeight}`);
@@ -59,7 +63,7 @@ function formatRouteList(routes: Array<Route | InvalidRouteRow>, domain: string)
     '',
     ...routes.map(
       (r, i) =>
-        `${i + 1}. ${isInvalidRouteRow(r) ? `${r.path} — ${UNREADABLE_ROUTE_NOTE}` : formatRoute(r)}`,
+        `${i + 1}. ${isInvalidRouteRow(r) ? `${storedText(r.path)} — ${UNREADABLE_ROUTE_NOTE}` : formatRoute(r)}`,
     ),
   ];
 
@@ -76,11 +80,11 @@ function formatRouteTimestamp(epochMs: number): string {
  */
 function formatRouteDetails(route: Route, domain: string): string {
   const lines = [
-    `Route: ${route.path}`,
+    `Route: ${storedText(route.path)}`,
     `Domain: ${domain}`,
     '',
     `Type: ${route.type}`,
-    `Target: ${route.target}`,
+    `Target: ${storedText(route.target)}`,
     `Status: ${route.enabled !== false ? 'Enabled' : 'Disabled'}`,
   ];
 
@@ -91,7 +95,7 @@ function formatRouteDetails(route: Route, domain: string): string {
   }
 
   if (route.type === 'proxy' && route.hostHeader) {
-    lines.push(`Host Header: ${route.hostHeader}`);
+    lines.push(`Host Header: ${storedText(route.hostHeader)}`);
   }
 
   if (route.type === 'r2') {
@@ -101,7 +105,7 @@ function formatRouteDetails(route: Route, domain: string): string {
   }
 
   if (route.cacheControl) {
-    lines.push(`Cache-Control: ${route.cacheControl}`);
+    lines.push(`Cache-Control: ${storedText(route.cacheControl)}`);
   }
 
   lines.push('');
@@ -126,11 +130,11 @@ export async function listRoutes(
   try {
     const routes = await client.listRoutes(domain, args.search);
     if (args.search) {
-      return formatRouteList(routes, `${domain} (search: "${args.search}")`);
+      return formatRouteList(routes, `${domain} (search: ${quotedText(args.search)})`);
     }
     return formatRouteList(routes, domain);
   } catch (error) {
-    return `Error listing routes: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error listing routes: ${errorText(error)}`;
   }
 }
 
@@ -150,7 +154,7 @@ export async function getRoute(
     const route = await client.getRoute(args.path, domain);
     return formatRouteDetails(route, domain);
   } catch (error) {
-    return `Error getting route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting route: ${errorText(error)}`;
   }
 }
 
@@ -223,7 +227,7 @@ export async function createRoute(
 
     return `Route created successfully!\n\n${formatRouteDetails(route, domain)}`;
   } catch (error) {
-    return `Error creating route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error creating route: ${errorText(error)}`;
   }
 }
 
@@ -296,7 +300,7 @@ export async function updateRoute(
 
     return `Route updated successfully!\n\n${formatRouteDetails(route, domain)}`;
   } catch (error) {
-    return `Error updating route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error updating route: ${errorText(error)}`;
   }
 }
 
@@ -321,10 +325,10 @@ export async function deleteRoute(
   try {
     await client.deleteRoute(args.path, domain, recoverInvalid ? { recoverInvalid } : {});
     return recoverInvalid
-      ? `Unreadable route record ${args.path} deleted from ${domain}.`
-      : `Route ${args.path} deleted successfully from ${domain}.`;
+      ? `Unreadable route record ${storedText(args.path)} deleted from ${domain}.`
+      : `Route ${storedText(args.path)} deleted successfully from ${domain}.`;
   } catch (error) {
-    return `Error deleting route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error deleting route: ${errorText(error)}`;
   }
 }
 
@@ -352,9 +356,9 @@ export async function toggleRoute(
       acknowledgeCredentialTarget: args.acknowledgeCredentialTarget,
     });
     const action = enabled ? 'enabled' : 'disabled';
-    return `Route ${args.path} ${action} successfully!\n\n${formatRouteDetails(route, domain)}`;
+    return `Route ${storedText(args.path)} ${action} successfully!\n\n${formatRouteDetails(route, domain)}`;
   } catch (error) {
-    return `Error toggling route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error toggling route: ${errorText(error)}`;
   }
 }
 
@@ -372,9 +376,9 @@ export async function migrateRoute(
 
   try {
     const route = await client.migrateRoute(args.oldPath, args.newPath, domain);
-    return `Route migrated successfully!\n\nOld path: ${args.oldPath}\nNew path: ${args.newPath}\n\n${formatRouteDetails(route, domain)}`;
+    return `Route migrated successfully!\n\nOld path: ${storedText(args.oldPath)}\nNew path: ${storedText(args.newPath)}\n\n${formatRouteDetails(route, domain)}`;
   } catch (error) {
-    return `Error migrating route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error migrating route: ${errorText(error)}`;
   }
 }
 
@@ -410,13 +414,13 @@ export async function handleTransferRoute(
     return [
       'Route transferred successfully!',
       '',
-      `Path: ${args.path}`,
+      `Path: ${storedText(args.path)}`,
       `From: ${fromDomain}`,
       `To: ${toDomain}`,
       '',
       formatRouteDetails(route, toDomain),
     ].join('\n');
   } catch (error) {
-    return `Error transferring route: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error transferring route: ${errorText(error)}`;
   }
 }

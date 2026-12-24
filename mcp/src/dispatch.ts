@@ -75,6 +75,7 @@ import {
   updateObjectMetadata,
   uploadObject,
 } from './tools/storage.js';
+import { storedText } from './tools/stored-text.js';
 
 /** A tool: validates its raw arguments, then runs its handler. */
 type Tool = (client: EdgeRouterClient, args: Record<string, unknown>) => Promise<string>;
@@ -83,7 +84,7 @@ type Tool = (client: EdgeRouterClient, args: Record<string, unknown>) => Promise
 export function invalidArgumentsError(name: string, error: z.ZodError): string {
   const issue = error.issues[0];
   const field = issue?.path.join('.') ?? '';
-  return `Error: invalid arguments for ${name}: ${field ? `${field}: ` : ''}${issue?.message ?? 'validation failed'}`;
+  return `Error: invalid arguments for ${name}: ${field ? `${storedText(field)}: ` : ''}${storedText(issue?.message ?? 'validation failed')}`;
 }
 
 /**
@@ -188,6 +189,6 @@ export async function callTool(
   rawArgs: unknown,
 ): Promise<string> {
   const tool = ownEntry(TOOLS, name);
-  if (tool === undefined) throw new Error(`Unknown tool: ${name}`);
+  if (tool === undefined) throw new Error(`Unknown tool: ${storedText(name)}`);
   return tool(client, isRecord(rawArgs) ? rawArgs : {});
 }

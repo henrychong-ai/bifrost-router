@@ -21,6 +21,7 @@ import {
   EdgeRouterError,
 } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
+import { errorText, quotedText, storedText } from './stored-text.js';
 import { printableField } from './untrusted-text.js';
 
 /**
@@ -53,8 +54,8 @@ function formatRelativeTime(timestamp: number): string {
 function appliedFilters(filters: AnalyticsSummary['filters'] | undefined): string | null {
   if (!filters) return null;
   const applied: string[] = [];
-  if (filters.country) applied.push(`country ${filters.country}`);
-  if (filters.search) applied.push(`search "${filters.search}"`);
+  if (filters.country) applied.push(`country ${storedText(filters.country)}`);
+  if (filters.search) applied.push(`search ${quotedText(filters.search)}`);
   if (filters.includeMonitoring) applied.push('monitoring traffic included');
   return applied.length > 0 ? applied.join(', ') : null;
 }
@@ -76,43 +77,43 @@ function formatAnalyticsSummary(summary: AnalyticsSummary): string {
   if (summary.topClicks.length > 0) {
     lines.push('', '🔗 Top Routes - Redirect');
     summary.topClicks.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.sourceUrl} - ${formatNumber(item.count)} redirects`);
+      lines.push(`${i + 1}. ${storedText(item.sourceUrl)} - ${formatNumber(item.count)} redirects`);
     });
   }
 
   if (summary.topProxies.length > 0) {
     lines.push('', '🔀 Top Routes - Proxy');
     summary.topProxies.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.sourceUrl} - ${formatNumber(item.count)} requests`);
+      lines.push(`${i + 1}. ${storedText(item.sourceUrl)} - ${formatNumber(item.count)} requests`);
     });
   }
 
   if (summary.topPages.length > 0) {
     lines.push('', '📄 Top Website Pages');
     summary.topPages.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.sourceUrl} - ${formatNumber(item.count)} views`);
+      lines.push(`${i + 1}. ${storedText(item.sourceUrl)} - ${formatNumber(item.count)} views`);
     });
   }
 
   if (summary.topCountries.length > 0) {
     lines.push('', '🌍 Top Countries');
     summary.topCountries.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.name} - ${formatNumber(item.count)}`);
+      lines.push(`${i + 1}. ${storedText(item.name)} - ${formatNumber(item.count)}`);
     });
   }
 
   if (summary.topReferrers.length > 0) {
     lines.push('', '🔀 Top Referrers');
     summary.topReferrers.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.name} - ${formatNumber(item.count)}`);
+      lines.push(`${i + 1}. ${storedText(item.name)} - ${formatNumber(item.count)}`);
     });
   }
 
   if (summary.recentClicks.length > 0) {
     lines.push('', '⏱️ Recent Clicks');
     summary.recentClicks.forEach(click => {
-      const country = click.country ? ` (${click.country})` : '';
-      lines.push(`• ${click.slug}${country} - ${formatRelativeTime(click.createdAt)}`);
+      const country = click.country ? ` (${storedText(click.country)})` : '';
+      lines.push(`• ${storedText(click.slug)}${country} - ${formatRelativeTime(click.createdAt)}`);
     });
   }
 
@@ -138,9 +139,9 @@ function formatClickList(
   ];
 
   items.forEach(click => {
-    const country = click.country ? ` (${click.country})` : '';
+    const country = click.country ? ` (${storedText(click.country)})` : '';
     const time = formatRelativeTime(click.createdAt);
-    lines.push(`• ${click.slug}${country} → ${click.targetUrl} - ${time}`);
+    lines.push(`• ${storedText(click.slug)}${country} → ${storedText(click.targetUrl)} - ${time}`);
   });
 
   if (meta.hasMore) {
@@ -166,9 +167,9 @@ function formatViewList(response: PaginatedResponse<PageView>, domain: string | 
   ];
 
   items.forEach(view => {
-    const country = view.country ? ` (${view.country})` : '';
+    const country = view.country ? ` (${storedText(view.country)})` : '';
     const time = formatRelativeTime(view.createdAt);
-    lines.push(`• ${view.path}${country} - ${time}`);
+    lines.push(`• ${storedText(view.path)}${country} - ${time}`);
   });
 
   if (meta.hasMore) {
@@ -183,24 +184,24 @@ function formatViewList(response: PaginatedResponse<PageView>, domain: string | 
  */
 function formatSlugStats(stats: SlugStats): string {
   const lines = [
-    `Statistics for ${stats.slug}`,
+    `Statistics for ${storedText(stats.slug)}`,
     '',
     `📊 Overview`,
     `• Total Clicks: ${formatNumber(stats.totalClicks)}`,
-    `• Target URL: ${stats.target || 'Unknown'}`,
+    `• Target URL: ${storedText(stats.target || 'Unknown')}`,
   ];
 
   if (stats.topCountries.length > 0) {
     lines.push('', '🌍 Top Countries');
     stats.topCountries.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.name} - ${formatNumber(item.count)} clicks`);
+      lines.push(`${i + 1}. ${storedText(item.name)} - ${formatNumber(item.count)} clicks`);
     });
   }
 
   if (stats.topReferrers.length > 0) {
     lines.push('', '🔀 Top Referrers');
     stats.topReferrers.slice(0, 5).forEach((item, i) => {
-      lines.push(`${i + 1}. ${item.name} - ${formatNumber(item.count)} clicks`);
+      lines.push(`${i + 1}. ${storedText(item.name)} - ${formatNumber(item.count)} clicks`);
     });
   }
 
@@ -242,7 +243,7 @@ export async function getAnalyticsSummary(
     });
     return formatAnalyticsSummary(summary);
   } catch (error) {
-    return `Error getting analytics summary: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting analytics summary: ${errorText(error)}`;
   }
 }
 
@@ -273,7 +274,7 @@ export async function getClicks(
     });
     return formatClickList(response, domain);
   } catch (error) {
-    return `Error getting clicks: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting clicks: ${errorText(error)}`;
   }
 }
 
@@ -304,7 +305,7 @@ export async function getViews(
     });
     return formatViewList(response, domain);
   } catch (error) {
-    return `Error getting page views: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting page views: ${errorText(error)}`;
   }
 }
 
@@ -329,7 +330,7 @@ export async function getSlugStats(
     });
     return formatSlugStats(stats);
   } catch (error) {
-    return `Error getting slug statistics: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting slug statistics: ${errorText(error)}`;
   }
 }
 

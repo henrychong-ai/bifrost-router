@@ -12,6 +12,7 @@ import {
   type Tool,
 } from '@modelcontextprotocol/server';
 import { callTool, isKnownTool } from './dispatch.js';
+import { errorText, SERVER_INSTRUCTIONS, storedText } from './tools/stored-text.js';
 
 /** The version the server reports when its package.json cannot be read. */
 export const UNKNOWN_SERVER_VERSION = '0.0.0';
@@ -60,7 +61,7 @@ export function toolResult(text: string): {
 export function createServer(client: EdgeRouterClient): Server {
   const server = new Server(
     { name: 'bifrost-mcp', version: serverVersion() },
-    { capabilities: { tools: {} } },
+    { capabilities: { tools: {} }, instructions: SERVER_INSTRUCTIONS },
   );
 
   server.setRequestHandler('tools/list', async () => ({
@@ -98,13 +99,15 @@ export function createServer(client: EdgeRouterClient): Server {
   server.setRequestHandler('tools/call', async request => {
     const { name } = request.params;
     if (!isKnownTool(name)) {
-      return { content: [{ type: 'text', text: `Unknown tool: ${name}` }], isError: true };
+      return {
+        content: [{ type: 'text', text: `Unknown tool: ${storedText(name)}` }],
+        isError: true,
+      };
     }
     try {
       return toolResult(await callTool(client, name, request.params.arguments));
     } catch (error) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      return toolResult(`Error executing ${name}: ${errorMessage}`);
+      return toolResult(`Error executing ${name}: ${errorText(error)}`);
     }
   });
 

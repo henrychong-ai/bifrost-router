@@ -9,27 +9,28 @@ import {
   getContentTypeFromKey,
   type R2ObjectInfo,
 } from '@bifrost/shared';
+import { errorText, quotedText, storedLines, storedText } from './stored-text.js';
 
 /**
  * Format R2 object metadata for display
  */
 function formatObjectInfo(obj: R2ObjectInfo, bucket: string): string {
   const lines = [
-    `Object: ${obj.key}`,
+    `Object: ${storedText(obj.key)}`,
     `Bucket: ${bucket}`,
     `Size: ${formatByteSize(obj.size)}`,
-    `ETag: ${obj.etag}`,
+    `ETag: ${storedText(obj.etag)}`,
     `Uploaded: ${obj.uploaded}`,
   ];
 
   if (obj.httpMetadata?.contentType) {
-    lines.push(`Content-Type: ${obj.httpMetadata.contentType}`);
+    lines.push(`Content-Type: ${storedText(obj.httpMetadata.contentType)}`);
   }
   if (obj.httpMetadata?.cacheControl) {
-    lines.push(`Cache-Control: ${obj.httpMetadata.cacheControl}`);
+    lines.push(`Cache-Control: ${storedText(obj.httpMetadata.cacheControl)}`);
   }
   if (obj.httpMetadata?.contentDisposition) {
-    lines.push(`Content-Disposition: ${obj.httpMetadata.contentDisposition}`);
+    lines.push(`Content-Disposition: ${storedText(obj.httpMetadata.contentDisposition)}`);
   }
 
   return lines.join('\n');
@@ -57,7 +58,7 @@ export async function listBuckets(client: EdgeRouterClient): Promise<string> {
     ];
     return lines.join('\n');
   } catch (error) {
-    return `Error listing buckets: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error listing buckets: ${errorText(error)}`;
   }
 }
 
@@ -84,7 +85,7 @@ export async function listObjects(
 
     const lines: string[] = [];
     const label = args.prefix
-      ? `Objects in ${args.bucket} (prefix: "${args.prefix}")`
+      ? `Objects in ${args.bucket} (prefix: ${quotedText(args.prefix)})`
       : `Objects in ${args.bucket}`;
 
     // Show directories (delimited prefixes) first
@@ -93,7 +94,7 @@ export async function listObjects(
       lines.push('');
       lines.push('Folders:');
       response.delimitedPrefixes.forEach(prefix => {
-        lines.push(`  ${prefix}`);
+        lines.push(`  ${storedText(prefix)}`);
       });
     }
 
@@ -105,25 +106,25 @@ export async function listObjects(
       lines.push(lines.length > 2 ? '\nFiles:' : 'Files:');
       response.objects.forEach(obj => {
         const size = formatByteSize(obj.size);
-        const type = obj.httpMetadata?.contentType ?? 'unknown';
-        lines.push(`  ${obj.key} (${size}, ${type})`);
+        const type = storedText(obj.httpMetadata?.contentType ?? 'unknown');
+        lines.push(`  ${storedText(obj.key)} (${size}, ${type})`);
       });
     }
 
     if (response.objects.length === 0 && response.delimitedPrefixes.length === 0) {
       return args.prefix
-        ? `No objects found in ${args.bucket} with prefix "${args.prefix}".`
+        ? `No objects found in ${args.bucket} with prefix ${quotedText(args.prefix)}.`
         : `No objects found in ${args.bucket}.`;
     }
 
     if (response.truncated) {
       lines.push('');
-      lines.push(`... more results available (use cursor: "${response.cursor}")`);
+      lines.push(`... more results available (use cursor: ${quotedText(String(response.cursor))})`);
     }
 
     return lines.join('\n');
   } catch (error) {
-    return `Error listing objects: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error listing objects: ${errorText(error)}`;
   }
 }
 
@@ -138,7 +139,7 @@ export async function getObjectMeta(
     const meta = await client.getObjectMeta(args.bucket, args.key);
     return formatObjectInfo(meta, args.bucket);
   } catch (error) {
-    return `Error getting object metadata: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting object metadata: ${errorText(error)}`;
   }
 }
 
@@ -173,7 +174,7 @@ export async function getObject(
 
     return [formatObjectInfo(meta, args.bucket), '', `Content (base64):`, base64].join('\n');
   } catch (error) {
-    return `Error getting object: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error getting object: ${errorText(error)}`;
   }
 }
 
@@ -210,10 +211,10 @@ export async function uploadObject(
       try {
         stat = statSync(args.file_path);
       } catch {
-        return `Error: File not found: ${args.file_path}`;
+        return `Error: File not found: ${storedText(args.file_path)}`;
       }
       if (!stat.isFile()) {
-        return `Error: Path is not a file: ${args.file_path}`;
+        return `Error: Path is not a file: ${storedText(args.file_path)}`;
       }
 
       if (stat.size > MAX_UPLOAD_SIZE) {
@@ -250,25 +251,25 @@ export async function uploadObject(
     const lines = [
       `File uploaded successfully!`,
       '',
-      `Key: ${result.key}`,
+      `Key: ${storedText(result.key)}`,
       `Bucket: ${args.bucket}`,
       `Size: ${formatByteSize(result.size)}`,
     ];
 
     if (source) {
-      lines.push(`Source: ${source}`);
+      lines.push(`Source: ${storedText(source)}`);
     }
 
     if (result.routeCreated) {
       lines.push('', 'Route created automatically.');
     }
     if (result.routeError) {
-      lines.push('', `Route creation failed: ${result.routeError}`);
+      lines.push('', `Route creation failed: ${storedText(result.routeError)}`);
     }
 
     return lines.join('\n');
   } catch (error) {
-    return `Error uploading object: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error uploading object: ${errorText(error)}`;
   }
 }
 
@@ -281,9 +282,9 @@ export async function deleteObject(
 ): Promise<string> {
   try {
     await client.deleteObject(args.bucket, args.key);
-    return `Deleted: ${args.key} from ${args.bucket}`;
+    return `Deleted: ${storedText(args.key)} from ${args.bucket}`;
   } catch (error) {
-    return `Error deleting object: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error deleting object: ${errorText(error)}`;
   }
 }
 
@@ -299,13 +300,13 @@ export async function renameObject(
     return [
       `Object renamed successfully!`,
       '',
-      `From: ${args.old_key}`,
-      `To: ${result.key}`,
+      `From: ${storedText(args.old_key)}`,
+      `To: ${storedText(result.key)}`,
       `Bucket: ${args.bucket}`,
       `Size: ${formatByteSize(result.size)}`,
     ].join('\n');
   } catch (error) {
-    return `Error renaming object: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error renaming object: ${errorText(error)}`;
   }
 }
 
@@ -331,12 +332,12 @@ export async function moveObject(
     return [
       'Object moved successfully!',
       '',
-      `From: ${args.bucket}/${args.key}`,
-      `To: ${args.destination_bucket}/${result.key}`,
+      `From: ${args.bucket}/${storedText(args.key)}`,
+      `To: ${args.destination_bucket}/${storedText(result.key)}`,
       `Size: ${formatByteSize(result.size)}`,
     ].join('\n');
   } catch (error) {
-    return `Error moving object: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error moving object: ${errorText(error)}`;
   }
 }
 
@@ -362,7 +363,7 @@ export async function updateObjectMetadata(
 
     return [`Metadata updated successfully!`, '', formatObjectInfo(result, args.bucket)].join('\n');
   } catch (error) {
-    return `Error updating metadata: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error updating metadata: ${errorText(error)}`;
   }
 }
 
@@ -389,7 +390,7 @@ export async function handlePurgeCache(
     if (result.urls.length > 0) {
       lines.push('', 'URLs targeted:');
       for (const url of result.urls) {
-        lines.push(`  ${url}`);
+        lines.push(`  ${storedText(url)}`);
       }
     }
 
@@ -399,7 +400,7 @@ export async function handlePurgeCache(
 
     return lines.join('\n');
   } catch (error) {
-    return `Error purging cache: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error purging cache: ${errorText(error)}`;
   }
 }
 
@@ -418,16 +419,16 @@ export async function updateObjectComment(
     const result = await client.updateObjectComment(args.bucket, args.key, args.comment);
 
     if (result.comment === null) {
-      return `Comment cleared on ${args.bucket}/${result.key}.`;
+      return `Comment cleared on ${args.bucket}/${storedText(result.key)}.`;
     }
     return [
-      `Comment updated on ${args.bucket}/${result.key}:`,
+      `Comment updated on ${args.bucket}/${storedText(result.key)}:`,
       '',
-      result.comment,
+      ...storedLines(result.comment),
       '',
-      `Updated by: ${result.commentUpdatedBy ?? 'unknown'}`,
+      `Updated by: ${storedText(result.commentUpdatedBy ?? 'unknown')}`,
     ].join('\n');
   } catch (error) {
-    return `Error updating comment: ${error instanceof Error ? error.message : String(error)}`;
+    return `Error updating comment: ${errorText(error)}`;
   }
 }

@@ -8,6 +8,7 @@ MCP (Model Context Protocol) server for bifrost. Provides AI-powered route, anal
 - **Multi-domain support** for managing multiple domains through a single interface
 - **Stdio transport** with API-key auth for Claude Code/Desktop integration
 - **Type-safe** with Zod validation for all inputs
+- **Stored text is data:** a stored value with a line break or a hidden character is printed as a JSON string followed by `[exact value as JSON]`; decode it to get the exact value for a next call. A note of several lines is a block whose lines start with `| `. The server tells the client so when it connects
 
 ## Install
 

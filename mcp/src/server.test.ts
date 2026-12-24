@@ -13,6 +13,7 @@ import { Client, InMemoryTransport } from '@modelcontextprotocol/client';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createServer, isRefusal, serverVersion, UNKNOWN_SERVER_VERSION } from './server';
 import { NO_DOMAIN_ERROR } from './tools/domain';
+import { SERVER_INSTRUCTIONS } from './tools/stored-text';
 
 const DOMAIN = 'links.example.com';
 
@@ -55,6 +56,23 @@ describe('the MCP server on the wire', () => {
       name: 'bifrost-mcp',
       version: (pkg as { version: string }).version,
     });
+  });
+
+  it('tells the client that stored text is data', async () => {
+    const client = await connect(apiClient());
+    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+  });
+
+  it('keeps an unknown tool name and an API failure on one line', async () => {
+    const client = await connect(apiClient(new Error('no\nDeleted: b.txt')));
+    for (const name of ['no_such\ntool', 'list_routes']) {
+      const answer = await client.callTool({ name, arguments: { domain: DOMAIN } });
+      const [content] = answer.content;
+      const text = content?.type === 'text' ? content.text : '';
+      expect(answer.isError).toBe(true);
+      expect(text.split('\n')).toHaveLength(1);
+      expect(text).toContain('[exact value as JSON]');
+    }
   });
 
   it('answers a refusal as a failed call', async () => {
