@@ -152,17 +152,17 @@ describe('wideLogoMayNotScan, the warning of the QR dialog', () => {
     },
   );
 
-  it('warns of a short link under a wide logo, which does not scan, and not of a longer one', async () => {
+  it('warns of a short address under a wide logo, which does not scan, and not of a longer one', async () => {
     const wide = await logoDesign(2.01, 512, '#000000');
-    const short = 'https://a.co/b';
+    const short = 'example.com/b';
     expect(wideLogoMayNotScan(short, wide)).toBe(true);
     expect(await decode(renderQrSvg(short, wide))).not.toBe(short);
     expect(wideLogoMayNotScan(PAYLOADS['tracked link'], wide)).toBe(false);
   });
 
   it('is only about wide logos', async () => {
-    expect(wideLogoMayNotScan('https://a.co/b', await logoDesign(1, 512, '#000000'))).toBe(false);
+    expect(wideLogoMayNotScan('example.com/b', await logoDesign(1, 512, '#000000'))).toBe(false);
     const { logoDataUri: _logo, ...without } = await logoDesign(2.01, 512, '#000000');
-    expect(wideLogoMayNotScan('https://a.co/b', without)).toBe(false);
+    expect(wideLogoMayNotScan('example.com/b', without)).toBe(false);
   });
 });

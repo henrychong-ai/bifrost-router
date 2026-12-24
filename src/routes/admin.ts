@@ -8,6 +8,7 @@ import {
   ROUTE_WRITE_MAX_BYTES,
   RoutesListQuerySchema,
   searchAndRankRoutes,
+  UNKNOWN_FIELD,
   unknownFieldsText,
 } from '@bifrost/shared';
 import type { Context } from 'hono';
@@ -67,7 +68,13 @@ import { validateApiKey } from '../utils/crypto';
 import { errorName } from '../utils/error-name';
 import { adminKeyFromAuthorization } from '../utils/internal-headers';
 import { requestBodyGuard } from '../utils/json-body';
-import { knownRequest, linkAsSent, readLink, refuseUnknownFields } from '../utils/known-fields';
+import {
+  INVALID_FIELD,
+  knownRequest,
+  linkAsSent,
+  readLink,
+  refuseUnknownFields,
+} from '../utils/known-fields';
 import { ownHostResolver } from '../utils/og-own-host';
 import { describeOpenGraphFailure, parseOpenGraph } from '../utils/og-parser';
 import { findCredentialParams } from '../utils/unified-traffic';
@@ -1169,11 +1176,16 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     const unknown = isRecord(route)
       ? Object.keys(route).filter(name => !Object.hasOwn(CreateRouteSchema.shape, name))
       : [];
-    const message = refused ?? (unknown.length > 0 ? unknownFieldsText(unknown) : undefined);
-    if (message !== undefined) {
+    const issue =
+      refused !== undefined
+        ? { code: INVALID_FIELD, message: refused }
+        : unknown.length > 0
+          ? { code: UNKNOWN_FIELD, message: unknownFieldsText(unknown) }
+          : undefined;
+    if (issue) {
       errors.push({
         path: isRecord(route) ? route['path'] : undefined,
-        issues: [{ code: 'custom' as const, message, path: [] }],
+        issues: [{ ...issue, path: [] }],
       });
       continue;
     }
@@ -1405,9 +1417,9 @@ adminRoutes.post(
     // an update of the new key could lose the update. The patch is validated as
     // an update body; the credential guard and the size checks run on the
     // merged record, and a refusal moves nothing. No body, an empty one, `{}`,
-    // or one with no field besides `path` (every other key stripped by the
-    // schema) moves the record unedited, as before: no credential guard, no
-    // patch in the audit row.
+    // or one with nothing to change (only `path`, or fields the Worker sets
+    // itself) moves the record unedited, as before: no credential guard, no
+    // patch in the audit row. An unknown field is refused.
     const rawBody = await c.req.text();
     let patch: RoutePatch | undefined;
     let acknowledged = false;

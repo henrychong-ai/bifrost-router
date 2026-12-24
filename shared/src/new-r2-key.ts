@@ -2,8 +2,9 @@
  * What a NEW R2 object key may not hold, asked by the Worker where a write
  * introduces a key and by the dashboard before it cleans a typed or picked
  * name. Apart from `r2-key.ts`, whose rules every key must pass, stored ones
- * included: an object already under such a key stays readable, replaceable,
- * deletable and renamable.
+ * included: those refuse U+0000 to U+001F altogether. An object already under a
+ * key with one of the other characters stays readable, replaceable, deletable
+ * and renamable; a move to another bucket needs a new name for it.
  */
 
 import { hasBidiControl } from './text-scan.js';

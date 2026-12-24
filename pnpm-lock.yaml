@@ -182,6 +182,8 @@ settings:
   excludeLinksFromLockfile: false
 
 overrides:
+  undici@>=7.0.0 <7.30.1: 7.30.1
+  undici@>=8.0.0 <8.10.2: 8.10.2
   flatted: '>=3.4.2'
   picomatch: '>=4.0.4'
   micromatch>picomatch: ^2.3.2

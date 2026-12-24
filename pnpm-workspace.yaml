@@ -9,6 +9,8 @@ packages:
 # match nothing today; they stay, because a new dependency can ask for an affected
 # version again (and micromatch, should it return, needs its own picomatch 2).
 overrides:
+  "undici@>=7.0.0 <7.30.1": "7.30.1"
+  "undici@>=8.0.0 <8.10.2": "8.10.2"
   "flatted": ">=3.4.2"
   "picomatch": ">=4.0.4"
   "micromatch>picomatch": "^2.3.2"

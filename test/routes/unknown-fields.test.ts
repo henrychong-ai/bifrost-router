@@ -109,6 +109,41 @@ describe('every write of the Admin API', () => {
     );
   });
 
+  /** The parameters a write needs before it reads its body. */
+  const NEEDS: Record<string, string> = {
+    'POST /routes': `domain=${DOMAIN}`,
+    'PUT /routes': `domain=${DOMAIN}&path=/a`,
+    'POST /routes/seed': `domain=${DOMAIN}`,
+    'POST /routes/migrate': `domain=${DOMAIN}&oldPath=/a&newPath=/b`,
+    'POST /qr': `domain=${DOMAIN}`,
+    'PUT /qr/x': `domain=${DOMAIN}`,
+  };
+
+  // From the router's table too: a new write that ignores a field fails here
+  it.each(WRITES.filter(write => !BODILESS.includes(write)))(
+    '%s refuses a field it does not know',
+    async write => {
+      await call('POST', `/routes?domain=${DOMAIN}`, link('/a'));
+      await call('POST', `/qr?domain=${DOMAIN}`, {
+        id: 'walked',
+        type: 'text',
+        payload: { text: 'x' },
+      });
+      await seedR2Object('x', 'abc', 'text/plain');
+      const [method = '', path = ''] = write
+        .replace('/storage/x/', '/storage/files/')
+        .replace('/qr/x', '/qr/walked')
+        .split(' ');
+      const form = new FormData();
+      form.set('nonsense', '1');
+      // A seed without its list is told that first
+      const body = write === 'POST /routes/seed' ? { routes: [], nonsense: 1 } : { nonsense: 1 };
+      expect(
+        await call(method, `${path}?${NEEDS[write] ?? ''}`, FORMS.has(write) ? form : body),
+      ).toEqual(unknown('nonsense'));
+    },
+  );
+
   it.each(BODILESS)('%s refuses a body, and takes an empty object', async write => {
     const [method = '', path = ''] = write.split(' ');
     expect(await call(method, path, { path: '/a' })).toEqual(
@@ -147,7 +182,12 @@ describe('a field a write does not know', () => {
       status: 400,
       body: {
         details: [
-          { path: '/d', issues: [{ message: 'Unknown field: colour. Nothing was changed.' }] },
+          {
+            path: '/d',
+            issues: [
+              { code: 'UNKNOWN_FIELD', message: 'Unknown field: colour. Nothing was changed.' },
+            ],
+          },
         ],
       },
     });
@@ -287,6 +327,11 @@ describe('a link that was read is sent back whole', () => {
     const wrong = invalid('domain is not the domain of this request.');
     expect(await call('PUT', `/routes?${at}&path=/a`, { ...read, domain: OTHER })).toEqual(wrong);
     expect(await call('POST', `/routes?${at}`, link('/b', { domain: OTHER }))).toEqual(wrong);
+    const seed = { routes: [link('/b', { domain: OTHER })] };
+    expect(await call('POST', `/routes/seed?${at}`, seed)).toMatchObject({
+      status: 400,
+      body: { details: [{ path: '/b', issues: [{ code: 'INVALID_FIELD' }] }] },
+    });
     expect(await call('PUT', `/routes?${at}&path=/a`, { ...read, path: '/b' })).toEqual(
       invalid('path is not the path of this link. To move a link, use a migrate.'),
     );

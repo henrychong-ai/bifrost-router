@@ -926,8 +926,9 @@ export const R2UpdateMetadataInputSchema = z.object({
  *
  * ⚠️ They gate TYPES only, on purpose. The Worker's handlers keep their own
  * emptiness, key-format (`validateR2Key`) and bucket checks, so no length,
- * pattern or enum is repeated here — a second copy would only drift. They are
- * plain `z.object`s, so an undeclared key is stripped, never rejected.
+ * pattern or enum is repeated here — a second copy would only drift. An
+ * undeclared key is refused by the handler, which compares the body with the
+ * schema's `shape` (`refuseUnknownFields`, `src/utils/known-fields.ts`).
  */
 export const R2RenameRequestSchema = z.object({
   oldKey: z.string(),

@@ -7,13 +7,20 @@ info:
 
     A write refuses what it does not know: an unknown field of its body or form
     (nested ones included) or an unknown query parameter answers 400
-    `UNKNOWN_FIELD` and names it; a field sent twice, a flag that is neither
-    `true` nor `false`, and a body sent where none is read answer 400
-    `INVALID_FIELD`. Nothing is changed then. A route or QR code that was read
-    can be sent back whole: the fields the server sets (`createdAt`,
-    `updatedAt`, `createdBy`, `previewImageWidth`, `previewImageHeight`) are
-    ignored, and `domain`, and on an update `path` or `id`, are accepted when
-    they name the very record.
+    `UNKNOWN_FIELD` and names it; a form field or query parameter sent twice, a
+    form flag that is neither `true` nor `false`, and a body sent where none is
+    read answer 400 `INVALID_FIELD`. Nothing is changed then. A seed lists what
+    it refuses by entry, in `details[].issues[]`, with the same code in `code`.
+
+
+    A route or QR code that this API wrote can be read and sent back whole, as
+    long as it meets the current rules. The fields the server sets are ignored:
+    `createdAt` and `updatedAt`, for a route `previewImageWidth` and
+    `previewImageHeight`, and for a QR code `createdBy`. `domain`, and on an
+    update `path` or `id`, are accepted when they name the very record. A record
+    written straight to KV may hold an extra field or a `null`, and an older
+    contact card a website that is refused now (such as `ftp://`); those are
+    refused until they are corrected.
   version: 1.52.0
   contact:
     name: Bifrost Maintainers
@@ -860,8 +867,10 @@ paths:
                 overwrite:
                   type: string
                   description: >-
-                    `true` replaces an object already stored at the key; any
-                    other value, or none, answers 409 for an existing key
+                    `true` replaces an object already stored at the key;
+                    `false`, or none, answers 409 for an existing key. Any other
+                    value, an empty one included, is a 400 `INVALID_FIELD`, also
+                    for a new key
                 comments:
                   type: string
                   maxLength: 1000

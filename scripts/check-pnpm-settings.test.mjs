@@ -59,6 +59,8 @@ test('every dependency floor is there, with a version', () => {
     'rollup',
     'sharp',
     'source-map-js',
+    'undici',
+    'undici',
     'vite',
     'ws',
     'yaml',
