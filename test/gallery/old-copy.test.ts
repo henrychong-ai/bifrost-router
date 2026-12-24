@@ -206,6 +206,18 @@ describe('a link taken off its page, while KV still answers with the marked copy
   });
 });
 
+it('a link that was never marked, sent back whole with a mark after somebody else saved it', async () => {
+  await create(link({ path: '/plain', showInGallery: undefined }));
+  const read = await stored(`${DOMAIN}:/plain`);
+  await scheduler.wait(5);
+  await update('/plain', { statusCode: 301 });
+  expect(await update('/plain', { ...read, showInGallery: true })).toMatchObject(REFUSED);
+  const now = await stored(`${DOMAIN}:/plain`);
+  expect(now).toMatchObject({ statusCode: 301 });
+  expect((await update('/plain', { ...now, showInGallery: true })).status).toBe(200);
+  expect(await listedPaths()).toContain('/plain');
+});
+
 describe('an edit that is never refused for it', () => {
   it('one after another, on a listed link', async () => {
     for (const galleryTitle of ['One', 'Two', 'Three']) {

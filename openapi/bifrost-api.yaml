@@ -16,7 +16,10 @@ info:
     A route or QR code that this API wrote can be read and sent back whole, as
     long as it meets the current rules. The fields the server sets are ignored:
     `createdAt` and `updatedAt`, for a route `previewImageWidth`,
-    `previewImageHeight` and `galleryNote`, and for a QR code `createdBy`. `domain`, and on an
+    `previewImageHeight` and `galleryNote`, and for a QR code `createdBy`. One
+    exception: a route that would come onto its link gallery page, with an
+    `updatedAt` older than that of the stored route, is refused with 409
+    `ROUTE_SOURCE_CHANGED`. `domain`, and on an
     update `path` or `id`, are accepted when they name the very record. A record
     written straight to KV may hold an extra field or a `null`, and an older
     contact card a website that is refused now (such as `ftp://`); those are
