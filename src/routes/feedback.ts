@@ -74,6 +74,7 @@ import { CodedHTTPException } from '../utils/coded-http-exception';
 import { scheduleFeedbackSlackNotice } from '../utils/feedback-slack-notice';
 import { knownRequest, readKnownForm, refuseUnknownFields } from '../utils/known-fields';
 import { fenceMarkdownText, markdownCodeSpan } from '../utils/markdown-literal';
+import { withinTime } from '../utils/time-limit';
 
 export const feedbackRoutes = new Hono<AppEnv>();
 
@@ -129,6 +130,26 @@ function auditFeedback(
     );
   } catch {
     // executionCtx not available (tests) — skip audit logging.
+  }
+}
+
+/** How long the look for a report may take; the caller waits for it. */
+const REPORT_LOOK_MS = 3000;
+
+/**
+ * The report `id` after storing it failed: D1 can report a write as failed
+ * that it carried out. The report, null when it is not there, `unknown` when
+ * that could not be read. Its files are deleted only on null: a file that is
+ * left over is better than a report without its files.
+ */
+async function lookForReport(db: D1Database, id: string): Promise<FeedbackItem | null | 'unknown'> {
+  try {
+    return await withinTime(REPORT_LOOK_MS, () => getFeedbackById(db, id));
+  } catch {
+    console.error(
+      JSON.stringify({ level: 'error', message: 'feedback-files-kept: is the report stored?', id }),
+    );
+    return 'unknown';
   }
 }
 
@@ -301,14 +322,16 @@ feedbackRoutes.post('/', knownRequest(), async c => {
   }
 
   // ====================================================================
-  // All inputs valid — write artifacts to R2, then insert. On any failure
-  // after a write, delete what we wrote so no orphan is left behind.
+  // All inputs valid — write artifacts to R2, then insert. After a failure,
+  // what we wrote is deleted, but only when the report is not stored.
   // ====================================================================
   const id = uuidv7();
   const writtenKeys: string[] = [];
   let captureKey: string | null = null;
   const screenshotKeys: string[] = [];
   let item: FeedbackItem;
+  /** Whether D1 may have been asked to store the report. */
+  let isSent = false;
   try {
     if (safeCapture) {
       captureKey = `feedback/${id}/capture.json`;
@@ -326,6 +349,7 @@ feedbackRoutes.post('/', knownRequest(), async c => {
       screenshotKeys.push(key);
     }
 
+    isSent = true;
     item = await createFeedback(c.env.DB, {
       id,
       type: typeParsed.data,
@@ -342,15 +366,19 @@ feedbackRoutes.post('/', knownRequest(), async c => {
       submitterName,
     });
   } catch (err) {
-    // Best-effort cleanup so a failed insert/write doesn't orphan R2 objects.
-    await Promise.all(
-      writtenKeys.map(k =>
-        bucket.delete(k).catch(() => {
-          /* best-effort */
-        }),
-      ),
-    );
-    throw err;
+    const stored = isSent ? await lookForReport(c.env.DB, id) : null;
+    if (stored === null) {
+      // Best-effort cleanup so a failed insert/write doesn't orphan R2 objects.
+      await Promise.all(
+        writtenKeys.map(k =>
+          bucket.delete(k).catch(() => {
+            /* best-effort */
+          }),
+        ),
+      );
+    }
+    if (stored === null || stored === 'unknown') throw err;
+    item = stored;
   }
 
   // The row is committed: nothing below may run the R2 clean-up above, so the
