@@ -356,6 +356,26 @@ describe('the note', () => {
     expect(field('edit-comment').value).toBe('the note');
   });
 
+  it('that could still not be read leaves the keyboard focus on its button', async () => {
+    const { comment: _none, ...rest } = stored;
+    await openFile({ ...rest, commentUnreadable: true });
+    const reading = Promise.withResolvers<never>();
+    api.getObjectMeta.mockClear();
+    api.getObjectMeta.mockReturnValueOnce(reading.promise);
+    const again = button('Try again');
+    again?.focus();
+    await click('Try again');
+    expect(again?.textContent).toBe('Reading...');
+    expect(again?.getAttribute('aria-disabled')).toBe('true');
+    // happy-dom leaves the focus on a disabled button; a browser does not
+    expect(again?.disabled).toBe(false);
+    await click('Reading...');
+    expect(api.getObjectMeta).toHaveBeenCalledTimes(1);
+    await act(async () => reading.reject(new Error('down')));
+    expect(document.activeElement).toBe(again);
+    expect(again?.getAttribute('aria-disabled')).toBe('false');
+  });
+
   it('is saved once: the button rests until the text changes again', async () => {
     api.setComment.mockResolvedValue({
       bucket: 'files',

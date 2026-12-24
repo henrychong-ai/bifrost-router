@@ -963,9 +963,12 @@ function StorageEditDialog({
                       <Button
                         size="sm"
                         variant="outline"
-                        onClick={() => void rereadNote()}
-                        disabled={noteLoading}
-                        className="font-inter"
+                        className="font-inter aria-disabled:opacity-50"
+                        // Not `disabled`, which would take the keyboard focus away from it
+                        aria-disabled={noteLoading}
+                        onClick={() => {
+                          if (!noteLoading) void rereadNote();
+                        }}
                       >
                         {noteLoading ? 'Reading...' : 'Try again'}
                       </Button>

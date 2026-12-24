@@ -777,6 +777,13 @@ describe('the backup card', () => {
     await vi.waitFor(() => expect(text()).toContain(line));
   });
 
+  it('says that it could not be read when it was opened offline', async () => {
+    onlineManager.setOnline(false);
+    await show(<BackupHealthWidget />);
+    await shows('Backup Status');
+    expect(text()).toContain('Failed to load backup health status');
+  });
+
   it.each([
     [
       'the listing failed',
