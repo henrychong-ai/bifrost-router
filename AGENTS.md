@@ -802,8 +802,9 @@ of a file at a public address, so these hold whatever else changes:
   stored when the save is refused and the form closes, and asks for its removal, up to 20
   seconds later, when the upload was given up or had no clear answer
   (`removeUnusedPicture`, `storeAutomaticPicture`). A picture a link has, or may have, is
-  never removed from there: `writeWithPicture` keeps the record. Name a picture in a
-  write only through it.
+  never removed from there, except one saved elsewhere within the last minute, which KV
+  may not show yet; its card then has the domain's image. `writeWithPicture` keeps the
+  record: name a picture in a write only through it.
 - **A save never waits long for one** (`admin/src/lib/automatic-picture.ts`): 30
   seconds to draw, 10 to store, then the link is saved without it and the page says so.
   A write the API refuses with it (400) is made once more without it. PDFs over 25 MB

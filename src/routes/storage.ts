@@ -163,14 +163,14 @@ function objectExistsRefusal(key: string) {
   return { success: false, error: `Object already exists: ${key}`, code: STORE_OBJECT_EXISTS };
 }
 
-// GET /buckets - List all R2 buckets
-// GET /pictures-left - Pictures of files that are gone, which could not be removed: the
-// removal runs after the answer to the write, so the dashboard asks here
+// GET /pictures-left - Pictures of files that could not be removed: the removal runs
+// after the answer to the write, so the dashboard asks here
 storageRoutes.get('/pictures-left', async c => {
   const pictures = await readOrUnavailable(picturesLeft(c.env));
   return c.json({ success: true, data: { pictures } });
 });
 
+// GET /buckets - List all R2 buckets
 storageRoutes.get('/buckets', async c => {
   return c.json({
     success: true,

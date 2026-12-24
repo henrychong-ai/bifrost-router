@@ -186,9 +186,10 @@ const mayBeLeft = ({ bucket, key }: StoredPicture) =>
   `A picture that no link shows could not be removed, and may still be public. Delete it on the Storage page: ${bucket}/${key}`;
 
 /**
- * Remove a picture that no link is to show. The Worker refuses it while one does, and an
- * answer that settles it ends this; else it is asked again, and in the end the page says
- * what may be left. Without a version (`REMOVE_GIVEN_UP_AFTER_MS`) nobody knows whether
+ * Remove a picture that no link is to show. The Worker refuses it while one does, except
+ * one saved elsewhere within the last minute, which KV may not show yet; its card then has
+ * the domain's image. An answer that settles it ends this; else it is asked again, and in
+ * the end the page says what may be left. Without a version (`REMOVE_GIVEN_UP_AFTER_MS`) nobody knows whether
  * the picture was stored, so "not found" may only be too early.
  */
 async function remove(picture: StoredPicture, pauses: readonly number[]): Promise<void> {
