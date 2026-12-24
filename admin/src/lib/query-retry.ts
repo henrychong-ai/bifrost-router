@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ApiError, MalformedAnswerError } from './api-error';
+import { AnswerTooLargeError, ApiError, MalformedAnswerError } from './api-error';
 
 /** Refusals of the moment, not of the request: asking again can change them. */
 const PASSING_REFUSALS = new Set([408, 425, 429]);
@@ -13,6 +13,7 @@ const PASSING_REFUSALS = new Set([408, 425, 429]);
  * not final.
  */
 export function isFinalAnswer(error: unknown): boolean {
+  if (error instanceof AnswerTooLargeError) return true;
   if (error instanceof ApiError) {
     return error.status >= 400 && error.status < 500 && !PASSING_REFUSALS.has(error.status);
   }

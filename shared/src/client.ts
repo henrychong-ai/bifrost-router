@@ -5,6 +5,7 @@
  * MCP server.
  */
 
+import { MAX_JSON_ANSWER_BYTES, readUpTo } from './bounded-read.js';
 import { type ErrorEnvelope, plainErrorText, readErrorEnvelope } from './error-envelope.js';
 import { isRecord } from './guards.js';
 import { objectKeySegments, pathSegments } from './path-segments.js';
@@ -87,41 +88,8 @@ function envelopeError(
   };
 }
 
-/**
- * The most of one JSON answer this client reads: one generous limit for every
- * endpoint, far above a normal listing, so an answer that never ends cannot fill the
- * memory. It counts the decoded bytes. The text answers (QR images, the changelog)
- * and a file download are not JSON and not counted.
- */
-export const MAX_JSON_ANSWER_BYTES = 32 * 1024 * 1024;
-
 /** An entity tag's own value: without the quotes, or the weak mark a proxy may add. */
 const tagValue = (tag: string): string => tag.replace(/^W\//, '').replace(/^"|"$/g, '');
-
-/**
- * Hand each chunk of `body` to `take` as it arrives. False once more than `limit` bytes
- * came: reading stops there, and the rest is given up.
- */
-async function readUpTo(
-  body: ReadableStream<Uint8Array<ArrayBuffer>> | null,
-  limit: number,
-  take: (chunk: Uint8Array<ArrayBuffer>) => void,
-): Promise<boolean> {
-  if (body === null) return true;
-  const reader = body.getReader();
-  let received = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) return true;
-    received += value.byteLength;
-    if (received > limit) {
-      // Not awaited: a cancel that fails or hangs must not hide the verdict
-      void reader.cancel().catch(() => {});
-      return false;
-    }
-    take(value);
-  }
-}
 
 /**
  * The text of a body, read as it arrives and given up with an

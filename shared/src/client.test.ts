@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MAX_JSON_ANSWER_BYTES } from './bounded-read.js';
 import {
   AnswerTooLargeError,
   AuditLogPageError,
@@ -6,7 +7,6 @@ import {
   createClientFromEnv,
   EdgeRouterClient,
   EdgeRouterError,
-  MAX_JSON_ANSWER_BYTES,
 } from './client.js';
 
 /** A fetch whose responses are stand-ins carrying only the fields the client reads. */

@@ -62,6 +62,7 @@ export {
   type SkippedRecords,
   SkippedRecordsSchema,
 } from './backup-health.js';
+export { MAX_JSON_ANSWER_BYTES, readUpTo } from './bounded-read.js';
 // The one byte-size formatter (MCP storage tools and the dashboard)
 export { type ByteSizeOptions, formatByteSize } from './byte-size.js';
 // JSON with sorted keys at every level (v1.38.0): one serialiser for every
@@ -77,7 +78,6 @@ export {
   DownloadMismatchError,
   EdgeRouterClient,
   EdgeRouterError,
-  MAX_JSON_ANSWER_BYTES,
 } from './client.js';
 // File comments (v1.26.0)
 export {

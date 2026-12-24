@@ -16,17 +16,20 @@ import {
   isInvalidQRRow,
   isInvalidRouteRow,
   type LastBackupInfo,
+  MAX_JSON_ANSWER_BYTES,
   type ManifestSummary,
   objectKeySegments,
   pathSegments,
   plainErrorText,
   readErrorEnvelope,
+  readUpTo,
   StoredQRCodeSchema,
   type TriageFeedbackInput,
 } from '@bifrost/shared';
 import { z } from 'zod';
 import { env } from '@/env';
 import {
+  AnswerTooLargeError,
   ApiError,
   DownloadStoppedError,
   MalformedAnswerError,
@@ -186,6 +189,23 @@ async function readErrorText(response: Response): Promise<{ text: string; comple
   return { text, complete };
 }
 
+/**
+ * A successful answer as JSON, read as it arrives and given up once it passes
+ * `MAX_JSON_ANSWER_BYTES`. Such a request was answered, but not with anything that could
+ * be read, so whether a write was carried out is unknown (`AnswerTooLargeError`).
+ * Otherwise it throws as `response.json()` does, for a body that is not JSON or breaks off.
+ */
+async function readAnswer(response: Response): Promise<unknown> {
+  if (!response.body) return response.json();
+  const decoder = new TextDecoder();
+  let text = '';
+  const isWhole = await readUpTo(response.body, MAX_JSON_ANSWER_BYTES, chunk => {
+    text += decoder.decode(chunk, { stream: true });
+  });
+  if (!isWhole) throw new AnswerTooLargeError();
+  return JSON.parse(text + decoder.decode());
+}
+
 /** A response as JSON, validated, or the ApiError a failed one carries. */
 async function fetchApi<T>(
   path: string,
@@ -207,7 +227,7 @@ async function fetchApi<T>(
     });
   }
 
-  const data: unknown = await response.json();
+  const data: unknown = await readAnswer(response);
   return schema.parse(data);
 }
 
@@ -829,7 +849,7 @@ export const backupApi = {
       throw new ApiError(response.status, error.error || `HTTP ${response.status}`);
     }
 
-    const data: unknown = await response.json();
+    const data: unknown = await readAnswer(response);
     return BackupHealthResponseSchema.parse(data);
   },
 };
@@ -1086,7 +1106,7 @@ export const storageApi = {
     }
     let data: unknown;
     try {
-      data = await response.json();
+      data = await readAnswer(response);
     } catch {
       throw new MalformedAnswerError();
     }
@@ -1145,7 +1165,7 @@ export const storageApi = {
 
     let data: unknown;
     try {
-      data = await response.json();
+      data = await readAnswer(response);
     } catch {
       throw new MalformedAnswerError();
     }
@@ -1360,7 +1380,7 @@ export const feedbackApi = {
       const error = await readErrorBody(response);
       throw new ApiError(response.status, error.error || `HTTP ${response.status}`);
     }
-    const data: unknown = await response.json();
+    const data: unknown = await readAnswer(response);
     return (data as { data: FeedbackItem }).data;
   },
 

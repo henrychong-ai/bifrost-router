@@ -1,4 +1,4 @@
-import { FEEDBACK_SAVED_UNREAD } from '@bifrost/shared';
+import { FEEDBACK_SAVED_UNREAD, MAX_JSON_ANSWER_BYTES } from '@bifrost/shared';
 import type { Route } from './schemas';
 
 /**
@@ -81,6 +81,20 @@ export class DownloadStoppedError extends Error {
  * reads as uncertain ({@link isUncertainAnswer}), never as a 4xx refusal.
  */
 export const UNCONFIRMED_ANSWER_STATUS = 0;
+
+/**
+ * A successful answer over the client's limit, given up unread. Whether a write was
+ * carried out is unknown; a read asked for again would be as large, so it is not retried.
+ */
+export class AnswerTooLargeError extends ApiError {
+  constructor() {
+    super(
+      UNCONFIRMED_ANSWER_STATUS,
+      `The answer was over ${MAX_JSON_ANSWER_BYTES / 1024 ** 2} MiB, so it was not read.`,
+    );
+    this.name = 'AnswerTooLargeError';
+  }
+}
 
 /**
  * A route write the dashboard refused itself, before any request was sent
