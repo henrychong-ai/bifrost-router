@@ -599,6 +599,100 @@ describe('the picture of the file in the route dialog', () => {
     expect(state.removed).not.toHaveBeenCalled();
   });
 
+  describe('the form is closed while the link is being written with it', () => {
+    const writes: [string, typeof state.create, () => Promise<void>][] = [
+      [
+        'a new link',
+        state.create,
+        async () => {
+          await openCreate();
+          await submit();
+          await saveWith();
+        },
+      ],
+      [
+        'an edit',
+        state.update,
+        async () => {
+          await openEdit();
+          await typeInto('target', 'docs/other.pdf');
+          await submit();
+          await saveWith();
+        },
+      ],
+      [
+        'a move',
+        state.migrate,
+        async () => {
+          await askToMove();
+          await saveWith('Migrate with this picture');
+        },
+      ],
+    ];
+    const closings: [string, () => Promise<void>][] = [
+      ['Cancel', () => click('Cancel')],
+      [
+        'Escape',
+        () =>
+          act(async () => {
+            const key = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true });
+            document.dispatchEvent(key);
+          }),
+      ],
+      ['leaving the page', () => act(async () => root.unmount())],
+    ];
+    const cases = writes.flatMap(([what, sent, save]) =>
+      closings.map(([how, close]) => ({ what, how, sent, save, close })),
+    );
+    const PATHS = { path: '/new-link', ...IMAGE };
+    const GONE = [['files', KEY, 'v1']];
+
+    describe.each(cases)('$what, by $how', ({ sent, save, close }) => {
+      /** Closed with the write on its way; nothing is removed yet. */
+      const closeMeanwhile = async () => {
+        const writing = Promise.withResolvers<object>();
+        sent.mockReturnValueOnce(writing.promise);
+        await save();
+        expect(sent).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(sent.mock.calls)).toContain(KEY);
+        expect(document.querySelector('#target')).not.toBeNull();
+        await close();
+        expect(document.querySelector('#target')).toBeNull();
+        expect(state.removed).not.toHaveBeenCalled();
+        return writing;
+      };
+
+      it('written: the link keeps its picture', async () => {
+        const writing = await closeMeanwhile();
+        await act(async () => writing.resolve(PATHS));
+        expect(state.removed).not.toHaveBeenCalled();
+      });
+
+      it('refused: the picture goes', async () => {
+        const writing = await closeMeanwhile();
+        await act(async () => writing.reject(new ApiError(409, 'address taken')));
+        expect(state.removed.mock.calls).toEqual(GONE);
+      });
+
+      it('refused for the picture, and written without it: it goes', async () => {
+        const writing = await closeMeanwhile();
+        await act(async () => writing.reject(new ApiError(400, 'The preview image was not found')));
+        expect(sent).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(sent.mock.calls[1])).not.toContain(KEY);
+        expect(state.removed.mock.calls).toEqual(GONE);
+      });
+
+      it.each([
+        ['an answer of the server that says nothing', () => new ApiError(503, 'Away')],
+        ['a broken line', () => new TypeError('Failed to fetch')],
+      ])('nobody knows (%s): the picture stays', async (_label, error) => {
+        const writing = await closeMeanwhile();
+        await act(async () => writing.reject(error()));
+        expect(state.removed).not.toHaveBeenCalled();
+      });
+    });
+  });
+
   it('one that was there before this form is left alone', async () => {
     state.create.mockRejectedValueOnce(new ApiError(409, 'address taken'));
     state.store.mockResolvedValue({ bucket: 'files', key: KEY });
