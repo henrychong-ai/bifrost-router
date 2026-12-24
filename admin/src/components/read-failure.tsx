@@ -5,18 +5,22 @@ import { Button } from '@/components/ui/button';
  * What a page shows in place of a list or an item it could not read: that it
  * could not, never that there is nothing, and a way to ask again. Give it the
  * error of `useReadError`, which keeps it on the page while it tries again.
+ * Above a list read before (`stale`) it says that the list may be out of date.
  */
 export function ReadFailure({
   what,
   error,
   onRetry,
   retrying,
+  stale = false,
 }: {
   /** What could not be read, as the start of a sentence: "The feedback". */
   what: string;
   error: unknown;
   onRetry: () => void;
   retrying: boolean;
+  /** An earlier answer is still shown. */
+  stale?: boolean;
 }) {
   return (
     <div
@@ -25,7 +29,7 @@ export function ReadFailure({
     >
       <p className="flex items-center gap-1.5 font-semibold">
         <AlertTriangle className="size-4 shrink-0" />
-        {what} could not be read.
+        {what} could not be read{stale ? ' again, so what is shown may be out of date.' : '.'}
       </p>
       {error instanceof Error && error.message && (
         <p className="max-w-full break-words">{error.message}</p>

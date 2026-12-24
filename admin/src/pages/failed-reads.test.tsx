@@ -577,6 +577,124 @@ describe('the routes that use a file', () => {
   });
 });
 
+describe('a list that cannot be refreshed', () => {
+  const failed: Answer = { status: 500, body: { error: 'Internal Server Error' } };
+  const meta = { total: 1, count: 1, offset: 0, limit: 50, hasMore: false };
+  const lists = {
+    Routes: {
+      page: () => <RoutesPage />,
+      at: '/routes',
+      path: '/api/routes',
+      what: 'The routes',
+      row: '/promo',
+      none: /No routes|0 of 0/,
+      answer: {
+        body: {
+          success: true,
+          data: {
+            routes: [
+              {
+                path: '/promo',
+                type: 'redirect',
+                target: 'https://example.com/',
+                domain: 'links.example.com',
+                createdAt: 1,
+                updatedAt: 1,
+              },
+            ],
+            meta,
+          },
+        },
+      },
+      open: () => button('New Route'),
+      field: '#path',
+    },
+    Storage: {
+      page: () => <StoragePage />,
+      at: '/storage?bucket=files',
+      path: '/api/storage/files/objects',
+      what: 'The files',
+      row: 'top.pdf',
+      none: /0 items|This folder is empty/,
+      answer: {
+        body: {
+          success: true,
+          data: {
+            objects: [{ key: 'top.pdf', size: 1, etag: 'e', uploaded: '2026-01-01T00:00:00.000Z' }],
+            delimitedPrefixes: [],
+            truncated: false,
+            meta,
+          },
+        },
+      },
+      open: () => button('Upload'),
+      field: '[role="dialog"] input[type="text"], [role="dialog"] input:not([type])',
+    },
+  } as const;
+
+  beforeEach(() => {
+    answers['/api/storage/buckets'] = {
+      body: { success: true, data: { buckets: [{ name: 'files', access: 'read-write' }] } },
+    };
+  });
+
+  it.each(['Routes', 'Storage'] as const)(
+    '%s keeps its rows, an open dialog and what was typed in it',
+    async name => {
+      const list = lists[name];
+      answers[list.path] = list.answer;
+      await show(list.page(), list.at);
+      await shows(list.row);
+      await act(async () => list.open().click());
+      const field = document.querySelector<HTMLInputElement>(list.field);
+      if (!field) throw new Error('no field in the dialog');
+      const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+      await act(async () => {
+        setValue?.call(field, '/typed-text');
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+
+      answers[list.path] = failed;
+      await refetchAll();
+      await shows(`${list.what} could not be read again, so what is shown may be out of date.`);
+      expect(text()).toContain(list.row);
+      expect(document.querySelector<HTMLInputElement>(list.field)).toBe(field);
+      expect(field.value).toBe('/typed-text');
+
+      answers[list.path] = list.answer;
+      await act(async () => button('Try again').click());
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        expect(text()).not.toContain('could not be read');
+      });
+    },
+  );
+
+  it.each(['Routes', 'Storage'] as const)(
+    '%s never read says so, not "none", and keeps its filters',
+    async name => {
+      const list = lists[name];
+      answers[list.path] = failed;
+      await show(list.page(), list.at);
+      await shows(`${list.what} could not be read.`);
+      expect(text()).toContain('Not loaded');
+      expect(text()).not.toMatch(list.none);
+      expect(list.open()).toBeDefined();
+      answers[list.path] = list.answer;
+      await act(async () => button('Try again').click());
+      await shows(list.row);
+      expect(text()).not.toContain('could not be read');
+    },
+  );
+
+  it('Storage does not say that there are no buckets when their list failed', async () => {
+    answers['/api/storage/buckets'] = failed;
+    await show(<StoragePage />, '/storage');
+    await shows('The list of buckets could not be read.');
+    expect(text()).not.toContain('No storage buckets available');
+  });
+});
+
 describe('the backup card', () => {
   const lastBackup = {
     date: '20260310',

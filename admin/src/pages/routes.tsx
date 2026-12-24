@@ -33,6 +33,7 @@ import { LinkPreview } from '@/components/link-preview';
 import { LinkPreviewFields } from '@/components/link-preview-fields';
 import { PaginationControls } from '@/components/pagination-controls';
 import { QrPreview } from '@/components/qr-preview';
+import { ReadFailure } from '@/components/read-failure';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -98,6 +99,7 @@ import {
   useTransferRoute,
   useUpdateRoute,
 } from '@/hooks';
+import { useReadError } from '@/hooks/use-read-error';
 import { isRouteSourceChanged, isUncertainAnswer } from '@/lib/api-error';
 import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/constants';
 import { credentialTargetParametersFromError } from '@/lib/credential-target';
@@ -1076,11 +1078,10 @@ export function RoutesPage() {
   );
 
   // Fetch routes with server-side search and pagination
-  const { data, isPending, isPaused, error } = useRoutes(filters.domain, {
-    search: debouncedSearch || undefined,
-    limit: pageSize,
-    offset,
-  });
+  const listParams = { search: debouncedSearch || undefined, limit: pageSize, offset };
+  const list = useRoutes(filters.domain, listParams);
+  const { data, isPending, isPaused } = list;
+  const error = useReadError(list, JSON.stringify([filters.domain, listParams]));
 
   const routes = data?.routes;
   // Records that cannot be read (v1.38.0): listed flagged, Delete only. Their
@@ -1641,19 +1642,6 @@ export function RoutesPage() {
     }
   };
 
-  if (error) {
-    return (
-      <div className="space-y-6">
-        <h1 className="text-huge font-inter font-bold text-blue-950">Routes</h1>
-        <Card className="border-destructive">
-          <CardContent className="pt-6">
-            <p className="text-destructive font-inter">Failed to load routes: {error.message}</p>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -1838,13 +1826,26 @@ export function RoutesPage() {
         )}
       </div>
 
+      {/* In the page, never instead of it: a dialog with typed text may be open */}
+      {error && (
+        <ReadFailure
+          what="The routes"
+          error={error}
+          onRetry={() => void list.refetch()}
+          retrying={list.isFetching}
+          stale={!!data}
+        />
+      )}
+
       <Card className="border-border/50">
         <CardHeader>
           <CardTitle className="font-inter font-semibold text-blue-950">All Routes</CardTitle>
           <CardDescription className="font-inter">
             {isPending
               ? waitingText(isPaused)
-              : `Showing ${filteredRoutes.length} of ${total} routes${hasActiveFilters ? ' (filtered)' : ''}`}
+              : !data
+                ? 'Not loaded'
+                : `Showing ${filteredRoutes.length} of ${total} routes${hasActiveFilters ? ' (filtered)' : ''}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1854,7 +1855,7 @@ export function RoutesPage() {
                 <Skeleton key={i} className="h-12 w-full" />
               ))}
             </div>
-          ) : (
+          ) : !data ? null : (
             <Table>
               <TableHeader>
                 <TableRow className="border-charcoal-100 bg-muted/30">

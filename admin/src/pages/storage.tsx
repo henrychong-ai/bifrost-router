@@ -1109,7 +1109,9 @@ interface BucketObject {
 // =============================================================================
 
 export function StoragePage() {
-  const { data: buckets, isPending: bucketsPending, isPaused: bucketsPaused } = useStorageBuckets();
+  const bucketList = useStorageBuckets();
+  const { data: buckets, isPending: bucketsPending, isPaused: bucketsPaused } = bucketList;
+  const bucketsError = useReadError(bucketList, 'buckets');
   const [selectedBucket, setSelectedBucket] = useState('');
   const [prefix, setPrefix] = useState('');
 
@@ -1147,7 +1149,8 @@ export function StoragePage() {
   // Pending, not loading: a read that waits for a connection has no answer yet,
   // and must not look like an empty folder (v1.51.7)
   const listing = useStorageObjects(selectedBucket, params);
-  const { isPaused, error } = listing;
+  const { isPaused } = listing;
+  const error = useReadError(listing, JSON.stringify([selectedBucket, params]));
   const isPending = isUnanswered(listing);
   const data = isPending ? undefined : listing.data;
   const deleteObject = useDeleteObject();
@@ -1317,6 +1320,20 @@ export function StoragePage() {
         }))
     : [];
 
+  if (bucketsError && !buckets) {
+    return (
+      <div className="space-y-6">
+        <h1 className="font-inter text-huge font-bold text-blue-950">Storage</h1>
+        <ReadFailure
+          what="The list of buckets"
+          error={bucketsError}
+          onRetry={() => void bucketList.refetch()}
+          retrying={bucketList.isFetching}
+        />
+      </div>
+    );
+  }
+
   if (bucketsPending) {
     return (
       <div className="space-y-6">
@@ -1341,19 +1358,6 @@ export function StoragePage() {
               <ShieldAlert className="h-10 w-10" />
               <p className="font-inter">No storage buckets available.</p>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    );
-  }
-
-  if (error) {
-    return (
-      <div className="space-y-6">
-        <h1 className="font-inter text-huge font-bold text-blue-950">Storage</h1>
-        <Card className="border-destructive">
-          <CardContent className="pt-6">
-            <p className="font-inter text-destructive">Failed to load objects: {error.message}</p>
           </CardContent>
         </Card>
       </div>
@@ -1461,6 +1465,17 @@ export function StoragePage() {
         ))}
       </div>
 
+      {/* In the page, never instead of it: a dialog with typed text may be open */}
+      {error && (
+        <ReadFailure
+          what="The files"
+          error={error}
+          onRetry={() => void listing.refetch()}
+          retrying={listing.isFetching}
+          stale={!!data}
+        />
+      )}
+
       {/* File table */}
       <Card className="animate-stagger-init animate-fade-in-up stagger-3 border-border/50">
         <CardHeader>
@@ -1468,7 +1483,9 @@ export function StoragePage() {
           <CardDescription className="font-inter">
             {isPending
               ? waitingText(isPaused)
-              : `${meta?.total ?? (data?.delimitedPrefixes.length ?? 0) + (data?.objects.length ?? 0)}${beyondCap ? '+' : ''} items${prefix ? ` in ${prefix}` : ''}`}
+              : !data
+                ? 'Not loaded'
+                : `${meta?.total ?? (data?.delimitedPrefixes.length ?? 0) + (data?.objects.length ?? 0)}${beyondCap ? '+' : ''} items${prefix ? ` in ${prefix}` : ''}`}
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -1478,7 +1495,7 @@ export function StoragePage() {
                 <Skeleton key={i} className="h-12 w-full" />
               ))}
             </div>
-          ) : (
+          ) : !data ? null : (
             <Table>
               <TableHeader>
                 <TableRow className="border-charcoal-100 bg-muted/30">
