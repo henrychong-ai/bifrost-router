@@ -1,3 +1,10 @@
+/**
+ * How long the dashboard's analytics summary takes, as information
+ * (`pnpm run benchmark:analytics`): no limit, because the time depends on the
+ * machine and on what else runs there. What the summary asks of the database is
+ * counted in test/performance/analytics-work.test.ts, which is the verdict. This
+ * script fails only when it has no time to show.
+ */
 import { spawnSync } from 'node:child_process';
 
 const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
@@ -29,9 +36,7 @@ const marker = 'ANALYTICS_PERFORMANCE_JSON:';
 const line = (completed.stdout ?? '').split('\n').find(candidate => candidate.includes(marker));
 if (!line) throw new Error('analytics benchmark result marker was not emitted');
 const result = JSON.parse(line.slice(line.indexOf(marker) + marker.length));
-if (!result.passed || result.runTimesMs.length !== 3) process.exitCode = 1;
 console.log(
-  `Analytics summary: ${result.medianMs.toFixed(2)} ms median ` +
-    `(${result.runTimesMs.map(value => value.toFixed(2)).join(', ')} ms; ` +
-    `limit ${result.maximumMedianMs.toFixed(2)} ms).`,
+  `Analytics summary, for information: ${result.medianMs.toFixed(2)} ms median ` +
+    `(${result.runTimesMs.map(value => value.toFixed(2)).join(', ')} ms).`,
 );

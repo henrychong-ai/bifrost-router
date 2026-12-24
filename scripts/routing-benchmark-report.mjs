@@ -1,13 +1,13 @@
 /**
  * Reads one run of the route-lookup benchmark from Vitest 5's JSON reporter
- * (`testResults[].assertionResults[].benchmarks[].tasks[]`) for the routing
- * gate (`scripts/check-routing-benchmark.mjs`).
+ * (`testResults[].assertionResults[].benchmarks[].tasks[]`) for
+ * `scripts/check-routing-benchmark.mjs`.
  *
  * Only a fresh measurement counts. A task marked `fromStore: true` holds
  * timings read back from a saved run (`bench.from()`), so a report holding
  * one is refused whatever its name; each expected name must appear exactly
  * once with a finite, positive `latency.mean` (milliseconds). Anything else
- * throws an error naming what is wrong, before any ratio is computed.
+ * throws an error naming what is wrong.
  */
 
 /** Every benchmark task in a JSON report, in report order. */
@@ -26,7 +26,7 @@ function reportTasks(report) {
  * The mean of each expected benchmark in one report, by name.
  *
  * @param {unknown} report the parsed JSON report
- * @param {readonly string[]} names the benchmark names the gate needs
+ * @param {readonly string[]} names the benchmark names that are needed
  * @returns {Record<string, number>}
  */
 export function runMeans(report, names) {

@@ -155,11 +155,13 @@ jobs:
         # pdf.js data directory the PDF preview image needs (v1.49.0)
         run: pnpm run check:dashboard-size
 
-      - name: Analytics performance gate
+      # Information only: what a request and the summary cost is counted in the
+      # root tests (test/performance/*-work.test.ts), without a clock
+      - name: Analytics summary time
         run: pnpm run benchmark:analytics
 
-      - name: Routing performance gate
-        run: pnpm run benchmark:routing:gate
+      - name: Route lookup time
+        run: pnpm run benchmark:routing
 
       - name: Unified analytics dormant-path gate
         run: pnpm run benchmark:unified-disabled

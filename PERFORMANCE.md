@@ -4,6 +4,20 @@ This file records reproducible performance baselines and measured changes. Run
 benchmarks on an otherwise idle machine and compare the same benchmark and build
 configuration before and after a change.
 
+## 2026-12-24 — the checks count work
+
+The root tests now count what a request and the analytics summary cost
+(`test/performance/request-work.test.ts`, `analytics-work.test.ts`): calls to
+storage, cache and upstream, the rounds they take, the index each statement uses
+and the rows it reads. `pnpm run benchmark:routing` and
+`pnpm run benchmark:analytics` print times for information and have no limit. The
+limits in the sections below are history: `benchmark:routing:gate` is gone.
+
+What is pinned for one routed request: an exact hit reads once, and a prefix hit,
+a root wildcard hit and a miss read twice, however deep the path: the exact key,
+then every wildcard above it side by side. The analytics summary sends fifteen
+statements in three rounds, at most six at a time.
+
 ## 2026-10-08 — v1.40.0: the routing gate compares within one run
 
 Command: `pnpm run benchmark:routing:gate`

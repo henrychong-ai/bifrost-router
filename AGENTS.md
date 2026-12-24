@@ -159,7 +159,7 @@ pnpm run deploy:dev   # Deploy to dev environment
 pnpm run test         # Run root Worker tests
 pnpm run test:coverage # Root Worker coverage (Istanbul under workerd)
 pnpm run test:coverage:all # Locked root/shared/admin/MCP coverage gates
-pnpm run benchmark:routing:gate # Three-run route-lookup regression gate, each lookup against a reference pass from the same run (v1.40.0)
+pnpm run benchmark:routing # Processor time of a route lookup, information only (so is benchmark:analytics); the root tests count the work
 pnpm run lint         # Lint (oxlint)
 pnpm run format       # Format and sort imports (biome check --write)
 pnpm run format:check # Format and import-order check (CI)
@@ -179,6 +179,8 @@ pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CH
 - **A version less than a day old is refused** (`minimumReleaseAgeStrict: true`), also in a frozen install, and so is one the registry gives no publish date for. In a terminal pnpm asks instead, and a yes writes the exclusion. For an urgent security fix name that exact version under `minimumReleaseAgeExclude` (`name@1.2.3`) in the same commit, and remove the entry once it is a day old.
 - **`pnpm-lock.yaml` starts with a section about pnpm itself;** commit it. To change the version: `corepack use pnpm@<version>`.
 - CI and both dashboard images install the same Corepack release; `scripts/check-pnpm-settings.test.mjs` keeps them in step.
+
+**Speed is checked by counting work, not time.** `test/performance/request-work.test.ts` sends requests through the whole Worker and compares every storage, cache, and upstream call with a list, in rounds: calls made side by side share a round, and a call that waits for an earlier answer opens the next. `analytics-work.test.ts` does the same for the statements of the analytics summary, the index each one uses, and the rows it reads. No clock is involved, so a busy machine changes nothing. If a change adds a read or a round on purpose, change the list and say why in the commit: each round before the response is time every visitor waits. Counting does not see slow code between the calls; `benchmark:routing` and `benchmark:analytics` print those times, without a limit.
 
 ### Local Development
 

@@ -1,9 +1,7 @@
 /**
- * The routing benchmark's deep path and the wildcard candidates its reference
- * pass reads (v1.40.0), written out rather than taken from the code under
- * test, so a lookup that reads more candidates slows only its own side of the
- * gate (scripts/check-routing-benchmark.mjs). test/kv/lookup.test.ts checks
- * that getWildcardCandidates still gives exactly these.
+ * A deep path and every wildcard candidate above it, written out rather than
+ * taken from the code under test: test/kv/lookup.test.ts checks that
+ * getWildcardCandidates gives exactly these.
  */
 export const DEEP_PATH = '/a/b/c/d/e/f/g/h';
 
