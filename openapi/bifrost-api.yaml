@@ -1449,6 +1449,8 @@ paths:
           application/json:
             schema:
               type: object
+              description: The fields to change, at least one besides `type`
+              minProperties: 1
       responses:
         '413':
           description: >-
@@ -1456,6 +1458,8 @@ paths:
             `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
         '200':
           description: QR code updated
+        '400':
+          description: Nothing to update, or a field that is refused
         '404':
           $ref: '#/components/responses/QrNotFound'
         '409':

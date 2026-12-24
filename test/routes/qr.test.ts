@@ -335,6 +335,25 @@ describe('QR API (v1.30.0 port seams)', () => {
 
   // v1.37.2: a QR record is one line of the nightly backup, so a linked path
   // follows the route path rules and the route key limit
+  it.each([{}, { type: 'text' }])('refuses an update that changes nothing: %j', async body => {
+    const created = await fetchSettled(
+      authedJson('POST', `${BASE}?domain=${DOMAIN}`, {
+        id: 'nothing-new',
+        type: 'text',
+        payload: { text: 'hello' },
+      }),
+    );
+    expect([201, 409]).toContain(created.status);
+    const key = `qr:${DOMAIN}:nothing-new`;
+    const before = await env.ROUTES.get(key);
+    const answer = await fetchSettled(
+      authedJson('PUT', `${BASE}/nothing-new?domain=${DOMAIN}`, body),
+    );
+    expect(answer.status).toBe(400);
+    expect(await answer.text()).toContain('Nothing to update');
+    expect(await env.ROUTES.get(key)).toBe(before);
+  });
+
   it('rejects an over-long linkedRoute.path on create and update, writing nothing', async () => {
     // Under the QR write body ceiling, so the schema's own refusal answers;
     // a 2 MiB one is refused by the ceiling first (413, below).

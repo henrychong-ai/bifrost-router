@@ -497,6 +497,32 @@ describe('Storage tool handlers', () => {
       expect(mockClient.uploadObject).not.toHaveBeenCalled();
     });
 
+    it.each(['not base64!', 'QUJDR', 'QUI=QUI=', '%%%', 'QQ=', 'QUJD='])(
+      'refuses content that is not base64, and sends nothing: %s',
+      async content_base64 => {
+        const result = await uploadObject(mockClient, {
+          bucket: 'files',
+          key: 'a.txt',
+          content_base64,
+          overwrite: true,
+        });
+        expect(result).toBe('Error: content_base64 is not valid base64. Nothing was uploaded.');
+        expect(mockClient.uploadObject).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each([
+      ['padded', 'aGk/fg=='],
+      ['without padding', 'aGk/fg'],
+      ['in the URL-safe alphabet', 'aGk_fg'],
+      ['with line breaks', 'aGk/\r\nfg==\n'],
+    ])('reads base64 %s', async (_how, content_base64) => {
+      vi.mocked(mockClient.uploadObject).mockResolvedValue({ key: 'a.txt', size: 4 } as never);
+      await uploadObject(mockClient, { bucket: 'files', key: 'a.txt', content_base64 });
+      const sent = vi.mocked(mockClient.uploadObject).mock.calls[0]?.[2];
+      expect(Buffer.from(sent as Buffer).toString()).toBe('hi?~');
+    });
+
     it('auto-detects content_type from key when content_base64 used without content_type', async () => {
       vi.mocked(mockClient.uploadObject).mockResolvedValue({
         key: 'file.png',

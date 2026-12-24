@@ -179,6 +179,20 @@ export async function getObject(
 }
 
 /**
+ * The bytes of a base64 text, or null when it is not one. `Buffer.from` alone
+ * skips what it cannot read, so a text that is no base64, or one cut short,
+ * would be stored as a broken file and reported as uploaded. Line breaks, the
+ * URL-safe alphabet and missing padding are read, as before.
+ */
+function decodeBase64(text: string): Buffer | null {
+  const packed = text.replace(/\s+/g, '');
+  const digits = packed.replace(/={1,2}$/, '');
+  if (!/^[A-Za-z0-9+/_-]*$/.test(digits) || digits.length % 4 === 1) return null;
+  if (digits.length !== packed.length && packed.length % 4 !== 0) return null;
+  return Buffer.from(digits, 'base64');
+}
+
+/**
  * Upload object from file_path or base64 content
  */
 export async function uploadObject(
@@ -231,7 +245,11 @@ export async function uploadObject(
       source = args.file_path;
     } else {
       // Base64 mode: decode content
-      buffer = Buffer.from(args.content_base64!, 'base64');
+      const decoded = decodeBase64(args.content_base64!);
+      if (!decoded) {
+        return 'Error: content_base64 is not valid base64. Nothing was uploaded.';
+      }
+      buffer = decoded;
       const detected = args.content_type ?? getContentTypeFromKey(args.key);
       if (!detected) {
         return 'Error: Cannot detect content type from key extension. Provide content_type explicitly.';

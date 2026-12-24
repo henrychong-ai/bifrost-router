@@ -504,6 +504,14 @@ qrRoutes.put('/:id', qrWriteBodyLimit, async c => {
     });
   }
 
+  // Nothing to change (the type alone is nothing): writing the record again
+  // would only give it a new modified time and an audit row
+  if (Object.keys(input).every(field => field === 'type')) {
+    throw new HTTPException(400, {
+      message: 'Nothing to update: send at least one field besides type',
+    });
+  }
+
   let payload = existing.payload;
   if (input.payload !== undefined) {
     const parsed = QR_PAYLOAD_SCHEMAS[existing.type].safeParse(input.payload);
