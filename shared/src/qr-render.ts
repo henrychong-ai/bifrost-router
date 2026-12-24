@@ -41,7 +41,7 @@ function logoWindow(design: QRDesign, size: number): { wide: boolean; w: number;
  * The largest share of the QR symbol a wide logo's window may cover before
  * {@link wideLogoMayNotScan} warns, by the symbol's width in modules (the
  * first row whose width is at least the symbol's). Measured with the decoder
- * of `qr-render-scan.test.ts`: each limit is just below the
+ * tests in `shared/test/qr-scan/`: each limit is just below the
  * smallest share that failed to decode at that width, over ratios 2.01 to 12,
  * margins 0 to 16, and a fully opaque dark or light logo. What a symbol can
  * lose depends on how its version splits the data into blocks, so the limits

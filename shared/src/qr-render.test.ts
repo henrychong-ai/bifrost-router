@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { type QRDesign, QRDesignSchema } from './qr.js';
-import { qrContrastRatio, renderQrSvg } from './qr-render.js';
+import { qrContrastRatio, renderQrSvg, wideLogoMayNotScan } from './qr-render.js';
 
 const PNG_LOGO = `data:image/png;base64,${Buffer.from('logo-bytes').toString('base64')}`;
 
@@ -186,5 +186,21 @@ describe('qrContrastRatio', () => {
 
   it('is symmetric in its arguments', () => {
     expect(qrContrastRatio('#ffffff', '#ff0000')).toBe(qrContrastRatio('#ff0000', '#ffffff'));
+  });
+});
+
+// Whether it agrees with a decoder: shared/test/qr-scan/
+describe('wideLogoMayNotScan', () => {
+  const SHORT = 'example.com/b';
+  const wide = QRDesignSchema.parse({ logoDataUri: PNG_LOGO, logoAspectRatio: 2.01 });
+
+  it('warns of a short address under a wide logo, and not of a longer one', () => {
+    expect(wideLogoMayNotScan(SHORT, wide)).toBe(true);
+    expect(wideLogoMayNotScan(`https://links.example.com/${'a'.repeat(120)}`, wide)).toBe(false);
+  });
+
+  it('is only about wide logos', () => {
+    expect(wideLogoMayNotScan(SHORT, QRDesignSchema.parse({ logoDataUri: PNG_LOGO }))).toBe(false);
+    expect(wideLogoMayNotScan(SHORT, QRDesignSchema.parse({ logoAspectRatio: 2.01 }))).toBe(false);
   });
 });

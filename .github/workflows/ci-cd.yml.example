@@ -82,6 +82,9 @@ jobs:
       - name: Tests + coverage gates
         run: pnpm run test:coverage:all
 
+      - name: QR decoder tests
+        run: pnpm run test:qr-scan
+
   deploy-worker:
     name: Deploy Worker
     needs: ci

@@ -2,7 +2,8 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.ts'],
+    // test/qr-scan/: decoder tests, left out of the coverage run (scripts/run-qr-scan.mjs)
+    include: ['src/**/*.test.ts', 'test/**/*.test.ts'],
     // The root suite's limits (vitest.config.ts): every suite runs beside other work
     testTimeout: 60_000,
     hookTimeout: 60_000,

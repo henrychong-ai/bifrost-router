@@ -25,6 +25,11 @@ const COVERAGE_STEP = 'pnpm run test:coverage:all';
 const PLAIN_STEP = /^pnpm -C ([\w.@/-]+) (?:run )?test$/;
 const ROOT_COVERAGE = 'pnpm run test:coverage';
 const PACKAGE_COVERAGE = /^pnpm -C ([\w.@/-]+) exec vitest run --coverage$/;
+/** The one directory a coverage run may leave out, and the step that must run it instead. */
+const LEFT_OUT = 'test/qr-scan';
+const LEFT_OUT_OPTION = ` --exclude=${LEFT_OUT}/**`;
+const LEFT_OUT_STEP = 'pnpm run test:qr-scan';
+const LEFT_OUT_SCRIPT = 'node scripts/run-qr-scan.mjs';
 const VITEST_COVERAGE = 'vitest run --coverage';
 /** Any pnpm invocation that runs tests across several packages. */
 const MULTI_PACKAGE_TEST =
@@ -107,14 +112,20 @@ export function packagesWithTests(root) {
 
 /**
  * Package directories that `test:coverage:all` runs under coverage. The script
- * must be a plain `&&` chain of the two exact shapes this repository uses;
- * anything else throws.
+ * must be a plain `&&` chain of the exact shapes this repository uses; anything
+ * else throws. One directory may be left out, which a CI step of its own then has
+ * to run ({@link untestedPackages}).
  */
 export function coveragePackages(root) {
+  return readCoverage(root).dirs;
+}
+
+function readCoverage(root) {
   const scripts = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts ?? {};
   const chain = scripts['test:coverage:all'];
   if (typeof chain !== 'string') throw new Error('package.json: no test:coverage:all script');
   const dirs = new Set();
+  let leftOut = null;
   for (const part of chain.split('&&').map(command => command.trim())) {
     if (part === ROOT_COVERAGE) {
       if (scripts['test:coverage'] !== VITEST_COVERAGE) {
@@ -123,13 +134,20 @@ export function coveragePackages(root) {
       dirs.add('.');
       continue;
     }
-    const sub = part.match(PACKAGE_COVERAGE);
+    const whole = !part.endsWith(LEFT_OUT_OPTION);
+    const sub = (whole ? part : part.slice(0, -LEFT_OUT_OPTION.length)).match(PACKAGE_COVERAGE);
     if (!sub) {
       throw new Error(`package.json: test:coverage:all has an unrecognised command "${part}"`);
     }
-    dirs.add(literalDir(sub[1], 'test:coverage:all'));
+    const dir = literalDir(sub[1], 'test:coverage:all');
+    dirs.add(dir);
+    if (whole) continue;
+    if (scripts['test:qr-scan'] !== LEFT_OUT_SCRIPT) {
+      throw new Error(`package.json: test:qr-scan must be exactly "${LEFT_OUT_SCRIPT}"`);
+    }
+    leftOut = `${dir}/${LEFT_OUT}`;
   }
-  return dirs;
+  return { dirs, leftOut };
 }
 
 /**
@@ -142,6 +160,7 @@ export function coveragePackages(root) {
 export function ciTestRuns(root) {
   const workflow = parse(readFileSync(join(root, WORKFLOW), 'utf8')) ?? {};
   let runsCoverageAll = false;
+  let runsLeftOut = false;
   const plain = new Set();
   const workflowDir = workflow.defaults?.run?.['working-directory'];
   for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
@@ -167,18 +186,22 @@ export function ciTestRuns(root) {
       if (!credited) continue;
       const command = step.run.trim();
       if (command === COVERAGE_STEP) runsCoverageAll = true;
+      if (command === LEFT_OUT_STEP) runsLeftOut = true;
       const sub = command.match(PLAIN_STEP);
       if (sub) plain.add(literalDir(sub[1], WORKFLOW));
     }
   }
-  return { runsCoverageAll, plain };
+  return { runsCoverageAll, runsLeftOut, plain };
 }
 
-/** Packages with tests that CI runs neither under coverage nor plainly. */
+/** Packages with tests, and a directory left out of coverage, that CI does not run. */
 export function untestedPackages(root) {
-  const { runsCoverageAll, plain } = ciTestRuns(root);
-  const covered = runsCoverageAll ? coveragePackages(root) : new Set();
-  return packagesWithTests(root).filter(dir => !covered.has(dir) && !plain.has(dir));
+  const { runsCoverageAll, runsLeftOut, plain } = ciTestRuns(root);
+  const { dirs, leftOut } = runsCoverageAll
+    ? readCoverage(root)
+    : { dirs: new Set(), leftOut: null };
+  const missing = packagesWithTests(root).filter(dir => !dirs.has(dir) && !plain.has(dir));
+  return leftOut !== null && !runsLeftOut ? [...missing, leftOut] : missing;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -192,7 +215,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   }
   if (missing.length > 0) {
     console.error(
-      `CI runs no tests for: ${missing.join(', ')}. Add each to test:coverage:all, or give it an unconditional \`pnpm -C <dir> test\` step in ${WORKFLOW}.`,
+      `CI runs no tests for: ${missing.join(', ')}. Add each to test:coverage:all, or give it an unconditional \`pnpm -C <dir> test\` step (or, for a directory left out of coverage, \`${LEFT_OUT_STEP}\`) in ${WORKFLOW}.`,
     );
     process.exit(1);
   }

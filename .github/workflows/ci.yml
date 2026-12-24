@@ -100,6 +100,11 @@ jobs:
       - name: Tests + coverage gates
         run: pnpm run test:coverage:all
 
+      # Left out of the coverage run above, where the decoder is several times
+      # slower and measures nothing
+      - name: QR decoder tests
+        run: pnpm run test:qr-scan
+
       - name: Public sanitization gate
         run: pnpm run public:check
 

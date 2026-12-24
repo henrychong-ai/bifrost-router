@@ -149,6 +149,36 @@ describe('fixtures', () => {
     assert.deepEqual(untestedPackages(dir), ['fake']);
   });
 
+  test('a directory left out of coverage needs its own step', async () => {
+    const scripts = {
+      ...ROOT_SCRIPTS,
+      'test:coverage:all': `${ROOT_SCRIPTS['test:coverage:all']} --exclude=test/qr-scan/**`,
+      'test:qr-scan': 'node scripts/run-qr-scan.mjs',
+    };
+    const step = ['      - name: QR decoder tests', '        run: pnpm run test:qr-scan'];
+    const steps = [...COVERAGE_STEP, ...PLAIN_STEP];
+    assert.deepEqual(untestedPackages(await fixture({ scripts })), ['shared/test/qr-scan']);
+    assert.deepEqual(
+      untestedPackages(await fixture({ scripts, ci: workflow([...steps, ...step]) })),
+      [],
+    );
+    const { 'test:qr-scan': _script, ...without } = scripts;
+    assert.match(
+      (await runCli(await fixture({ scripts: without }))).stderr,
+      /test:qr-scan must be/,
+    );
+  });
+
+  test('no other directory may be left out of coverage', async () => {
+    const dir = await fixture({
+      scripts: {
+        ...ROOT_SCRIPTS,
+        'test:coverage:all': `${ROOT_SCRIPTS['test:coverage:all']} --exclude=src/**`,
+      },
+    });
+    assert.match((await runCli(dir)).stderr, /unrecognised command/);
+  });
+
   test('a package dropped from test:coverage:all fails', async () => {
     const dir = await fixture({
       scripts: { ...ROOT_SCRIPTS, 'test:coverage:all': 'pnpm run test:coverage' },
