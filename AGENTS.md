@@ -1125,6 +1125,7 @@ types) and shows the server's 400 message:
 | Whole stored record | 64 KiB of UTF-8 (`MAX_ROUTE_RECORD_BYTES`) | every writer: create, update, seed, migrate, transfer, normalize-case |
 | Route key | 512 UTF-8 bytes (`MAX_ROUTE_KEY_BYTES`) | every writer, as above |
 | Request body | 64 KiB (`ROUTE_WRITE_MAX_BYTES`); QR writes 192 KiB (`QR_WRITE_MAX_BYTES`, the stored QR record bound) | route create, update, seed, migrate and transfer; QR create and update (`writeBodyLimit`, `src/utils/write-body-limit.ts`) |
+| Storage request body | 16 KiB; the file settings 32 KiB | rename, move, note and media address; metadata update (`src/routes/storage.ts`). An upload's file has its own limit |
 
 The guarantee lives in the KV writers themselves: `serializeStoredRoute`
 (`src/kv/routes.ts`) checks the key and the size of the EXACT record about to be
@@ -1619,7 +1620,7 @@ If the domain is missing from this list, the binding was never created.
 | `src/routes/storage.ts` | R2 storage management routes |
 | `src/routes/analytics.ts` | Analytics API routes |
 | `src/types.ts` | Domain list, route types |
-| `src/utils/path-validation.ts` | R2 key validation (strict reject) |
+| `src/utils/path-validation.ts` | R2 key validation (strict reject), stored keys included. A NEW key also holds no control or text-direction character (`shared/src/new-r2-key.ts`): upload, rename and move refuse it, and an object already under such a key can still be read, replaced, renamed and deleted |
 | `src/utils/admin-host.ts` | Which hosts serve the admin API (`servesAdminApi`): the admin mount and the catch-all 404's hint |
 | `src/utils/safe-service-fetch.ts` | Defensive wrapper around service-binding `fetch` calls |
 | `src/utils/host-policy.ts` | Outbound host policy shared by link previews and proxy targets |

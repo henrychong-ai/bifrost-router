@@ -1,4 +1,9 @@
-import { formatByteSize, normalizeR2Key } from '@bifrost/shared';
+import {
+  formatByteSize,
+  HIDDEN_KEY_CHARACTER_MESSAGE,
+  hasHiddenKeyCharacter,
+  normalizeR2Key,
+} from '@bifrost/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRightLeft,
@@ -148,6 +153,16 @@ function validateObjectKey(key: string): string | null {
   return null;
 }
 
+/**
+ * The refusal of a new key as typed or picked, before it is cleaned: the
+ * cleaning would drop a hidden character without a word. The Worker's rule and
+ * text.
+ */
+const newKeyError = (raw: string, normalized: string): string | null => {
+  if (hasHiddenKeyCharacter(raw)) return HIDDEN_KEY_CHARACTER_MESSAGE;
+  return normalized ? validateObjectKey(normalized) : 'Key is empty after normalization';
+};
+
 function showPurgeCacheToast(result: PurgeCacheResult) {
   for (const message of purgeCacheMessages(result)) toast[message.kind](message.text);
 }
@@ -176,11 +191,7 @@ function UploadDialog({
   // are clean on every environment; the server R2_KEY_NORMALIZE flag governs
   // programmatic callers. Validate the normalized form (what's actually sent).
   const normalizedKey = key ? normalizeR2Key(key) : '';
-  const keyError = key
-    ? !normalizedKey
-      ? 'Key is empty after normalization'
-      : validateObjectKey(normalizedKey)
-    : null;
+  const keyError = key ? newKeyError(key, normalizedKey) : null;
 
   const isSubmitDisabled = !file || !key || !!keyError || upload.isPending;
 
@@ -202,9 +213,11 @@ function UploadDialog({
       return;
     }
     setFile(selected);
-    if (!key) {
-      // Clean the OS filename (caps + spaces) at the source.
-      setKey(normalizeR2Key(prefix + selected.name));
+    if (!key || hasHiddenKeyCharacter(key)) {
+      // Clean the OS filename (caps + spaces) at the source. One with a hidden
+      // character goes in as it is, so that the field refuses it
+      const picked = prefix + selected.name;
+      setKey(hasHiddenKeyCharacter(picked) ? picked : normalizeR2Key(picked));
     }
   };
 
@@ -427,11 +440,8 @@ function StorageEditDialog({
   const [newKey, setNewKey] = useState(object.key);
   const normalizedNewKey = newKey ? normalizeR2Key(newKey) : '';
   const keyChanged = newKey !== object.key;
-  const keyError = newKey
-    ? !normalizedNewKey
-      ? 'Key is empty after normalization'
-      : validateObjectKey(normalizedNewKey)
-    : null;
+  // An unchanged name is no new one: an object may hold a hidden character already
+  const keyError = newKey && keyChanged ? newKeyError(newKey, normalizedNewKey) : null;
   // Mirror the upload dialog: the Rename button must always explain why it is
   // disabled instead of going silently dead — the dominant case is caps/spaces
   // that normalize back to the current key (a genuine no-op rename).

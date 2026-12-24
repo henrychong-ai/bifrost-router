@@ -898,6 +898,7 @@ paths:
                   type: string
                 newKey:
                   type: string
+                  description: No control or text-direction characters (400)
       responses:
         '200':
           description: Renamed
@@ -909,7 +910,9 @@ paths:
             image, shows the source object as its link-preview image (`error:
             STORE_PREVIEW_IMAGE_IN_USE`).
         '413':
-          description: Object too large for copy operation
+          description: >-
+            Object too large for copy operation, or a request body over 16 KB
+            (`error: PAYLOAD_TOO_LARGE`); nothing changes
 
   /api/storage/{bucket}/move:
     post:
@@ -931,6 +934,7 @@ paths:
                   type: string
                 destinationKey:
                   type: string
+                  description: No control or text-direction characters (400)
       responses:
         '200':
           description: Moved
@@ -942,7 +946,9 @@ paths:
             default card image, shows the source object as its link-preview
             image (`error: STORE_PREVIEW_IMAGE_IN_USE`).
         '413':
-          description: Object too large for copy operation
+          description: >-
+            Object too large for copy operation, or a request body over 16 KB
+            (`error: PAYLOAD_TOO_LARGE`); nothing changes
 
   /api/storage/{bucket}/metadata/{key}:
     put:
@@ -968,7 +974,9 @@ paths:
         '200':
           description: Metadata updated
         '413':
-          description: Object too large for copy operation
+          description: >-
+            Object too large for copy operation, or a request body over 32 KB
+            (`error: PAYLOAD_TOO_LARGE`); nothing changes
 
   /api/storage/{bucket}/comment/{key}:
     put:
@@ -1005,6 +1013,8 @@ paths:
           description: Read-only bucket
         '404':
           description: Object not found
+        '413':
+          description: 'A request body over 16 KB (`error: PAYLOAD_TOO_LARGE`)'
 
   /api/storage/{bucket}/purge-cache/{key}:
     post:

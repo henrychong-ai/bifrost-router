@@ -2,6 +2,8 @@ import type { AllR2BucketName, AuditAction, R2ObjectInfo } from '@bifrost/shared
 import {
   ALL_R2_BUCKETS,
   CommentSchema,
+  HIDDEN_KEY_CHARACTER_MESSAGE,
+  hasHiddenKeyCharacter,
   mediaVideoType,
   normalizeR2Key,
   ownEntry,
@@ -37,6 +39,7 @@ import { errorName } from '../utils/error-name';
 import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
 import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
 import { validateR2Key } from '../utils/path-validation';
+import { writeBodyLimit } from '../utils/write-body-limit';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 
 const DEFAULT_R2_COPY_SIZE_LIMIT_MB = 100;
@@ -124,6 +127,15 @@ async function parseJsonBody<T>(c: Context<AppEnv>, schema: ZodType<T>, what: st
   }
   return parsed.data;
 }
+
+/**
+ * The most of a JSON body a storage write reads: two keys of at most 1,024
+ * bytes, or a note of 1,000 characters, stay far below the first even with
+ * every character escaped. The file settings hold three header values.
+ */
+const JSON_WRITE_MAX_BYTES = 16 * 1024;
+const METADATA_WRITE_MAX_BYTES = 32 * 1024;
+const jsonWriteLimit = writeBodyLimit(JSON_WRITE_MAX_BYTES, 'storage writes');
 
 export const storageRoutes = new Hono<AppEnv>();
 
@@ -620,7 +632,7 @@ function keyPath(key: string): string {
  * keyed request that sends the same fetch metadata). `url` is a path on the
  * dashboard origin: the download plus `?media=`.
  */
-storageRoutes.post('/:bucket/media-address', async c => {
+storageRoutes.post('/:bucket/media-address', jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   const bucket = getBucket(c.env, bucketName);
   if (!bucket) {
@@ -726,6 +738,12 @@ storageRoutes.post('/:bucket/upload', async c => {
   }
 
   const existing = await bucket.head(validation.sanitizedKey);
+  // No new object under a key with hidden characters, judged on the key as sent
+  // (the normaliser would drop them silently). Replacing an object already
+  // stored under that very key makes no new key
+  if (hasHiddenKeyCharacter(key) && existing?.key !== key) {
+    throw new HTTPException(400, { message: HIDDEN_KEY_CHARACTER_MESSAGE });
+  }
   if (existing && !overwrite) {
     return c.json(objectExistsRefusal(validation.sanitizedKey), 409);
   }
@@ -898,7 +916,7 @@ storageRoutes.delete('/:bucket/objects/:key{.+}', async c => {
 });
 
 // POST /:bucket/rename - Rename/move object
-storageRoutes.post('/:bucket/rename', async c => {
+storageRoutes.post('/:bucket/rename', jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -927,6 +945,9 @@ storageRoutes.post('/:bucket/rename', async c => {
   });
   if (!newValidation.valid) {
     throw new HTTPException(400, { message: `Invalid newKey: ${newValidation.error}` });
+  }
+  if (hasHiddenKeyCharacter(newKey)) {
+    throw new HTTPException(400, { message: `Invalid newKey: ${HIDDEN_KEY_CHARACTER_MESSAGE}` });
   }
 
   const copySizeLimit = getR2CopySizeLimit(c.env);
@@ -1034,7 +1055,7 @@ storageRoutes.post('/:bucket/rename', async c => {
 });
 
 // POST /:bucket/move - Move object to a different bucket
-storageRoutes.post('/:bucket/move', async c => {
+storageRoutes.post('/:bucket/move', jsonWriteLimit, async c => {
   const sourceBucketName = c.req.param('bucket');
   if (isReadOnlyBucket(sourceBucketName)) {
     return c.json(
@@ -1091,6 +1112,12 @@ storageRoutes.post('/:bucket/move', async c => {
     : { valid: true as const, sanitizedKey: finalDestKey };
   if (!destKeyValidation.valid) {
     throw new HTTPException(400, { message: `Invalid destinationKey: ${destKeyValidation.error}` });
+  }
+  // The key the destination gets, also when it is the source's own
+  if (hasHiddenKeyCharacter(finalDestKey)) {
+    throw new HTTPException(400, {
+      message: `Invalid destinationKey: ${HIDDEN_KEY_CHARACTER_MESSAGE}`,
+    });
   }
 
   const copySizeLimit = getR2CopySizeLimit(c.env);
@@ -1201,92 +1228,96 @@ storageRoutes.post('/:bucket/move', async c => {
 });
 
 // PUT /:bucket/metadata/:key{.+} - Update metadata
-storageRoutes.put('/:bucket/metadata/:key{.+}', async c => {
-  const bucketName = c.req.param('bucket');
-  if (isReadOnlyBucket(bucketName)) {
-    return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
-  }
+storageRoutes.put(
+  '/:bucket/metadata/:key{.+}',
+  writeBodyLimit(METADATA_WRITE_MAX_BYTES, 'file settings'),
+  async c => {
+    const bucketName = c.req.param('bucket');
+    if (isReadOnlyBucket(bucketName)) {
+      return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
+    }
 
-  const key = c.req.param('key');
-  const bucket = getBucket(c.env, bucketName);
-  if (!bucket) {
-    throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
-  }
+    const key = c.req.param('key');
+    const bucket = getBucket(c.env, bucketName);
+    if (!bucket) {
+      throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
+    }
 
-  const validation = validateR2Key(key);
-  if (!validation.valid) {
-    throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
-  }
+    const validation = validateR2Key(key);
+    if (!validation.valid) {
+      throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
+    }
 
-  const { contentType, cacheControl, contentDisposition } = await parseJsonBody(
-    c,
-    R2UpdateMetadataRequestSchema,
-    'metadata update',
-  );
-
-  const copySizeLimit = getR2CopySizeLimit(c.env);
-  const headResult = await bucket.head(validation.sanitizedKey);
-  if (!headResult) {
-    throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
-  }
-  if (headResult.size > copySizeLimit) {
-    const sizeMB = (headResult.size / (1024 * 1024)).toFixed(1);
-    const limitMB = (copySizeLimit / (1024 * 1024)).toFixed(0);
-    throw new HTTPException(413, {
-      message: `Object too large for metadata update (${sizeMB} MB). Copy operations are limited to ${limitMB} MB to avoid Worker CPU timeout.`,
-    });
-  }
-
-  const original = await bucket.get(validation.sanitizedKey);
-  if (!original) {
-    throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
-  }
-
-  const updatedMetadata: R2HTTPMetadata = {
-    ...original.httpMetadata,
-    ...(contentType !== undefined && { contentType }),
-    ...(cacheControl !== undefined && { cacheControl }),
-    ...(contentDisposition !== undefined && { contentDisposition }),
-  };
-
-  const updated = await bucket.put(validation.sanitizedKey, original.body, {
-    httpMetadata: updatedMetadata,
-    ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
-  });
-
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: 'r2_metadata_update',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${bucketName}/${validation.sanitizedKey}`,
-        details: JSON.stringify({
-          bucket: bucketName,
-          key: validation.sanitizedKey,
-          contentType,
-          cacheControl,
-          contentDisposition,
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
+    const { contentType, cacheControl, contentDisposition } = await parseJsonBody(
+      c,
+      R2UpdateMetadataRequestSchema,
+      'metadata update',
     );
-  } catch {
-    // executionCtx not available in tests - skip audit logging
-  }
 
-  // Purge the served URLs — the object's response headers just changed
-  // (Content-Type/Cache-Control/Content-Disposition), the same staleness class
-  // as an overwrite.
-  purgeObjectCache(c, bucketName, validation.sanitizedKey);
+    const copySizeLimit = getR2CopySizeLimit(c.env);
+    const headResult = await bucket.head(validation.sanitizedKey);
+    if (!headResult) {
+      throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
+    }
+    if (headResult.size > copySizeLimit) {
+      const sizeMB = (headResult.size / (1024 * 1024)).toFixed(1);
+      const limitMB = (copySizeLimit / (1024 * 1024)).toFixed(0);
+      throw new HTTPException(413, {
+        message: `Object too large for metadata update (${sizeMB} MB). Copy operations are limited to ${limitMB} MB to avoid Worker CPU timeout.`,
+      });
+    }
 
-  return c.json({
-    success: true,
-    data: updated ? toR2ObjectInfo(updated) : { key: validation.sanitizedKey },
-  });
-});
+    const original = await bucket.get(validation.sanitizedKey);
+    if (!original) {
+      throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
+    }
+
+    const updatedMetadata: R2HTTPMetadata = {
+      ...original.httpMetadata,
+      ...(contentType !== undefined && { contentType }),
+      ...(cacheControl !== undefined && { cacheControl }),
+      ...(contentDisposition !== undefined && { contentDisposition }),
+    };
+
+    const updated = await bucket.put(validation.sanitizedKey, original.body, {
+      httpMetadata: updatedMetadata,
+      ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
+    });
+
+    try {
+      const actor = getActorInfo(c);
+      c.executionCtx.waitUntil(
+        recordAuditLog(c.env.DB, {
+          domain: 'storage',
+          action: 'r2_metadata_update',
+          actorLogin: actor.login,
+          actorName: actor.name,
+          path: `${bucketName}/${validation.sanitizedKey}`,
+          details: JSON.stringify({
+            bucket: bucketName,
+            key: validation.sanitizedKey,
+            contentType,
+            cacheControl,
+            contentDisposition,
+          }),
+          ipAddress: c.req.header('CF-Connecting-IP') || null,
+        }),
+      );
+    } catch {
+      // executionCtx not available in tests - skip audit logging
+    }
+
+    // Purge the served URLs — the object's response headers just changed
+    // (Content-Type/Cache-Control/Content-Disposition), the same staleness class
+    // as an overwrite.
+    purgeObjectCache(c, bucketName, validation.sanitizedKey);
+
+    return c.json({
+      success: true,
+      data: updated ? toR2ObjectInfo(updated) : { key: validation.sanitizedKey },
+    });
+  },
+);
 
 // PUT /:bucket/comment/:key{.+} - Set or clear a file's free-text comment
 //
@@ -1296,7 +1327,7 @@ storageRoutes.put('/:bucket/metadata/:key{.+}', async c => {
 // so the edit is a single UPSERT with no object copy. Unlike the metadata
 // endpoint, this works regardless of file size (no copy-size guard) and an
 // empty/null comment clears the note.
-storageRoutes.put('/:bucket/comment/:key{.+}', async c => {
+storageRoutes.put('/:bucket/comment/:key{.+}', jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);

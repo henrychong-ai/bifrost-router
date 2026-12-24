@@ -339,6 +339,32 @@ describe('an answer that arrives after another dialog was opened', () => {
   });
 });
 
+describe('a new name with a hidden character', () => {
+  const HIDDEN = 'report\u202efdp.exe';
+  const REFUSAL = 'must not contain control or text-direction characters';
+
+  it('is refused in the upload form as it was picked, not cleaned without a word', async () => {
+    await click('Upload', container);
+    await choose(new File(['x'], HIDDEN));
+    expect(dialog().textContent).toContain(REFUSAL);
+    await click('Upload', dialog());
+    expect(state.upload).not.toHaveBeenCalled();
+    // Another file takes its place
+    await choose(new File(['x'], 'Fine Name.txt'));
+    expect(dialog().textContent).not.toContain(REFUSAL);
+    await click('Upload', dialog());
+    await until('an upload', () => state.upload.mock.calls.length > 0);
+    expect(state.upload.mock.calls[0]?.[2]).toBe('fine-name.txt');
+  });
+
+  it('is refused by a rename', async () => {
+    await click('Edit');
+    await rename('logo.png', HIDDEN);
+    expect(dialog().textContent).toContain(REFUSAL);
+    expect(state.rename).not.toHaveBeenCalled();
+  });
+});
+
 describe('a bucket never read, offline', () => {
   it('says so instead of showing an empty folder', async () => {
     await act(async () => onlineManager.setOnline(false));
