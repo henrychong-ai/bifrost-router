@@ -15,6 +15,9 @@ import {
   ScrollText,
 } from 'lucide-react';
 
+/** The id of the page's own region, which takes the focus once the phone menu closes. */
+export const PAGE_REGION_ID = 'page';
+
 /**
  * Sidebar navigation registry (v1.30.0 — extracted from app-sidebar.tsx into
  * its own module). Render-free so the

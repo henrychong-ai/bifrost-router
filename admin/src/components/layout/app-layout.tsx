@@ -1,17 +1,21 @@
 import { MessageSquarePlus } from 'lucide-react';
 import { useEffect } from 'react';
-import { Outlet } from 'react-router';
+import { Outlet, useLocation } from 'react-router';
 import { CommandPaletteTrigger } from '@/components/command-palette';
 import { FeedbackDialog } from '@/components/feedback-dialog';
+import { PageBoundary } from '@/components/page-boundary';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar';
 import { WelcomeDialog } from '@/components/welcome-dialog';
 import { openFeedbackDialog } from '@/lib/feedback-dialog';
 import { AppSidebar } from './app-sidebar';
+import { PAGE_REGION_ID } from './nav-items';
 import { TailscaleIdentity } from './tailscale-identity';
 
 export function AppLayout() {
+  const { pathname } = useLocation();
+
   // Global Cmd+/ (Ctrl+/ on non-mac) opens the feedback dialog from anywhere —
   // including while another modal is open.
   useEffect(() => {
@@ -46,8 +50,10 @@ export function AppLayout() {
           <CommandPaletteTrigger />
           <TailscaleIdentity />
         </header>
-        <main className="flex-1 overflow-auto p-6">
-          <Outlet />
+        <main id={PAGE_REGION_ID} tabIndex={-1} className="flex-1 overflow-auto p-6 outline-none">
+          <PageBoundary key={pathname} inPlace>
+            <Outlet />
+          </PageBoundary>
           <WelcomeDialog />
         </main>
       </SidebarInset>

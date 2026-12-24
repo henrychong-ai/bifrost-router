@@ -147,11 +147,14 @@ function Sidebar({
   collapsible = 'offcanvas',
   className,
   children,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<'div'> & {
   side?: 'left' | 'right';
   variant?: 'sidebar' | 'floating' | 'inset';
   collapsible?: 'offcanvas' | 'icon' | 'none';
+  /** On a phone, as the menu has closed: take the focus and prevent the default. */
+  onCloseAutoFocus?: (event: Event) => void;
 }) {
   const { isMobile, state, openMobile, setOpenMobile } = useSidebar();
 
@@ -184,6 +187,7 @@ function Sidebar({
             } as React.CSSProperties
           }
           side={side}
+          {...(onCloseAutoFocus && { onCloseAutoFocus })}
         >
           <SheetHeader className="sr-only">
             <SheetTitle>Sidebar</SheetTitle>
