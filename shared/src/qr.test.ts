@@ -8,6 +8,7 @@ import {
   generateQrId,
   InvalidQRRowSchema,
   isInvalidQRRow,
+  isVcardWebsite,
   MAX_QR_PAYLOAD_LENGTH,
   normalizeQrId,
   normalizeQrIdInput,
@@ -17,6 +18,8 @@ import {
   QR_PAYLOAD_SCHEMAS,
   QR_TEXT_MALFORMED_MESSAGE,
   QR_TYPES,
+  QR_VCARD_BIDI_MESSAGE,
+  QR_VCARD_WEBSITE_MESSAGE,
   QRCodeSchema,
   QRDesignSchema,
   QRLinkedRouteInputSchema,
@@ -29,6 +32,7 @@ import {
   STORED_QR_PAYLOAD_SCHEMAS,
   StoredQRCodeSchema,
   serializePayload,
+  serializeVcard,
   TextPayloadSchema,
   UpdateQRInputSchema,
   UpdateQrToolInputSchema,
@@ -1393,5 +1397,108 @@ describe('plain text payload line breaks (v1.47.0)', () => {
     const parsed = TextPayloadSchema.safeParse({ text });
     assert(parsed.success);
     expect(serializePayload('text', parsed.data)).toBe(text);
+  });
+});
+
+describe('hidden text-direction characters in a contact card', () => {
+  const RLO = '\u202e';
+
+  it('are refused in every text field on write, on that field, and still read when stored', () => {
+    const leaves = stringLeaves(VcardPayloadSchema);
+    expect(leaves).toContainEqual(['url']);
+    for (const path of leaves) {
+      const [first] = path;
+      const card: Record<string, unknown> =
+        first === 'name' || first === 'phone' ? { name: 'A' } : { firstName: 'A' };
+      if (first === 'phones') card['phones'] = [{ number: `+1${RLO}555`, type: 'work' }];
+      else if (first === 'address') card['address'] = { [String(path[1])]: `x${RLO}y` };
+      else card[String(first)] = `b${RLO}c`;
+      const result = VcardPayloadSchema.safeParse(card);
+      expect(result.error?.issues).toEqual([
+        expect.objectContaining({ path, message: QR_VCARD_BIDI_MESSAGE }),
+      ]);
+      expect(qrIssueMessage(result.error!.issues[0]!)).toBe(
+        `${QR_VCARD_BIDI_MESSAGE} (field: ${path.join('.')})`,
+      );
+      expect(STORED_QR_PAYLOAD_SCHEMAS.vcard.safeParse(card).success).toBe(true);
+    }
+  });
+
+  it('are encoded as before for a stored card', () => {
+    expect(serializeVcard({ firstName: `A${RLO}B` })).toContain(`FN:A${RLO}B`);
+  });
+
+  it('stay accepted outside contact cards', () => {
+    expect(TextPayloadSchema.safeParse({ text: `A${RLO}B` }).success).toBe(true);
+  });
+});
+
+describe('a contact card website is a web address', () => {
+  const web = [
+    'https://example.com',
+    'HTTP://example.com/a?b=c#d',
+    ' https://example.com ',
+    'example.com',
+    'www.example.com/team',
+    '//example.com',
+    'example.com:8443',
+    'example.com:8443/a:b',
+    '192.0.2.1:8080',
+    'example.com/go?to=mailto:a@example.com',
+    'münchen.example:443/x',
+    '例え.jp/会社',
+    'example.com/our team',
+    'example.com?ref=card#top',
+    'localhost',
+    '',
+    '  ',
+  ];
+  const other = [
+    'javascript:alert(1)',
+    'javascript://example.com/%0aalert(1)',
+    ' JavaScript:alert(1)',
+    'data:text/html,x',
+    'mailto:person@example.com',
+    'tel:+15550100',
+    'tel:12345',
+    'ftp://example.com',
+    'file:///etc/hosts',
+    'intent://scan/#Intent;end',
+    'com.example.app:open',
+    'com.example.app:123456',
+    // No `//`: encoded as https://https:example.com, which opens nothing
+    'https:example.com',
+    'https:/example.com',
+    // No host, or not one a phone could open
+    'https://',
+    'https:///example.com',
+    '//',
+    '/path',
+    '///example.com',
+    '?ref=card',
+    'javascript :alert(1)',
+    'example com',
+    'example.com:99999',
+    'https://example.com:99999',
+    'https://%',
+  ];
+
+  it.each(web)('accepts %j, encoded as http or https', url => {
+    expect(isVcardWebsite(url)).toBe(true);
+    expect(VcardPayloadSchema.safeParse({ firstName: 'A', url }).success).toBe(true);
+    const line = serializeVcard({ firstName: 'A', url }).match(/^URL:(.*)$/m)?.[1];
+    expect(line ?? '').toMatch(url.trim() === '' ? /^$/ : /^https?:\/\/[^/]/i);
+  });
+
+  it.each(other)('refuses %j on write, on the website, and still reads it when stored', url => {
+    const result = VcardPayloadSchema.safeParse({ firstName: 'A', url });
+    expect(result.error?.issues).toEqual([
+      expect.objectContaining({ path: ['url'], message: QR_VCARD_WEBSITE_MESSAGE }),
+    ]);
+    expect(STORED_QR_PAYLOAD_SCHEMAS.vcard.safeParse({ firstName: 'A', url }).success).toBe(true);
+  });
+
+  it('keeps any scheme for a URL code', () => {
+    expect(UrlPayloadSchema.safeParse({ url: 'mailto:person@example.com' }).success).toBe(true);
   });
 });

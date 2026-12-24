@@ -6,6 +6,8 @@
  * deletable and renamable.
  */
 
+import { hasBidiControl } from './text-scan.js';
+
 /** The refusal of a new key that {@link hasHiddenKeyCharacter} finds. */
 export const HIDDEN_KEY_CHARACTER_MESSAGE =
   'A new R2 key must not contain control or text-direction characters';
@@ -16,4 +18,4 @@ export const HIDDEN_KEY_CHARACTER_MESSAGE =
  * nothing and can show the end of a name somewhere else.
  */
 export const hasHiddenKeyCharacter = (key: string): boolean =>
-  /[\p{Cc}\p{Bidi_Control}]/u.test(key);
+  /\p{Cc}/u.test(key) || hasBidiControl(key);

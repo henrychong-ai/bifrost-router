@@ -1,8 +1,8 @@
 /**
- * Decoder check for the logo windows. The renderer's occlusion budget (the
+ * Decoder check for the logo windows. The share of the area a logo covers (the
  * square window 4.84% of the rendered area; the wide window up to 11% just
  * above the wide threshold, shrinking as the ratio grows) is documented in
- * `qr-render.ts`. This test proves it with a decoder: it rasterises the shared
+ * `qr-render.ts`. This test checks it with a decoder: it rasterises the shared
  * renderer's own SVG (sharp, through librsvg) and decodes it with jsQR, which
  * knows nothing about the logo, across payload densities, logo shapes, sizes
  * and both logo shades.
@@ -17,7 +17,7 @@ import jsQR from 'jsqr';
 import sharp from 'sharp';
 import { describe, expect, it } from 'vitest';
 import { QRDesignSchema } from './qr.js';
-import { renderQrSvg, WIDE_LOGO_MIN_RATIO } from './qr-render.js';
+import { renderQrSvg, WIDE_LOGO_MIN_RATIO, wideLogoMayNotScan } from './qr-render.js';
 
 /** A fully opaque solid PNG of the given shape, as a data URI. */
 async function solidLogo(width: number, height: number, colour: string): Promise<string> {
@@ -55,17 +55,20 @@ async function renderWithLogo(
   ratio: number,
   size: number,
   colour: string,
+  margin = 4,
 ): Promise<string> {
+  return renderQrSvg(content, await logoDesign(ratio, size, colour, margin));
+}
+
+async function logoDesign(ratio: number, size: number, colour: string, margin = 4) {
   const logoHeight = 64;
   const logoDataUri = await solidLogo(Math.round(logoHeight * ratio), logoHeight, colour);
-  return renderQrSvg(
-    content,
-    QRDesignSchema.parse({
-      size,
-      logoDataUri,
-      ...(ratio === 1 ? {} : { logoAspectRatio: ratio }),
-    }),
-  );
+  return QRDesignSchema.parse({
+    size,
+    margin,
+    logoDataUri,
+    ...(ratio === 1 ? {} : { logoAspectRatio: ratio }),
+  });
 }
 
 // Representative payloads, from a short link to a dense contact-card-sized text
@@ -121,5 +124,45 @@ describe('rendered QR codes with a logo still scan (decoder check)', () => {
     );
     expect(await decode(svg)).toBe(content);
     expect(await decode(blocked)).toBeNull();
+  });
+});
+
+const link = (length: number) => 'https://example.com/'.padEnd(length, 'a');
+
+describe('wideLogoMayNotScan, the warning of the QR dialog', () => {
+  // Links of these lengths fill QR versions 1 to 14 at level H
+  it.each([7, 14, 22, 30, 42, 56, 80, 108, 180])(
+    'never keeps quiet about a code that does not scan: a link of %i characters',
+    { timeout: 120_000 },
+    async length => {
+      const content = length < 20 ? 'a'.repeat(length) : link(length);
+      const size = length > 100 ? 1024 : 512;
+      const missed: string[] = [];
+      for (const margin of [0, 4, 8, 16]) {
+        for (const ratio of [2.01, 2.49, 3.5, 5.3, 12]) {
+          for (const [shade, colour] of SHADES) {
+            const design = await logoDesign(ratio, size, colour, margin);
+            if (wideLogoMayNotScan(content, design)) continue;
+            if ((await decode(renderQrSvg(content, design))) !== content)
+              missed.push(`margin ${margin}, ${ratio}:1, ${shade}`);
+          }
+        }
+      }
+      expect(missed).toEqual([]);
+    },
+  );
+
+  it('warns of a short link under a wide logo, which does not scan, and not of a longer one', async () => {
+    const wide = await logoDesign(2.01, 512, '#000000');
+    const short = 'https://a.co/b';
+    expect(wideLogoMayNotScan(short, wide)).toBe(true);
+    expect(await decode(renderQrSvg(short, wide))).not.toBe(short);
+    expect(wideLogoMayNotScan(PAYLOADS['tracked link'], wide)).toBe(false);
+  });
+
+  it('is only about wide logos', async () => {
+    expect(wideLogoMayNotScan('https://a.co/b', await logoDesign(1, 512, '#000000'))).toBe(false);
+    const { logoDataUri: _logo, ...without } = await logoDesign(2.01, 512, '#000000');
+    expect(wideLogoMayNotScan('https://a.co/b', without)).toBe(false);
   });
 });

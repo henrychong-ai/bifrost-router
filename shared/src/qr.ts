@@ -32,7 +32,7 @@ import {
   resolveQuery,
   SEARCH_PARAM_MAX_LENGTH,
 } from './search.js';
-import { hasLoneSurrogate } from './text-scan.js';
+import { hasBidiControl, hasLoneSurrogate } from './text-scan.js';
 import { trimEndChars } from './trim-chars.js';
 import { SUPPORTED_DOMAINS, SUPPORTED_DOMAINS_LIST } from './types.js';
 import {
@@ -246,6 +246,19 @@ export const WifiPhase2Schema = z.enum(['MSCHAPV2', 'GTC', 'PAP']);
 export const QR_TEXT_MALFORMED_MESSAGE =
   'Text must be valid Unicode (it holds an unpaired surrogate character)';
 
+/** The refusal of a contact-card text field holding a hidden text-direction character. */
+export const QR_VCARD_BIDI_MESSAGE =
+  'Contact card text must not contain hidden text-direction characters';
+/** The refusal of a contact card's website that is not a web address. */
+export const QR_VCARD_WEBSITE_MESSAGE =
+  'Website must be a web address: http://, https://, or a bare domain such as example.com';
+
+/** The refusals that apply to any text field, so their text must name the one at fault. */
+const FIELD_NAMING_MESSAGES: ReadonlySet<string> = new Set([
+  QR_TEXT_MALFORMED_MESSAGE,
+  QR_VCARD_BIDI_MESSAGE,
+]);
+
 /**
  * The text of a QR validation issue (v1.42.1): the unpaired-surrogate refusal
  * names its field, from the issue path's field names and indexes only (never
@@ -256,7 +269,7 @@ export function qrIssueMessage(issue: {
   message: string;
   path: ReadonlyArray<PropertyKey>;
 }): string {
-  if (issue.message !== QR_TEXT_MALFORMED_MESSAGE) return issue.message;
+  if (!FIELD_NAMING_MESSAGES.has(issue.message)) return issue.message;
   const segments = issue.path.filter(
     (segment): segment is string | number =>
       typeof segment === 'string' || typeof segment === 'number',
@@ -525,6 +538,10 @@ function buildPayloadSchemas(write: boolean) {
           message: 'Website must not contain line breaks or control characters',
         });
       }
+      // Judged once it holds no hidden character, which has its own refusal below
+      if (card.url !== undefined && !hasBidiControl(card.url) && !isVcardWebsite(card.url)) {
+        ctx.addIssue({ code: 'custom', path: ['url'], message: QR_VCARD_WEBSITE_MESSAGE });
+      }
       // Every other text value, taken from the card itself rather than a
       // hand-kept list: no control characters but CR and LF (escaped as \n).
       // Phone numbers and email are written unescaped: no line break either.
@@ -548,6 +565,15 @@ function buildPayloadSchemas(write: boolean) {
               ? 'Phone numbers and email must not contain line breaks or control characters'
               : 'Contact card text must not contain control characters other than line breaks',
           });
+        }
+      }
+      // No hidden text-direction characters in any text value, the website
+      // included: they can make a name, number or address read differently on
+      // the phone from what it is
+      if (card.url !== undefined) texts.push([['url'], card.url]);
+      for (const [path, value] of texts) {
+        if (hasBidiControl(value)) {
+          ctx.addIssue({ code: 'custom', path, message: QR_VCARD_BIDI_MESSAGE });
         }
       }
       // A phone row needs a number (a blank one would be left out)
@@ -1199,6 +1225,37 @@ function vcardWebsite(value: string): string {
   return `https://${url}`;
 }
 
+/** `host.domain:port`, which reads like a scheme but is a bare domain with a port. */
+const DOMAIN_WITH_PORT_REGEX = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+:\d{1,5}(?:[/?#]|$)/i;
+
+/**
+ * Whether a contact card's website is a web address, the rule a
+ * write applies: `http://` or `https://`, or a value with no scheme, which
+ * {@link vcardWebsite} encodes as `https://…` (a bare domain, with or without
+ * a port, or `//host`). Any other scheme is refused, with or without `//`
+ * (`javascript:`, `tel:`, `ftp://`), and so is a value whose encoded form is
+ * not a URL with a host (`https://`, `/path`, a space in the host, a port
+ * over 65535). A blank value is no website. Stored cards keep and encode
+ * whatever they hold.
+ */
+export function isVcardWebsite(value: string): boolean {
+  const url = vcardWebsite(value);
+  if (url === '') return true;
+  const typed = value.trim();
+  const otherScheme =
+    URI_SCHEME_REGEX.test(typed) &&
+    !/^https?:\/\//i.test(typed) &&
+    !DOMAIN_WITH_PORT_REGEX.test(typed);
+  // The URL parser skips extra slashes, so `https:///path` would have the
+  // host `path`: the host must follow the two slashes at once
+  if (otherScheme || !/^https?:\/\/[^/\\]/i.test(url)) return false;
+  try {
+    return new URL(url).host !== '';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Serialize a contact card to vCard 3.0 (v1.42.0): CRLF line ends, no
  * folding, no line break after `END:VCARD`, text values escaped
@@ -1373,7 +1430,7 @@ export type GetQrInput = z.infer<typeof GetQrInputSchema>;
  * The contact-card payload as the MCP tools describe it (v1.42.0) — one
  * source for the Zod tool schemas and the tool catalogue.
  */
-export const QR_VCARD_PAYLOAD_DESCRIPTION = `vcard (encoded as vCard 3.0) {firstName?, surname?, displayName? (FN; default "First Surname"), org? (company), title?, phones? [{number, type work|main|cell|fax}] (up to ${QR_VCARD_MAX_PHONES}; work = the person's own number, main = the office line), email?, url? (website; a bare domain gets https://), address? {street?, city?, region?, postcode?, country?}} — at least one of firstName, surname, or displayName, and the name the card shows (displayName, else firstName and surname) needs a letter or digit; every field at most ${QR_VCARD_FIELD_MAX_LENGTH} characters; legacy name (instead of the name fields) and phone (instead of phones) are still accepted`;
+export const QR_VCARD_PAYLOAD_DESCRIPTION = `vcard (encoded as vCard 3.0) {firstName?, surname?, displayName? (FN; default "First Surname"), org? (company), title?, phones? [{number, type work|main|cell|fax}] (up to ${QR_VCARD_MAX_PHONES}; work = the person's own number, main = the office line), email?, url? (website: http, https, or a bare domain, which gets https://), address? {street?, city?, region?, postcode?, country?}} — at least one of firstName, surname, or displayName, and the name the card shows (displayName, else firstName and surname) needs a letter or digit; every field at most ${QR_VCARD_FIELD_MAX_LENGTH} characters, without hidden text-direction characters; legacy name (instead of the name fields) and phone (instead of phones) are still accepted`;
 
 /** The `create_qr` payload description, shared with the tool catalogue. */
 export const CREATE_QR_PAYLOAD_DESCRIPTION = `Type-shaped payload: url {url}; text {text}; wifi {ssid, auth WPA|WEP|nopass|WPA2-EAP, password, hidden?, eapMethod? PEAP|TTLS|TLS|PWD, phase2? MSCHAPV2|GTC|PAP, identity?, anonymousIdentity? — enterprise fields WPA2-EAP only}; ${QR_VCARD_PAYLOAD_DESCRIPTION}. The serialised content is at most ${MAX_QR_PAYLOAD_LENGTH} bytes.`;

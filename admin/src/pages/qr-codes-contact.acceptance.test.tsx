@@ -215,6 +215,8 @@ async function openEdit(qr: QRCode) {
   await click(document.body.querySelector('button[title="Edit"]'));
 }
 
+/** The dialog's note under the design. */
+const warning = () => document.querySelector('[role="dialog"] output')?.textContent ?? '';
 const created = () => state.createQr.mock.calls[0]?.[0]?.input;
 const updated = () => state.updateQr.mock.calls[0]?.[0]?.input;
 
@@ -397,6 +399,42 @@ describe('contact card form', () => {
         'BEGIN:VCARD\r\nVERSION:3.0\r\nN:;Jane Doe;;;\r\nFN:Jane Doe\r\nTEL;TYPE=WORK,VOICE,PREF:+1 555 0100\r\nEMAIL;TYPE=INTERNET,WORK:jane@example.com\r\nEND:VCARD',
       ),
     );
+  });
+
+  it('refuses a website that is no web address, and a hidden character, naming the field', async () => {
+    await createDialog('Contact card');
+    await typeInto('qr-first-name', 'A');
+    await typeInto('qr-vurl', 'mailto:a@example.com');
+    await click(button('Create QR code'));
+    expect(toasts.error).toHaveBeenLastCalledWith(
+      expect.stringContaining('Website must be a web address'),
+    );
+    await typeInto('qr-vurl', 'example.com');
+    await typeInto('qr-title', 'Dir\u202eector');
+    await click(button('Create QR code'));
+    expect(toasts.error).toHaveBeenLastCalledWith(
+      expect.stringMatching(/hidden text-direction characters \(field: title\)/),
+    );
+    expect(state.createQr).not.toHaveBeenCalled();
+  });
+
+  it('warns that a wide logo on a short text may not scan, and not on a longer one', async () => {
+    const logo = { logoDataUri: 'data:image/png;base64,iVBORw0KGgo=', logoAspectRatio: 2.01 };
+    const text = (value: string) =>
+      code({
+        id: 'wide',
+        type: 'text',
+        payload: { text: value },
+        design: QRDesignSchema.parse({ ...logo, margin: 8 }),
+      });
+    await openEdit(text('hello'));
+    expect(warning()).toContain('This code may not scan: the wide logo covers too much of it.');
+    expect(warning()).toContain('margin of 8 modules');
+    expect(button('Save changes').disabled).toBe(false);
+    await act(async () => root?.unmount());
+    container?.remove();
+    await openEdit({ ...text('x'.repeat(200)), design: QRDesignSchema.parse(logo) });
+    expect(warning()).toBe('');
   });
 
   it('saves a title edit of a stored card whose website holds a line break', async () => {

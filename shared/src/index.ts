@@ -261,10 +261,12 @@ export {
   QR_TAG_MAX_LENGTH,
   QR_TEXT_MALFORMED_MESSAGE,
   QR_TYPES,
+  QR_VCARD_BIDI_MESSAGE,
   QR_VCARD_FIELD_MAX_LENGTH,
   QR_VCARD_MAX_PHONES,
   QR_VCARD_PAYLOAD_DESCRIPTION,
   QR_VCARD_PHONE_TYPES,
+  QR_VCARD_WEBSITE_MESSAGE,
   QR_WRITE_MAX_BYTES,
   type QRCode,
   QRCodeSchema,
@@ -326,6 +328,7 @@ export {
   renderQrSvg,
   WIDE_LOGO_MIN_RATIO,
   WIDE_LOGO_WIDTH_RATIO,
+  wideLogoMayNotScan,
 } from './qr-render.js';
 // R2 key normalization (v1.27.0) — lowercase + kebab-case, shared by the worker
 // (write-time enforcement) and the dashboard (clean default + live preview).
@@ -490,7 +493,7 @@ export {
   StoredRouteSchema,
 } from './stored-route.js';
 // Unpaired-surrogate scans (v1.42.1): the QR write rule and the dashboard's edit form
-export { hasLoneSurrogate, replaceLoneSurrogates } from './text-scan.js';
+export { hasBidiControl, hasLoneSurrogate, replaceLoneSurrogates } from './text-scan.js';
 export type {
   JsonSchemaObject,
   JsonSchemaProperty,

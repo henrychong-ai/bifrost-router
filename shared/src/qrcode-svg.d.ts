@@ -22,6 +22,8 @@ declare module 'qrcode-svg' {
   class QRCode {
     constructor(options: QRCodeOptions | string);
     svg(): string;
+    /** The built symbol; `getModuleCount` is its width in modules. */
+    qrcode: { getModuleCount(): number };
   }
 
   export = QRCode;

@@ -51,3 +51,11 @@ export function replaceLoneSurrogates(value: string): string {
   }
   return out;
 }
+
+/**
+ * Whether `value` holds a hidden text-direction (bidi) control: every character
+ * of Unicode's `Bidi_Control` property (U+061C, U+200E, U+200F, U+202A to
+ * U+202E, U+2066 to U+2069). They show as nothing and can show the text around
+ * them in another order.
+ */
+export const hasBidiControl = (value: string): boolean => /\p{Bidi_Control}/u.test(value);

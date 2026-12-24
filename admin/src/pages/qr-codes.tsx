@@ -33,6 +33,7 @@ import {
   VCARD_ADDRESS_PARTS,
   type VcardAddressPart,
   vcardShownNameHasLetterOrDigit,
+  wideLogoMayNotScan,
 } from '@bifrost/shared';
 import { Download, Pencil, Plus, QrCode as QrCodeIcon, Trash2, X } from 'lucide-react';
 import { type Dispatch, type SetStateAction, useEffect, useMemo, useRef, useState } from 'react';
@@ -425,6 +426,11 @@ function QrForm({ mode, domain, initial, submitting, onSubmit }: QrFormProps) {
   }, [s, domain, dynamic, initial, openedVcardPayload]);
 
   const contrast = useMemo(() => qrContrastRatio(s.fg, s.bg), [s.fg, s.bg]);
+  // A wide logo on a short payload may not scan: a warning only
+  const logoMayNotScan = useMemo(
+    () => preview !== null && wideLogoMayNotScan(preview.content, preview.design),
+    [preview],
+  );
   // The contact card's encoded size against the 1 KB payload guard
   const encodedBytes = useMemo(
     () => (s.type === 'vcard' && preview ? new TextEncoder().encode(preview.content).length : 0),
@@ -1132,6 +1138,14 @@ function QrForm({ mode, domain, initial, submitting, onSubmit }: QrFormProps) {
               Low contrast ({contrast.toFixed(1)}:1) — scanners may struggle. Aim for 4.5:1 or
               higher.
             </p>
+          )}
+          {logoMayNotScan && (
+            <output className="col-span-2 block text-sm text-amber-600">
+              This code may not scan: the wide logo covers too much of it.
+              {s.margin > 4 &&
+                ` Its margin of ${s.margin} modules, wider than the usual 4, adds to this.`}{' '}
+              Use a squarer logo or none, or encode a longer address or text. You can still save it.
+            </output>
           )}
         </div>
       </fieldset>

@@ -94,6 +94,11 @@ export function QrCodesSection() {
         stored in a shape that cannot be read: delete it and create it again.
       </p>
       <p>
+        A contact card's website must be a web address, and no field may hold hidden characters that
+        turn the direction of text. A wide logo on a short address can cover too much of the code:
+        the dialog then warns that it may not scan. You can still save it.
+      </p>
+      <p>
         <strong>SVG or PNG?</strong> Both downloads scan identically — pick by where the QR is
         going. <strong>SVG</strong> is a vector: infinitely crisp at any size, so choose it for
         anything <em>printed or scaled</em> — posters, signage, namecards, packaging — and for
