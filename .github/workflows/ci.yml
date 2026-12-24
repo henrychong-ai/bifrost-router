@@ -1,6 +1,6 @@
 # CI Pipeline for Bifrost
-# Runs build, lint, typecheck, and tests on branch pushes, pull requests to
-# main, and every tag push except version tags (v1.2.3)
+# Runs build, lint, typecheck, and tests on branch pushes (except Dependabot's),
+# pull requests to main, and every tag push except version tags (v1.2.3)
 # For a full CI/CD pipeline with deployment, see ci-cd.yml.example
 
 name: CI
@@ -11,7 +11,10 @@ on:
     # same commit. Trust a version tag only once that branch run has finished
     # green; re-run it if it failed or was cancelled. Other tags still run CI.
     # `branches` must stay: with only a tag filter, GitHub skips branch pushes.
-    branches: ['**']
+    # A Dependabot branch always comes with a pull request to main, whose run checks
+    # it below; its push would run everything twice. '**' must stay first: a filter
+    # that only excludes matches nothing.
+    branches: ['**', '!dependabot/**']
     tags-ignore: ['v[0-9]*']
   pull_request:
     branches: [main]
