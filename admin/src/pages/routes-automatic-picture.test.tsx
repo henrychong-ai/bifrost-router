@@ -18,6 +18,7 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as QuestionModule from '@/components/save-with-picture-dialog';
 import type * as DebounceModule from '@/hooks/use-debounce';
+import type * as ApiClientModule from '@/lib/api-client';
 import { ApiError } from '@/lib/api-error';
 import type * as AutomaticPictureModule from '@/lib/automatic-picture';
 import type { Route } from '@/lib/schemas';
@@ -32,7 +33,7 @@ const state = vi.hoisted(() => ({
   route: undefined as Route | undefined,
   make: mock(),
   store: mock(),
-  removeUnused: mock(),
+  removed: mock(),
   create: mock(),
   update: mock(),
   migrate: mock(),
@@ -48,9 +49,29 @@ const write = vi.hoisted(() => (mutateAsync: unknown) => () => ({ mutateAsync, i
 vi.mock('@/lib/automatic-picture', async original => ({
   ...(await original<typeof AutomaticPictureModule>()),
   makeAutomaticPicture: state.make,
-  storeAutomaticPicture: state.store,
-  removeUnusedPicture: state.removeUnused,
 }));
+vi.mock('@/env', () => ({ env: { API_ORIGIN: 'https://api.example.test' } }));
+// What storing answers: the stored picture, or null for a refusal
+vi.mock('@/lib/api-client', async original => {
+  const real = await original<typeof ApiClientModule>();
+  const storage = {
+    ...real.storageApi,
+    uploadObject: async (
+      bucket: string,
+      _file: File,
+      key: string,
+      { pictureOf, signal }: { pictureOf: string; signal: AbortSignal },
+    ) => {
+      const answer = await state.store({ of: pictureOf, bucket, key }, signal);
+      const stored = answer as { version?: string } | null;
+      if (stored?.version) return { key, version: stored.version };
+      const code = stored ? 'STORE_OBJECT_EXISTS' : 'STORE_OBJECT_CHANGED';
+      throw new ApiError(409, code, undefined, { code });
+    },
+    deleteObject: state.removed,
+  };
+  return { ...real, storageApi: storage, api: { ...real.api, storage } };
+});
 vi.mock('@/components/save-with-picture-dialog', async original => {
   const real = await original<typeof QuestionModule>();
   return {
@@ -128,7 +149,7 @@ beforeEach(() => {
   for (const each of [
     state.make,
     state.store,
-    state.removeUnused,
+    state.removed,
     state.create,
     state.update,
     state.migrate,
@@ -137,6 +158,7 @@ beforeEach(() => {
     each.mockReset();
   }
   state.create.mockResolvedValue({});
+  state.removed.mockResolvedValue(undefined);
   state.update.mockResolvedValue({});
   // The Worker answers the moved route with the edit applied (one write)
   state.migrate.mockImplementation(async sent => {
@@ -330,9 +352,11 @@ describe('the picture of the file in the route dialog', () => {
     state.make.mockResolvedValue(picture);
     state.store.mockResolvedValue(STORED);
     const timer = globalThis.setTimeout;
-    vi.spyOn(globalThis, 'setTimeout').mockImplementation((run, ms) =>
-      timer(run, ms === QUESTION_STILL_MS ? 0 : ms),
-    );
+    vi.spyOn(globalThis, 'setTimeout').mockImplementation((run, ms = 0) => {
+      // The limits and later removals never come here
+      if (ms >= 2000) return timer(() => {}, 0);
+      return timer(run, ms === QUESTION_STILL_MS ? 0 : ms);
+    });
     let made = 0;
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:picture-${(made += 1)}`);
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
@@ -354,7 +378,8 @@ describe('the picture of the file in the route dialog', () => {
     await submit();
     expect(state.create).not.toHaveBeenCalled();
     await saveWith();
-    expect(state.store).toHaveBeenCalledWith(picture, expect.any(AbortSignal));
+    const { of, bucket, key } = picture;
+    expect(state.store).toHaveBeenCalledWith({ of, bucket, key }, expect.any(AbortSignal));
     expect(created()).toEqual([expect.objectContaining(IMAGE)]);
     expect(created()[0]).not.toHaveProperty('previewTitle', expect.any(String));
     expect(asks()).toBe(false);
@@ -499,11 +524,9 @@ describe('the picture of the file in the route dialog', () => {
     await submit();
     await saveWith();
     const signal = state.store.mock.calls[0]?.[1] as AbortSignal;
-    await act(async () => {
-      state.question?.onClose();
-      expect(signal.aborted).toBe(true);
-      done(STORED);
-    });
+    await act(async () => state.question?.onClose());
+    expect(signal.aborted).toBe(true);
+    await act(async () => done(STORED));
     expect(asks()).toBe(false);
     expect(state.create).not.toHaveBeenCalled();
   });
@@ -551,11 +574,29 @@ describe('the picture of the file in the route dialog', () => {
     await openCreate();
     await submit();
     await saveWith();
-    expect(state.removeUnused).not.toHaveBeenCalled();
+    expect(state.removed).not.toHaveBeenCalled();
     await submit();
     await saveWithout();
     expect(created()).toHaveLength(2);
-    expect(state.removeUnused.mock.calls).toEqual([[STORED]]);
+    expect(state.removed.mock.calls).toEqual([['files', KEY, 'v1']]);
+  });
+
+  it('refused with it, and then the form is closed: it goes', async () => {
+    state.create.mockRejectedValueOnce(new ApiError(409, 'address taken'));
+    await openCreate();
+    await submit();
+    await saveWith();
+    expect(state.removed).not.toHaveBeenCalled();
+    await click('Cancel');
+    expect(state.removed.mock.calls).toEqual([['files', KEY, 'v1']]);
+  });
+
+  it('saved with it, it stays when the form closes', async () => {
+    await openCreate();
+    await submit();
+    await saveWith();
+    expect(document.querySelector('#target')).toBeNull();
+    expect(state.removed).not.toHaveBeenCalled();
   });
 
   it('one that was there before this form is left alone', async () => {
@@ -567,7 +608,7 @@ describe('the picture of the file in the route dialog', () => {
     await submit();
     await saveWithout();
     expect(created()).toHaveLength(2);
-    expect(state.removeUnused).not.toHaveBeenCalled();
+    expect(state.removed).not.toHaveBeenCalled();
   });
 
   it('the file changed while it is asked: the question goes, nothing is written', async () => {
@@ -631,7 +672,7 @@ describe('the picture of the file in the route dialog', () => {
       await submit();
       await saveWith(label || undefined);
       expect(document.querySelector('#target')).toBeNull();
-      expect(state.removeUnused.mock.calls).toEqual([[STORED]]);
+      expect(state.removed.mock.calls).toEqual([['files', KEY, 'v1']]);
     });
 
     it('not when nobody knows whether the link was written', async () => {
@@ -641,7 +682,7 @@ describe('the picture of the file in the route dialog', () => {
       await submit();
       await saveWith();
       expect(document.querySelector('#target')).toBeNull();
-      expect(state.removeUnused).not.toHaveBeenCalled();
+      expect(state.removed).not.toHaveBeenCalled();
     });
   });
 
@@ -654,7 +695,7 @@ describe('the picture of the file in the route dialog', () => {
     await submit();
     await saveWith();
     expect(state.store).toHaveBeenCalledTimes(2);
-    expect(state.removeUnused).not.toHaveBeenCalled();
+    expect(state.removed).not.toHaveBeenCalled();
     expect(created()).toHaveLength(2);
     expect(created()[1]).toMatchObject(IMAGE);
   });

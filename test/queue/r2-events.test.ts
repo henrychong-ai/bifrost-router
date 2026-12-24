@@ -455,6 +455,17 @@ describe('handleR2EventBatch', () => {
       },
     );
 
+    it('the row that a copy of a deleted picture may be served explains no delete', async () => {
+      const key = 'previews/auto/v2-0123456789abcdef-ffffff-0123456789abcdef.jpg';
+      const details = { automatic: true, bucket: 'files', key };
+      await insertBifrostAudit('r2_delete', `files/${key}`, { ...details, left: 'cached-copy' });
+      const event = makeEvent({ action: 'DeleteObject', bucket: 'files', object: { key } });
+      await handleR2EventBatch(makeBatch([event]).batch, envWith('on'));
+      const [, row] = await allAudit();
+      expect(row).toMatchObject({ actor_login: 'external-unattributed', path: `files/${key}` });
+      expect(JSON.parse(row?.details ?? '{}')).not.toHaveProperty('unconfirmedAuditId');
+    });
+
     it("a move that found its original already gone explains nobody else's delete", async () => {
       await insertBifrostAudit('r2_move', 'assets/new.txt', {
         sourceBucket: 'files',

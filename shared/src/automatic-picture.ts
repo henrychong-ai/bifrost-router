@@ -66,6 +66,15 @@ export function hasCardForPicture(
   );
 }
 
+/**
+ * Whether the image a link names lies in the bucket of its file, as a picture of that
+ * file does: only there is it removed with the file.
+ */
+export const isPictureBesideFile = (route: {
+  bucket?: string | undefined;
+  previewImageBucket?: string | undefined;
+}): boolean => route.previewImageBucket === (route.bucket ?? 'files');
+
 /** The first 16 hexadecimal digits of the SHA-256 of `data`. */
 async function shortHash(data: BufferSource): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', data);
@@ -103,7 +112,7 @@ export function storedAutomaticPicture(
   host: string,
 ): PreviewImageRef | null {
   if (!automaticPicturesOn(host) || route.previewMode) return null;
-  if (!isAutomaticPictureKey(route.previewImageKey)) return null;
+  if (!isAutomaticPictureKey(route.previewImageKey) || !isPictureBesideFile(route)) return null;
   const picture = {
     bucket: route.previewImageBucket ?? '',
     key: route.previewImageKey,

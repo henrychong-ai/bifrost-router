@@ -10,13 +10,12 @@
  *   fields and the measured size).
  * - Clearing the title clears EVERY preview field, but not `previewMode`,
  *   which an empty value of its own clears, nor a picture of the link's file
- *   that the same patch names: that one needs no title.
+ *   that the same patch names: that one needs no title. A title written without a
+ *   mode clears a stored one: who writes a card wants it shown, also a client that
+ *   cannot send the mode.
  * - A picture the dashboard made (`shared/src/automatic-picture.ts`) is of the
  *   file the link had: with another file, type or mode it goes, and where the link
- *   has no card to put it on.
- *   A title written without a mode
- *   clears a stored one: who writes a card wants it shown, also a client that
- *   cannot send the mode.
+ *   has no card to put it on, or its file is in another bucket.
  * - The image's pixel size is server-derived: the handler reads it from the
  *   image (`src/routes/route-preview-image.ts`) and passes it here; it is
  *   dropped whenever the record names no image.
@@ -27,6 +26,7 @@ import {
   dropOrphanPreviewImageSize,
   hasCardForPicture,
   isAutomaticPictureKey,
+  isPictureBesideFile,
   PREVIEW_FIELDS,
   sanitizePreviewDescription,
   sanitizePreviewTitle,
@@ -94,10 +94,14 @@ export function normalizeNewPreview<T extends object>(input: T): T {
 
 /**
  * The record a link on `domain` is stored with: without a picture of its file where
- * the link has no card to put it on. Every write of a link ends here.
+ * the link has no card to put it on, or from another bucket than its file. Every write
+ * of a link ends here.
  */
 export function withoutLostPicture(domain: string, route: KVRouteConfig): KVRouteConfig {
-  if (!isAutomaticPictureKey(route.previewImageKey) || hasCardForPicture(route, domain)) {
+  if (
+    !isAutomaticPictureKey(route.previewImageKey) ||
+    (hasCardForPicture(route, domain) && isPictureBesideFile(route))
+  ) {
     return route;
   }
   const record = { ...route };

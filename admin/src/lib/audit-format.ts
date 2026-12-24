@@ -104,6 +104,7 @@ interface AuditDetailFields {
   after?: unknown;
   incomplete?: string;
   unconfirmed?: boolean;
+  left?: string;
   incompleteMoveAuditId?: number;
   unconfirmedAuditId?: number;
 }
@@ -147,6 +148,7 @@ function readDetailFields(value: Record<string, unknown>): AuditDetailFields {
     after: value['after'],
     incomplete: text(value['incomplete']),
     unconfirmed: value['unconfirmed'] === true ? true : undefined,
+    left: text(value['left']),
     incompleteMoveAuditId: count(value['incompleteMoveAuditId']),
     unconfirmedAuditId: count(value['unconfirmedAuditId']),
   };
@@ -175,8 +177,13 @@ export function parseDetails(details: string | null): string {
   if (value === null) return details.slice(0, 50);
   const parsed = readDetailFields(value);
   const has = (field: string) => field in value;
-  // Storage reported a failure for the write of this row
-  const outcome = parsed.unconfirmed ? ' (outcome not known)' : '';
+  // Storage reported a failure for the write of this row, or the picture it deleted may
+  // still be served from a copy
+  const outcome = parsed.unconfirmed
+    ? ' (outcome not known)'
+    : parsed.left === 'cached-copy'
+      ? ' (deleted; a copy may be shown for up to a day)'
+      : '';
   // CF audit-log poller entries: show the control-plane action type.
   if (has('cf_audit_id')) {
     const resource = parsed.resource?.type

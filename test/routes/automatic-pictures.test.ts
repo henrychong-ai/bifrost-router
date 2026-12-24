@@ -19,6 +19,7 @@ import {
   REMOVAL_RETRIES_MS,
 } from '../../src/routes/automatic-pictures';
 import type { AppEnv } from '../../src/types';
+import { CLOUDFLARE_ZONE_IDS } from '../../src/types';
 import {
   clearAllRoutes,
   clearR2,
@@ -209,6 +210,14 @@ const failPut = (applied: boolean) => {
   }) as unknown as R2Bucket['put']);
 };
 
+/** A row of the audit log, as a removal or a delete in Storage writes it. */
+const record = (path: string, details: string) =>
+  env.DB.prepare(
+    "INSERT INTO audit_logs (domain, action, path, details) VALUES ('storage', 'r2_delete', ?1, ?2)",
+  )
+    .bind(path, details)
+    .run();
+
 describe('the automatic pictures of a file that is gone', () => {
   beforeAll(async () => {
     await createAuditLogsTable();
@@ -219,6 +228,9 @@ describe('the automatic pictures of a file that is gone', () => {
   });
   beforeEach(async () => {
     allow(DOMAIN);
+    // With a token, whose purges work
+    overrides = { CLOUDFLARE_API_TOKEN: 'test-token' };
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ success: true }));
     await clearAllRoutes();
     await clearR2();
     await PRIVATE.delete(FILE);
@@ -292,7 +304,10 @@ describe('the automatic pictures of a file that is gone', () => {
     expect(await remove()).toBe(200);
     expect(await pictures()).toEqual([]);
     expect(waited).toEqual(REMOVAL_RETRIES_MS);
-    expect((await removals()).map(row => row.details['outcome'])).toEqual([undefined, undefined]);
+    expect((await removals()).map(row => row.details['unconfirmed'])).toEqual([
+      undefined,
+      undefined,
+    ]);
   });
 
   it.each<[string, () => void, (own: string[]) => string]>([
@@ -323,7 +338,7 @@ describe('the automatic pictures of a file that is gone', () => {
       });
       expect(await remove()).toBe(200);
       expect(await env.FILES_BUCKET.head(FILE)).toBeNull();
-      const failed = (await removals()).filter(row => row.details['outcome'] === 'failed');
+      const failed = (await removals()).filter(row => row.details['unconfirmed'] === true);
       expect(failed).toContainEqual({
         path: `files/${named(ownPictures)}`,
         details: expect.objectContaining({ bucket: 'files', key: named(ownPictures) }),
@@ -368,10 +383,7 @@ describe('the automatic pictures of a file that is gone', () => {
     expect(await remove()).toBe(200);
     expect(Math.max(...limits)).toBeLessThan(20_000);
     expect(waited).toEqual([]);
-    expect((await removals()).map(({ details }) => details['outcome'])).toEqual([
-      'failed',
-      'failed',
-    ]);
+    expect((await removals()).map(({ details }) => details['unconfirmed'])).toEqual([true, true]);
   });
 
   it('a write that was refused leaves them', async () => {
@@ -440,7 +452,7 @@ describe('the automatic pictures of a file that is gone', () => {
       expect(await remove()).toBe(200);
       expect(seen.purges).toBe(3);
       expect(deletes.mock.calls.filter(([key]) => key === light)).toHaveLength(1);
-      expect((await removals()).map(({ details }) => details['outcome'])).toEqual([undefined]);
+      expect((await removals()).map(({ details }) => details['unconfirmed'])).toEqual([undefined]);
     });
 
     it('for good: a copy may be left, and the dashboard is told for a day', async () => {
@@ -457,7 +469,6 @@ describe('the automatic pictures of a file that is gone', () => {
           fileGone: true,
           file: FILE,
           key: light,
-          outcome: 'failed',
           left: 'cached-copy',
         },
       ]);
@@ -472,6 +483,50 @@ describe('the automatic pictures of a file that is gone', () => {
       await env.DB.prepare('UPDATE audit_logs SET created_at = created_at - 86400').run();
       expect(await left()).toEqual([]);
     });
+  });
+
+  describe('an address that cannot be purged here: a copy may be left', () => {
+    const zones = CLOUDFLARE_ZONE_IDS as Record<string, string>;
+    it.each<[string, () => void]>([
+      ['no token', () => (overrides = {})],
+      ['a domain without a zone id', () => delete zones['example.com']],
+    ])('%s', async (_label, arrange) => {
+      const zone = { ...zones };
+      const own = await store();
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      arrange();
+      try {
+        expect(await remove()).toBe(200);
+      } finally {
+        Object.assign(zones, zone);
+      }
+      expect(await pictures()).toEqual([]);
+      // Not tried again: that would change nothing
+      expect(waited).toEqual([]);
+      expect(await left()).toEqual(
+        own.toSorted().map(key => ({ bucket: 'files', key, left: 'cached-copy' })),
+      );
+    });
+  });
+
+  it('while no domain is named: they still go, one look at the list, and no row about none', async () => {
+    (AUTOMATIC_PICTURE_DOMAINS as string[]).length = 0;
+    await store();
+    expect(await remove()).toBe(200);
+    expect(await pictures()).toEqual([]);
+    await env.DB.prepare('DELETE FROM audit_logs').run();
+    await env.FILES_BUCKET.put(FILE, 'plain');
+    const lists = vi.spyOn(env.FILES_BUCKET, 'list');
+    failing('delete', env.FILES_BUCKET, () => true, false);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    // In doubt or not, a file that has none costs nothing more
+    expect(await remove()).toBe(500);
+    expect(lists).toHaveBeenCalledTimes(1);
+    expect(waited).toEqual([]);
+    lists.mockRejectedValue(new Error('R2 is away'));
+    expect(await remove()).toBe(500);
+    expect(await removals()).toEqual([]);
   });
 
   describe('moved to a private bucket, a link that serves the picture itself', () => {
@@ -587,7 +642,7 @@ describe('the automatic pictures of a file that is gone', () => {
         failing('head', env.FILES_BUCKET, () => away);
       });
       expect(await remove()).toBe(500);
-      expect((await removals()).map(({ details }) => details['outcome'])).toEqual(['failed']);
+      expect((await removals()).map(({ details }) => details['unconfirmed'])).toEqual([true]);
       away = false;
       // Its file is there: nothing is wrong
       expect(await left()).toEqual([]);
@@ -862,28 +917,23 @@ describe('the automatic pictures of a file that is gone', () => {
       expect(await left()).toEqual(storedOnes(own));
     });
 
-    it('nor one no link uses any more: its file is still public itself', async () => {
+    it.each([
+      ['no link uses any more', { automatic: true, unconfirmed: true }],
+      ['whose delete in Storage has no known outcome', { size: 4, unconfirmed: true }],
+    ])('one that %s, but not while a link names it again', async (_label, details) => {
       const [light = ''] = await store();
-      await env.DB.prepare(
-        "INSERT INTO audit_logs (domain, action, path, details) VALUES ('storage', 'r2_delete', ?1, ?2)",
-      )
-        .bind(
-          `files/${light}`,
-          JSON.stringify({ automatic: true, bucket: 'files', key: light, outcome: 'failed' }),
-        )
-        .run();
-      // Nor one whose row says that it went
-      await env.DB.prepare(
-        "INSERT INTO audit_logs (domain, action, path, details) VALUES ('storage', 'r2_delete', ?1, ?2)",
-      )
-        .bind(
-          `files/${light}`,
-          JSON.stringify({ automatic: true, bucket: 'files', fileGone: true, key: light }),
-        )
-        .run();
-      await env.DB.prepare(
-        "INSERT INTO audit_logs (domain, action, path, details) VALUES ('storage', 'r2_delete', 'x', 'not json')",
-      ).run();
+      await record(`files/${light}`, JSON.stringify({ bucket: 'files', key: light, ...details }));
+      expect(await left()).toEqual(storedOnes([light]));
+      await link('/report', FILE, light);
+      expect(await left()).toEqual([]);
+    });
+
+    it('nothing that another row says', async () => {
+      const [light = ''] = await store();
+      const gone = { automatic: true, bucket: 'files', fileGone: true, key: light };
+      await record(`files/${light}`, JSON.stringify(gone));
+      await record('files/a.pdf', JSON.stringify({ bucket: 'files', key: 'a', unconfirmed: true }));
+      await record('x', 'not json');
       expect(await left()).toEqual([]);
     });
 
@@ -1039,7 +1089,7 @@ describe('the automatic pictures of a file that is gone', () => {
       expect(await picture(key)).toBe(503);
       expect(JSON.stringify(lastBody)).not.toContain('was not kept');
       expect(await removals()).toEqual([
-        { path: `files/${key}`, details: expect.objectContaining({ outcome: 'failed' }) },
+        { path: `files/${key}`, details: expect.objectContaining({ unconfirmed: true }) },
       ]);
     });
 

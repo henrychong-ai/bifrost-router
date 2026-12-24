@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   details: vi.fn<(...args: unknown[]) => unknown>(),
   upload: vi.fn<(...args: unknown[]) => unknown>(),
   remove: vi.fn<(...args: unknown[]) => unknown>(),
+  warning: vi.fn<(...args: unknown[]) => unknown>(),
   film: vi.fn<(...args: unknown[]) => unknown>(),
   pdf: vi.fn<(...args: unknown[]) => unknown>(),
   file: vi.fn<(...args: unknown[]) => unknown>(),
@@ -32,6 +33,7 @@ const mocks = vi.hoisted(() => ({
   blank: vi.fn<(...args: unknown[]) => unknown>(),
   supported: true,
 }));
+vi.mock('sonner', () => ({ toast: { warning: mocks.warning } }));
 vi.mock('@/lib/api-client', () => ({
   api: {
     storage: {
@@ -196,14 +198,6 @@ describe('storing one', () => {
     expect([await store(), await store(), await store()]).toEqual([null, null, null]);
   });
 
-  it('only what this save stored is removed again; a refusal is no error', async () => {
-    mocks.remove.mockRejectedValueOnce(refusal(409));
-    removeUnusedPicture(place);
-    removeUnusedPicture({ ...place, version: 'v1' });
-    await Promise.resolve();
-    expect(mocks.remove.mock.calls).toEqual([['files', picture.key, 'v1']]);
-  });
-
   it('keeps a save waiting for the limit and no longer', async () => {
     vi.useFakeTimers();
     mocks.upload.mockImplementation(() => new Promise(() => {}));
@@ -262,5 +256,189 @@ describe('saving with one', () => {
     const write = vi.fn<(sent: object) => Promise<string>>().mockRejectedValue(error);
     await expect(save(write, sent).result).rejects.toBe(error);
     expect(write).toHaveBeenCalledTimes(1);
+  });
+});
+
+const deletes = () => mocks.remove.mock.calls;
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const never = () => mocks.upload.mockImplementation(() => new Promise(() => {}));
+
+/**
+ * A picture is public from the moment it is stored. One that no link was saved with must
+ * not stay so, whatever ended the save; one that a link has must never be removed.
+ */
+describe('a picture no link is to show', () => {
+  const BUCKET = 'files';
+  let turn = 0;
+  let key = '';
+  let picture: Parameters<typeof storeAutomaticPicture>[0];
+  let data: { previewImageBucket: 'files'; previewImageKey: string };
+  const store = (stop = new AbortController()) => storeAutomaticPicture(picture, stop.signal);
+  /** Stored by this page, as the given version. */
+  const stored = async (version = 'v1') => {
+    mocks.upload.mockResolvedValueOnce({ key, version });
+    return (await store())!;
+  };
+  const write = (answer: () => Promise<string>) =>
+    writeWithPicture(data, answer, { isOther: () => true, onWithout: () => {} });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    turn += 1;
+    // A name of its own for each test: the page remembers what it did with one
+    key = `previews/auto/v2-${String(turn).padStart(16, '0')}-fafafa-0123456789abcdef.jpg`;
+    picture = { of: 'docs/a.pdf', bucket: BUCKET, key, image: IMAGE };
+    data = { previewImageBucket: BUCKET, previewImageKey: key };
+    mocks.remove.mockResolvedValue(undefined);
+  });
+  afterEach(async () => {
+    await vi.runAllTimersAsync();
+  });
+
+  it('goes as the version that was stored; one that was there before stays', async () => {
+    removeUnusedPicture({ bucket: BUCKET, key });
+    expect(deletes()).toEqual([]);
+    removeUnusedPicture(await stored());
+    await wait(60_000);
+    expect(deletes()).toEqual([[BUCKET, key, 'v1']]);
+    expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
+  it.each([404, 409])('an answer %i settles it: no word, no second request', async status => {
+    mocks.remove.mockRejectedValue(refusal(status));
+    removeUnusedPicture(await stored());
+    await wait(60_000);
+    expect(deletes()).toHaveLength(1);
+    expect(mocks.warning).not.toHaveBeenCalled();
+  });
+
+  it('is asked for again after a failure, and named in the end', async () => {
+    mocks.remove.mockRejectedValue(refusal(503));
+    removeUnusedPicture(await stored());
+    await wait(60_000);
+    expect(deletes()).toHaveLength(3);
+    expect(mocks.warning).toHaveBeenCalledWith(
+      expect.stringContaining(`${BUCKET}/${key}`),
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
+    );
+  });
+
+  describe('given up while it was being stored', () => {
+    it.each<[string, () => Promise<unknown>]>([
+      [
+        'closed',
+        async () => {
+          never();
+          const stop = new AbortController();
+          const answer = store(stop);
+          await wait(1);
+          stop.abort();
+          return answer;
+        },
+      ],
+      [
+        'too slow',
+        async () => {
+          never();
+          const answer = store();
+          await wait(PICTURE_STORE_LIMIT_MS);
+          return answer;
+        },
+      ],
+      [
+        'without a clear answer',
+        async () => {
+          mocks.upload.mockRejectedValueOnce(refusal(503));
+          return store();
+        },
+      ],
+    ])('%s: it goes, also when it arrives after the first look', async (_label, giveUp) => {
+      mocks.remove.mockRejectedValueOnce(refusal(404));
+      expect(await giveUp()).toBeNull();
+      expect(deletes()).toEqual([]);
+      await wait(60_000);
+      expect(deletes()).toEqual([
+        [BUCKET, key, undefined],
+        [BUCKET, key, undefined],
+      ]);
+      expect(mocks.warning).not.toHaveBeenCalled();
+    });
+
+    it('never stored at all: three looks, and no word', async () => {
+      mocks.remove.mockRejectedValue(refusal(404));
+      mocks.upload.mockRejectedValueOnce(new TypeError('broken line'));
+      await store();
+      await wait(60_000);
+      expect(deletes()).toHaveLength(3);
+      expect(mocks.warning).not.toHaveBeenCalled();
+    });
+
+    it('refused for certain, or not sent: nothing to remove', async () => {
+      mocks.upload.mockRejectedValueOnce(refusal(409, 'STORE_OBJECT_CHANGED'));
+      await store();
+      const stop = new AbortController();
+      stop.abort();
+      await store(stop);
+      await wait(60_000);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('and then stored after all: the removal is called off', async () => {
+      mocks.upload.mockRejectedValueOnce(refusal(503));
+      await store();
+      expect(await stored('v2')).toMatchObject({ version: 'v2' });
+      await wait(60_000);
+      expect(deletes()).toEqual([]);
+    });
+
+    it('waits for a removal that is on its way before it is stored again', async () => {
+      const { promise, resolve } = Promise.withResolvers<void>();
+      mocks.upload.mockRejectedValueOnce(refusal(503));
+      mocks.remove.mockReturnValueOnce(promise);
+      await store();
+      await wait(2000);
+      mocks.upload.mockClear();
+      const again = stored('v2');
+      await wait(1);
+      expect(mocks.upload).not.toHaveBeenCalled();
+      resolve();
+      expect(await again).toMatchObject({ version: 'v2' });
+    });
+  });
+
+  it.each<[string, () => Promise<string>]>([
+    ['saved', async () => 'saved'],
+    ['may have been saved', () => Promise.reject(refusal(503))],
+  ])('a link that %s with it keeps it when the form closes', async (_label, answer) => {
+    const own = await stored();
+    await write(answer).catch(() => {});
+    removeUnusedPicture(own);
+    await wait(60_000);
+    expect(deletes()).toEqual([]);
+  });
+
+  it('refused, and the form is closed: it goes', async () => {
+    const own = await stored();
+    await write(() => Promise.reject(refusal(409))).catch(() => {});
+    expect(deletes()).toEqual([]);
+    removeUnusedPicture(own);
+    await wait(0);
+    expect(deletes()).toHaveLength(1);
+  });
+
+  it('the form is closed while the link is written: it goes only if that is refused', async () => {
+    for (const isSaved of [true, false]) {
+      const own = await stored();
+      const { promise, resolve, reject } = Promise.withResolvers<string>();
+      const writing = write(() => promise).catch(() => {});
+      removeUnusedPicture(own);
+      await wait(60_000);
+      expect(deletes()).toEqual([]);
+      if (isSaved) resolve('saved');
+      else reject(refusal(409));
+      await writing;
+      await wait(0);
+      expect(deletes()).toHaveLength(isSaved ? 0 : 1);
+    }
   });
 });

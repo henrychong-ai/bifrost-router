@@ -24,6 +24,7 @@ export {
   automaticPicturePrefix,
   automaticPicturesOn,
   hasCardForPicture,
+  isPictureBesideFile,
   isPictureNamed,
   linkCardPreview,
   storedAutomaticPicture,

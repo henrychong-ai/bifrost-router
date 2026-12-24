@@ -580,6 +580,13 @@ describe('parseDetails (rename)', () => {
     );
   });
 
+  it('says that a copy of a deleted picture may still be shown', () => {
+    const row = { automatic: true, bucket: 'files', key: 'a.jpg', left: 'cached-copy' };
+    expect(parseDetails(JSON.stringify(row))).toBe(
+      'files/a.jpg (deleted; a copy may be shown for up to a day)',
+    );
+  });
+
   it('formats r2_rename {bucket, oldKey, newKey} as "old -> new"', () => {
     expect(
       parseDetails(JSON.stringify({ bucket: 'files', oldKey: 'a.pdf', newKey: 'b.pdf' })),

@@ -630,12 +630,12 @@ paths:
 
   /api/storage/pictures-left:
     get:
-      summary: Pictures of files that are gone, which could not be removed
+      summary: Pictures of files that could not be removed
       description: >-
-        A picture the dashboard made of a file goes with that file. The removal
-        runs after the answer to the write, so one that failed for good is
-        listed here for as long as it may still be public, for up to 90 days
-        and at most the 50 newest.
+        A picture the dashboard made of a file goes with that file, and when no
+        link is to show it any more. The removal runs after the answer to the
+        write, so one that failed for good is listed here for as long as it may
+        still be public, for up to 90 days and at most the 50 newest.
       tags: [Storage]
       responses:
         '200':
@@ -667,8 +667,9 @@ paths:
                               enum: [stored, cached-copy]
                               description: >-
                                 `stored`: the picture is there. `cached-copy`:
-                                it is deleted, and a copy of it may be served
-                                for up to a day
+                                it is deleted, but its address was not purged
+                                (the purge failed, or no API token or zone id is
+                                set), so a copy may be served for up to a day
         '503':
           description: It could not be read; retry.
 
@@ -2411,8 +2412,9 @@ components:
           description: >-
             R2 key of the preview image (needs previewImageBucket). A picture the
             dashboard made of the link's file (under `previews/auto/`) needs no
-            title: it goes on the automatic card, and the link must have a card
-            on a domain named in `AUTOMATIC_PICTURE_DOMAINS` (400 otherwise)
+            title: it goes on the automatic card. It must be in the bucket of the
+            link's file, and the link must have a card on a domain named in
+            `AUTOMATIC_PICTURE_DOMAINS` (400 otherwise)
         previewVideoWidth:
           type: integer
           minimum: 1

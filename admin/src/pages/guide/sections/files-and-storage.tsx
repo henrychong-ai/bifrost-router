@@ -89,10 +89,11 @@ export function FilesAndStorageSection() {
         <strong>Leave the picture out</strong>; on a link that has none, choose{' '}
         <strong>Add a picture of the file</strong>. Nothing is stored until you save and answer the
         question that shows you the picture: it then becomes public, and everyone in a chat with the
-        link sees it. Look for names, figures and signatures on a first page before you agree. When
-        the file is replaced, deleted or moved to another bucket, its picture is removed and the
-        card shows the domain's image again: open the link to add a new one. If a picture could not
-        be removed, the Dashboard and Storage pages say so until it is gone.
+        link sees it; what an app has fetched cannot be called back. Look for names, figures and
+        signatures on a first page before you agree. When the file is replaced, deleted or moved to
+        another bucket, its picture is removed and the card shows the domain's image again: open the
+        link to add a new one. If a picture could not be removed, the Dashboard and Storage pages
+        say so until it is gone.
       </p>
       <Tip>
         Files in public buckets are served from a CDN — after replacing one, the auto-purge handles

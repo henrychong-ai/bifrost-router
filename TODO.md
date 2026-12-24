@@ -41,7 +41,8 @@ None open.
 - **The route form reads an unbound bucket's 404 as a missing file (v1.48.0).** The meta endpoint answers 404 both for a missing object and for a bucket the Worker does not bind, so the live card says "file not found" for the second; tell the two apart in the answer.
 
 - **A picture of a file outlives a change made directly in Cloudflare.** A file deleted or replaced in the R2 console or with another tool leaves its picture under `previews/auto/` at its public address (no card shows it any more). The R2 event consumer (`src/queue/r2-events.ts`) sees such a change; let it remove the pictures of the file that was there, which needs the earlier ETag, or a daily comparison of `previews/auto/` with the files.
-- **A picture whose save never ended stays until its file goes.** The dashboard stores the picture first and then writes the link. When the page is closed between the two, or nobody knows whether the link was written, the picture stays in the bucket although no link names it. The same comparison would find it.
+- **A picture whose save never ended stays until its file goes.** The dashboard stores the picture first and then writes the link, and removes the picture when nothing comes of the save. When the page itself is closed between the two, or nobody knows whether the link was written, the picture stays in the bucket although no link names it. The same comparison would find it.
+- **A delete that storage carries out late leaves the picture of the file.** After a delete, replacement or move without an answer the Worker looks for the file once, five seconds later (`IN_DOUBT_PAUSE_MS`). One that is carried out after that leaves the picture public, without a warning. A later look needs a place to remember it, such as the half-hourly cron.
 - **Nothing here draws a picture of a file in the test suite.** The drawing is stubbed, as for the image maker; a browser test of both, in CI, is open.
 
 ## P3 — tidy-ups

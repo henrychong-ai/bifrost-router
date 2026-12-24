@@ -85,6 +85,7 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 }));
 
 import { ApiError } from '@/lib/api-error';
+import { useAutomaticPictures } from '@/lib/preview-buckets.fixture';
 import { queryClient } from '@/lib/query-client';
 import { StoragePage } from './storage';
 
@@ -185,7 +186,9 @@ function heldAnswer(refusal: Error | null = null) {
   return { answer, give: () => held.give?.() };
 }
 
+const allowPictures = useAutomaticPictures();
 beforeEach(async () => {
+  allowPictures('example.com');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.clear();
   queryClient.clear();
@@ -223,7 +226,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it('says which picture of a file that is gone could not be removed', async () => {
+it('says which picture could not be removed', async () => {
   state.left = [{ bucket: 'files', key: 'previews/auto/left.jpg', left: 'stored' }];
   await act(async () => queryClient.invalidateQueries());
   await until('the warning', () => container.textContent.includes('files/previews/auto/left.jpg'));

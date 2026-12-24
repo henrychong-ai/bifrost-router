@@ -238,7 +238,8 @@ type RouteFormProps =
         data: UpdateRouteInput,
         pathChanged: boolean,
         newPath?: string,
-        picture?: PictureOfSave,
+        /** The form asked about the move already, together with the picture. */
+        confirmed?: boolean,
       ) => void;
       onCancel: () => void;
       isSubmitting: boolean;
@@ -246,14 +247,6 @@ type RouteFormProps =
       onTransfer?: (toDomain: string) => void;
       allDomainRoutes?: Map<string, Route[]>;
     };
-
-/** What an edit did about the picture of its file before it was sent. */
-interface PictureOfSave {
-  /** The form asked about the move already, together with the picture. */
-  confirmed: boolean;
-  /** The picture this form stored, which nothing names if the edit is refused. */
-  stored: StoredPicture | null;
-}
 
 /** A save that goes without the picture somebody could have expected says so. */
 const WITHOUT_PICTURE = 'This save goes without a picture of the file. Edit the link to add one.';
@@ -553,8 +546,15 @@ function RouteForm(props: RouteFormProps) {
     if (!isAsking) isDecided.current = true;
     return () => store.current?.abort();
   }, [isAsking]);
-  // The picture this form stored for a save that was then refused
+  // The picture this form stored. When the form closes it goes, unless a link has it by
+  // then or may have it (`removeUnusedPicture` knows)
   const left = useRef<StoredPicture | null>(null);
+  useEffect(
+    () => () => {
+      if (left.current) removeUnusedPicture(left.current);
+    },
+    [],
+  );
 
   /** Write the form. `confirmed`: a move in it was asked about already. */
   const save = (form: typeof formData, confirmed = false) => {
@@ -582,10 +582,7 @@ function RouteForm(props: RouteFormProps) {
       previewHost,
     );
     sayIfUnlisted();
-    onSubmit({ ...updates, ...galleryPatch }, isMove, isMove ? form.path : undefined, {
-      confirmed,
-      stored: left.current,
-    });
+    onSubmit({ ...updates, ...galleryPatch }, isMove, isMove ? form.path : undefined, confirmed);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -615,9 +612,12 @@ function RouteForm(props: RouteFormProps) {
     store.current = stop;
     setStoring(true);
     const stored = await storeAutomaticPicture(chosen, stop.signal);
+    if (stop.signal.aborted) {
+      if (stored) removeUnusedPicture(stored);
+      return;
+    }
     if (stored?.version) left.current = stored;
     setStoring(false);
-    if (stop.signal.aborted) return;
     store.current = null;
     setAsked(null);
     if (!stored) toast.warning(WITHOUT_PICTURE);
@@ -1303,9 +1303,6 @@ function RouteForm(props: RouteFormProps) {
   );
 }
 
-/** An edit without a picture of its own. */
-const NO_PICTURE: PictureOfSave = { confirmed: false, stored: null };
-
 const MOVE_TITLE = 'Confirm Path Change';
 
 /** What a change of a link's path does, before it is done. */
@@ -1560,8 +1557,6 @@ export function RoutesPage() {
     newPath: string;
     updates: UpdateRouteInput;
     destinationGeneration: number | undefined;
-    /** The picture the form stored for this move. */
-    stored: StoredPicture | null;
   } | null>(null);
 
   // Every way a row's actions start (v1.41.2): each refuses a route a write
@@ -1587,9 +1582,7 @@ export function RoutesPage() {
    * opens the confirmation (`credential`: absent once acknowledged, or for a
    * write that has none); `sourceChanged`: a 409 `ROUTE_SOURCE_CHANGED`
    * closes the dialogs (`close`) and says so; anything else says `failed`
-   * and its reason, leaving the dialogs as they are. `stored`: the picture stored for
-   * this write, which goes when the route changed: nothing was written, and the form
-   * that could have saved again is gone. It stays when nobody knows what was written.
+   * and its reason, leaving the dialogs as they are.
    */
   const onWriteFailure = (
     err: unknown,
@@ -1599,7 +1592,6 @@ export function RoutesPage() {
       failed: string;
       credential?: { verb: string; retry: () => Promise<void> } | undefined;
       sourceChanged?: boolean;
-      stored?: StoredPicture | null;
     },
   ) => {
     if (isUncertainAnswer(err)) {
@@ -1615,7 +1607,6 @@ export function RoutesPage() {
     }
     setCredentialConfirm(null);
     if (options.sourceChanged && isRouteSourceChanged(err)) {
-      if (options.stored) removeUnusedPicture(options.stored);
       options.close();
       toast.error(ROUTE_CHANGED_TOAST);
       return;
@@ -1703,29 +1694,19 @@ export function RoutesPage() {
     }
   };
 
-  /**
-   * Close the editor after a refusal that sent nothing: the form that could have saved
-   * again is gone, so the picture it stored goes too. The Worker keeps one that another
-   * link shows.
-   */
-  const closeRefusedEdit = (stored: StoredPicture | null) => {
-    if (stored) removeUnusedPicture(stored);
-    setEditRoute(null);
-    setCredentialConfirm(null);
-  };
-
   const handleUpdate = async (
     updates: UpdateRouteInput,
     pathChanged: boolean,
     newPath?: string,
-    picture: PictureOfSave = NO_PICTURE,
+    confirmed = false,
     acknowledgeCredentialTarget?: boolean,
   ) => {
     if (!editRoute) return;
     // An own write answered at this route since the version the editor
     // opened (v1.41.1): nothing is sent, and the reopen edits the current one
     if (changedWhileOpen(editRoute)) {
-      closeRefusedEdit(picture.stored);
+      setEditRoute(null);
+      setCredentialConfirm(null);
       toast.error(ROUTE_CHANGED_WHILE_OPEN_TOAST);
       return;
     }
@@ -1743,10 +1724,9 @@ export function RoutesPage() {
         newPath,
         updates,
         destinationGeneration: destinationGeneration(editRoute, newPath),
-        stored: picture.stored,
       };
       // Asked first, unless the question about the picture asked it too
-      if (picture.confirmed) await handleConfirmMigration(move);
+      if (confirmed) await handleConfirmMigration(move);
       else setMigrationConfirm(move);
       return;
     }
@@ -1786,9 +1766,8 @@ export function RoutesPage() {
         failed: 'Failed to update route',
         credential: acknowledgeCredentialTarget
           ? undefined
-          : { verb: 'Save', retry: () => handleUpdate(updates, false, undefined, picture, true) },
+          : { verb: 'Save', retry: () => handleUpdate(updates, false, undefined, false, true) },
         sourceChanged: true,
-        stored: picture.stored,
       });
     }
   };
@@ -1883,7 +1862,8 @@ export function RoutesPage() {
       destinationGeneration(route, newPath) !== plan.destinationGeneration
     ) {
       setMigrationConfirm(null);
-      closeRefusedEdit(plan.stored);
+      setEditRoute(null);
+      setCredentialConfirm(null);
       toast.error(ROUTE_CHANGED_WHILE_OPEN_TOAST);
       return;
     }
@@ -1893,7 +1873,8 @@ export function RoutesPage() {
     const existing = ownRouteAtDestination(route, newPath);
     if (existing) {
       setMigrationConfirm(null);
-      closeRefusedEdit(plan.stored);
+      setEditRoute(null);
+      setCredentialConfirm(null);
       toast.error(`A route already exists at ${existing.path}. Reopen it to choose another path.`);
       return;
     }
@@ -1947,7 +1928,6 @@ export function RoutesPage() {
           ? undefined
           : { verb: 'Migrate', retry: () => handleConfirmMigration(plan, true) },
         sourceChanged: true,
-        stored: plan.stored,
       });
       return;
     }
@@ -2546,8 +2526,8 @@ export function RoutesPage() {
             <RouteForm
               mode="edit"
               route={editRoute}
-              onSubmit={(updates, pathChanged, newPath, picture) =>
-                void handleUpdate(updates, pathChanged, newPath, picture)
+              onSubmit={(updates, pathChanged, newPath, confirmed) =>
+                void handleUpdate(updates, pathChanged, newPath, confirmed)
               }
               onCancel={() => setEditRoute(null)}
               isSubmitting={updateRoute.isPending || isWritePending(editRoute)}

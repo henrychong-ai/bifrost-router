@@ -10,8 +10,10 @@
  */
 
 import { automaticPictureKey, isAutomaticPictureKey } from '@bifrost/shared';
+import { toast } from 'sonner';
 import { api } from '@/lib/api-client';
-import { ApiError } from '@/lib/api-error';
+import { ApiError, isUncertainAnswer } from '@/lib/api-error';
+import { STAYS } from '@/lib/note-warning';
 import {
   PREVIEW_MAKER_TEXT,
   PreviewMakerError,
@@ -160,35 +162,144 @@ export interface StoredPicture {
   version?: string | undefined;
 }
 
+/** Where a picture lies, as one comparable text. */
+const placeOf = ({ bucket, key }: StoredPicture): string => JSON.stringify([bucket, key]);
+
+/**
+ * What the writes of this page did with a picture they named: `writing` while nobody
+ * knows yet, `kept` once a link has it, or may have it. None of these is ever removed
+ * from here.
+ */
+const named = new Map<string, 'writing' | 'kept'>();
+/** Pictures to be removed if the write that names them is refused. */
+const goIfRefused = new Map<string, StoredPicture>();
+/** Removals that go on: they can be called off. */
+const removals = new Map<string, { off: boolean; asking: Promise<unknown> }>();
+
+/** When a removal is asked for: at once, and again after a failure. */
+const REMOVE_AFTER_MS: readonly number[] = [0, 3000, 15_000];
+/** The same for an upload that was given up: it may still arrive after the first of them. */
+const REMOVE_GIVEN_UP_AFTER_MS: readonly number[] = [2000, 8000, 20_000];
+
+/** Said when a picture could not be removed; the lists of the Worker may not know of it. */
+const mayBeLeft = ({ bucket, key }: StoredPicture) =>
+  `A picture that no link shows could not be removed, and may still be public. Delete it on the Storage page: ${bucket}/${key}`;
+
+/**
+ * Remove a picture that no link is to show. The Worker refuses it while one does, and an
+ * answer that settles it ends this; else it is asked again, and in the end the page says
+ * what may be left. Without a version (`REMOVE_GIVEN_UP_AFTER_MS`) nobody knows whether
+ * the picture was stored, so "not found" may only be too early.
+ */
+async function remove(picture: StoredPicture, pauses: readonly number[]): Promise<void> {
+  const place = placeOf(picture);
+  const { bucket, key, version } = picture;
+  const self = { off: false, asking: Promise.resolve() as Promise<unknown> };
+  removals.set(place, self);
+  let failed = false;
+  for (const pause of pauses) {
+    if (pause > 0) await new Promise(resolve => setTimeout(resolve, pause));
+    if (self.off) return;
+    const asking = api.storage.deleteObject(bucket, key, version).then(
+      () => 'done' as const,
+      (error: unknown) => {
+        if (!(error instanceof ApiError) || error.status >= 500) return 'failed' as const;
+        return error.status === 404 && !version ? ('early' as const) : ('done' as const);
+      },
+    );
+    self.asking = asking;
+    const outcome = await asking;
+    if (outcome === 'done') {
+      failed = false;
+      break;
+    }
+    failed = outcome === 'failed';
+  }
+  if (removals.get(place) === self) removals.delete(place);
+  if (failed && !self.off) toast.warning(mayBeLeft(picture), STAYS);
+}
+
+/**
+ * This picture is stored anew: what the page knew of it is over, and no removal of an
+ * earlier try may take it away.
+ */
+export async function startAnew(picture: StoredPicture): Promise<void> {
+  const place = placeOf(picture);
+  goIfRefused.delete(place);
+  const removal = removals.get(place);
+  if (!removal) return;
+  removal.off = true;
+  removals.delete(place);
+  await removal.asking;
+}
+
 /**
  * Store a picture for the save that is about to name it: null if it is not there after
  * {@link PICTURE_STORE_LIMIT_MS} at the latest. Never rejects. One that is there already
  * under this name is the same image. The Worker stores it only while its file is still
- * the one that was drawn.
+ * the one that was drawn. When it was given up (`stop`, the limit) or has no clear
+ * answer, it may be stored all the same: then its removal is asked for.
  */
 export async function storeAutomaticPicture(
   { of, bucket, key, image }: AutomaticPicture,
   stop: AbortSignal,
 ): Promise<StoredPicture | null> {
   const file = new File([image], key.split('/').pop() ?? 'picture.jpg', { type: 'image/jpeg' });
+  let isSent = false;
   try {
     return await limited(stop, PICTURE_STORE_LIMIT_MS, 'uploadTimedOut', async signal => {
+      await startAnew({ bucket, key });
+      if (stop.aborted || signal.aborted) return null;
+      isSent = true;
       const answer = await api.storage.uploadObject(bucket, file, key, { pictureOf: of, signal });
-      return answer.key === key ? { bucket, key, version: answer.version } : null;
+      if (answer.key !== key) return null;
+      named.delete(placeOf({ bucket, key }));
+      return { bucket, key, version: answer.version };
     });
   } catch (error) {
-    const isThere = error instanceof ApiError && error.code === 'STORE_OBJECT_EXISTS';
-    return isThere ? { bucket, key } : null;
+    if (error instanceof ApiError && error.code === 'STORE_OBJECT_EXISTS') return { bucket, key };
+    const mayBeStored = isSent && isUncertainAnswer(error);
+    if (mayBeStored && !named.has(placeOf({ bucket, key }))) {
+      void remove({ bucket, key }, REMOVE_GIVEN_UP_AFTER_MS);
+    }
+    return null;
   }
 }
 
 /**
- * Remove a picture this page stored for a link that was then not saved with it. Best
- * effort, and nobody is told: the Worker refuses it while a link shows the picture, and
- * one left behind goes with its file.
+ * Remove a picture this page stored, for a link that was then not saved with it: left
+ * out after all, refused, or its form was closed. One a link has, or may have, stays;
+ * while its write is on the way it goes only when that is refused.
  */
-export function removeUnusedPicture({ bucket, key, version }: StoredPicture): void {
-  if (version) api.storage.deleteObject(bucket, key, version).catch(() => {});
+export function removeUnusedPicture(picture: StoredPicture): void {
+  if (!picture.version) return;
+  const place = placeOf(picture);
+  const state = named.get(place);
+  if (state === 'writing') goIfRefused.set(place, picture);
+  if (state === undefined) void remove(picture, REMOVE_AFTER_MS);
+}
+
+/** Run `write`, which names the picture at `place`, and keep what became of it. */
+async function writeNaming<Result>(place: string, write: () => Promise<Result>): Promise<Result> {
+  const before = named.get(place);
+  named.set(place, 'writing');
+  try {
+    const result = await write();
+    named.set(place, 'kept');
+    goIfRefused.delete(place);
+    return result;
+  } catch (error) {
+    if (isUncertainAnswer(error) || before === 'kept') {
+      named.set(place, 'kept');
+      goIfRefused.delete(place);
+      throw error;
+    }
+    named.delete(place);
+    const picture = goIfRefused.get(place);
+    goIfRefused.delete(place);
+    if (picture) removeUnusedPicture(picture);
+    throw error;
+  }
 }
 
 /**
@@ -205,17 +316,12 @@ export async function writeWithPicture<
   write: (data: Data) => Promise<Result>,
   { isOther, onWithout }: { isOther: (error: unknown) => boolean; onWithout: () => void },
 ): Promise<Result> {
+  const { previewImageBucket: bucket = '', previewImageKey: key } = data;
+  if (!isAutomaticPictureKey(key)) return write(data);
   try {
-    return await write(data);
+    return await writeNaming(placeOf({ bucket, key }), () => write(data));
   } catch (error) {
-    if (
-      !isAutomaticPictureKey(data.previewImageKey) ||
-      !(error instanceof ApiError) ||
-      error.status !== 400 ||
-      isOther(error)
-    ) {
-      throw error;
-    }
+    if (!(error instanceof ApiError) || error.status !== 400 || isOther(error)) throw error;
     const result = await write({ ...data, previewImageBucket: '', previewImageKey: '' });
     onWithout();
     return result;

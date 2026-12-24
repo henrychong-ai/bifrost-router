@@ -92,17 +92,17 @@ export function useObjectMeta(bucket: string, key: string, options: ObjectMetaRe
 }
 
 /**
- * The pictures of files that are gone which could not be removed. Under the storage
- * key, so deleting one asks again; and every minute while a domain shows pictures or
- * one is left, because a removal is tried for some time after the write that began it.
+ * The pictures that could not be removed. Not asked for while no domain shows pictures.
+ * Under the storage key, so deleting one asks again; and every minute, because a removal
+ * is tried for some time after the write that began it.
  */
 export function usePicturesLeft() {
   return useQuery({
     queryKey: [...storageKeys.all, 'pictures-left'],
     queryFn: () => api.storage.picturesLeft(),
     staleTime: 30_000,
-    refetchInterval: ({ state }) =>
-      AUTOMATIC_PICTURE_DOMAINS.length > 0 || state.data?.length ? 60_000 : false,
+    refetchInterval: 60_000,
+    enabled: AUTOMATIC_PICTURE_DOMAINS.length > 0,
     retry: retryReads(1),
   });
 }

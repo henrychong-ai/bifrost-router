@@ -121,6 +121,8 @@ interface CandidateRow {
  *  - a write or copy without a known outcome (`details.unconfirmed`,
  *    `copy-unconfirmed`) explains nothing for certain: `unconfirmed`, and the
  *    event is recorded, naming the row
+ *  - the row that a copy of a deleted picture may still be served
+ *    (`details.left`) is about the edge, and explains no event at all
  */
 function matchRow(
   row: CandidateRow,
@@ -130,6 +132,7 @@ function matchRow(
   if (!rowNamesObject(row, event, kind)) return null;
   const read = readStoredJson(row.details || null, guard(isRecord));
   if (read.status !== 'ok') return 'explains';
+  if (read.value['left'] === 'cached-copy') return null;
   if (read.value['unconfirmed'] === true) return 'unconfirmed';
   if (row.action !== 'r2_rename' && row.action !== 'r2_move') return 'explains';
   if (kind === 'create') {

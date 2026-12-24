@@ -22,6 +22,7 @@
 import {
   hasCardForPicture,
   isAutomaticPictureKey,
+  isPictureBesideFile,
   isPreviewImageBucket,
   PREVIEW_DEFAULT_IMAGES,
   PREVIEW_IMAGE_DIMENSION_MAX,
@@ -50,6 +51,8 @@ export const PREVIEW_IMAGE_UNSUPPORTED_JPEG =
   'The preview image is a JPEG with an unsupported layout: save it as a standard baseline or progressive JPEG, or as a PNG';
 export const PREVIEW_PICTURE_NO_CARD =
   'A picture of the file can only be put on a link that has a card, on a domain named in AUTOMATIC_PICTURE_DOMAINS';
+export const PREVIEW_PICTURE_OTHER_BUCKET =
+  'A picture of the file must be in the same bucket as the file';
 export const PREVIEW_IMAGE_UNAVAILABLE = 'The preview image bucket is not available';
 
 /** The answer to each reason the image reader gives. */
@@ -156,8 +159,8 @@ const NO_IMAGE = { previewImageBucket: '', previewImageKey: '' } as const;
  * nothing to add, or the refusal ({@link previewImageSizeForWrite}). For a picture the
  * dashboard made of the file there is more to it:
  *
- * - One the link did not name before (`before`) must be there, and the link must have a
- *   card to put it on.
+ * - One the link did not name before (`before`) must be there, beside the file, and the
+ *   link must have a card to put it on.
  * - One it names already, sent back with the rest of the link, may have gone with its
  *   file meanwhile. That never stands in the way of an edit: the link is saved without it.
  */
@@ -172,7 +175,9 @@ export async function previewImageForWrite(
   if (!touched || !isAutomaticPictureKey(effective.previewImageKey)) return size;
   const isNew = before?.previewImageKey !== effective.previewImageKey;
   if (isPreviewImageRefusal(size)) return isNew ? size : NO_IMAGE;
-  return isNew && !hasCardForPicture(effective, domain) ? refuse(PREVIEW_PICTURE_NO_CARD) : size;
+  if (!isNew) return size;
+  if (!isPictureBesideFile(effective)) return refuse(PREVIEW_PICTURE_OTHER_BUCKET);
+  return hasCardForPicture(effective, domain) ? size : refuse(PREVIEW_PICTURE_NO_CARD);
 }
 
 /** Whether a patch names the preview image (sets or clears its bucket or key). */

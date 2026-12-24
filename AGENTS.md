@@ -373,7 +373,7 @@ interface KVRouteConfig {
 | `GET /api/gallery`, `GET /api/gallery/preview?domain=`, `PUT /api/gallery/settings?domain=` | Link galleries: switches and listed links; the page as a visitor would get it; the two switches (see [Link galleries](#link-galleries-off-by-default)) |
 | `GET /api/analytics/*` | Analytics endpoints |
 | `GET /api/storage/buckets` | List R2 buckets |
-| `GET /api/storage/pictures-left` | Pictures of files that are gone, which could not be removed ([Pictures of files](#pictures-of-files-on-cards-off-by-default)) |
+| `GET /api/storage/pictures-left` | Pictures of files that could not be removed ([Pictures of files](#pictures-of-files-on-cards-off-by-default)) |
 | `GET /api/storage/:bucket/objects` | List objects. Without `offset`, cursor mode (MCP `list_objects`, the shared client): no `meta`. With `offset`, offset mode (the Storage tab): the folder is read in ONE R2 call of at most `STORAGE_LIST_MATERIALISE_CAP` (1,000, `@bifrost/shared`) direct entries and the answer adds `meta` (`total`, `count`, `offset`, `limit`, `hasMore`, `totalIsExact`) and `capped`. A larger folder answers `capped: true` and `meta.totalIsExact: false`: `total` is a floor and paging stops at the cap, so the Storage tab shows "More beyond the first 1,000" with a **Narrow prefix** button. The dashboard client declares `totalIsExact` in its Zod schema too, or it would be stripped |
 | `GET /api/storage/:bucket/meta/:key` | Get object metadata |
 | `GET` / `HEAD /api/storage/:bucket/objects/:key` | Download object: one byte range (206/416), strict `If-Range`; with `media`, judged by a signed media address alone (v1.49.0, [Film streaming](#film-streaming-v1490)) |
@@ -773,7 +773,9 @@ of a file at a public address, so these hold whatever else changes:
   `src/routes/automatic-pictures.ts`), before and after storing, so no other image can
   stand at a name somebody agreed to. No other write takes a name under
   `previews/auto/` in a preview bucket (`refusePictureName`): call it in every new way
-  of writing an object.
+  of writing an object. The Worker cannot see what an image shows: whoever holds the
+  admin key can store any JPEG under a right name. The picture lies in the bucket of its
+  file; one elsewhere is refused (`isPictureBesideFile`).
 - **It is shown only while it fits.** `fittingPicture` (`src/utils/link-preview.ts`)
   compares the name with the ETag of the file on each fetch of a card. A stale name, a
   picture that is gone or a domain taken off the list shows the domain's image. The
@@ -791,7 +793,17 @@ of a file at a public address, so these hold whatever else changes:
   looked for five seconds later, and its pictures stay only while it is there
   unchanged. A new way for a file to go needs the same call. The removal deletes by name
   without a version: whatever lies at such a name is that very image. What could not be removed is in `GET /api/storage/pictures-left`, which
-  the Dashboard and Storage pages show (`pictures-left-warning.tsx`).
+  the Dashboard and Storage pages show (`pictures-left-warning.tsx`) while a domain is
+  named. Its audit row says `unconfirmed`, never like a delete that was done. A picture
+  whose address could not be purged, also because there is no `CLOUDFLARE_API_TOKEN` or
+  no zone id for the domain, gets a second row, `left: 'cached-copy'`, which explains no
+  R2 event (`matchRow`).
+- **One nobody agreed to in the end does not stay.** The dashboard removes the picture it
+  stored when the save is refused and the form closes, and asks for its removal, up to 20
+  seconds later, when the upload was given up or had no clear answer
+  (`removeUnusedPicture`, `storeAutomaticPicture`). A picture a link has, or may have, is
+  never removed from there: `writeWithPicture` keeps the record. Name a picture in a
+  write only through it.
 - **A save never waits long for one** (`admin/src/lib/automatic-picture.ts`): 30
   seconds to draw, 10 to store, then the link is saved without it and the page says so.
   A write the API refuses with it (400) is made once more without it. PDFs over 25 MB
@@ -799,8 +811,13 @@ of a file at a public address, so these hold whatever else changes:
   (`isBlankPicture`).
 - In the form a stored picture is `automaticPicture`, apart from the image fields, so it
   is never taken for an image somebody chose.
-- **Limit:** a file deleted or replaced directly in Cloudflare leaves its picture at its
-  address. No card shows it any more.
+- **What it costs while it is off:** one R2 list request for each file that is deleted,
+  replaced or moved out of a bucket with a custom domain, because pictures of an earlier
+  time must go with their file. Nothing else is asked, stored or shown.
+- **Limits:** a file deleted or replaced directly in Cloudflare leaves its picture at its
+  address (no card shows it any more), and so does a delete without an answer that storage
+  carries out more than five seconds later. A removal does not reach what chat apps have
+  fetched already.
 - Tests: `test/routes/automatic-pictures.test.ts`, `test/routes/route-picture.test.ts`,
   `test/handlers/r2-automatic-card.test.ts`, `shared/src/automatic-picture.test.ts`, and
   in `admin/src` `pages/routes-automatic-picture.test.tsx`,

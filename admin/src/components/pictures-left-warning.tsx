@@ -1,4 +1,4 @@
-import { AUTOMATIC_PICTURE_DOMAINS, ownEntry, R2_BUCKET_CUSTOM_DOMAINS } from '@bifrost/shared';
+import { ownEntry, R2_BUCKET_CUSTOM_DOMAINS } from '@bifrost/shared';
 import { useReadError } from '@/hooks/use-read-error';
 import { usePicturesLeft } from '@/hooks/use-storage';
 import type { PictureLeft } from '@/lib/api-client';
@@ -32,21 +32,21 @@ function Pictures({ pictures }: { pictures: readonly PictureLeft[] }) {
 }
 
 /**
- * Says when a picture of a file that is gone may still be public. It is removed after
- * the answer to the write that took the file away, so nothing else on the page would
- * show that this failed. It stays until the picture is gone, also when pictures were
- * turned off meanwhile; that it could not be checked is said only while they are on.
+ * Says when a picture that was to go may still be public. It is removed after the answer
+ * to the write that took its file away or left it out, so nothing else on the page would
+ * show that this failed. It stays until the picture is gone. Nothing is asked, or said,
+ * while no domain shows pictures.
  */
 export function PicturesLeftWarning() {
   const query = usePicturesLeft();
   const error = useReadError(query, 'pictures-left');
   if (!query.data) {
     // An older Worker has no such list: nothing to say
-    if (!error || isFinalAnswer(error) || AUTOMATIC_PICTURE_DOMAINS.length === 0) return null;
+    if (!error || isFinalAnswer(error)) return null;
     return (
       <output className={BOX}>
-        Whether a picture of a deleted file is still public could not be checked. This page asks
-        again every minute.
+        Whether a picture that was to be removed is still public could not be checked. This page
+        asks again every minute.
       </output>
     );
   }
@@ -56,15 +56,15 @@ export function PicturesLeftWarning() {
   return (
     <div role="alert" data-testid="pictures-left-warning" className={BOX}>
       <p>
-        <strong className="font-semibold">A picture of a file may still be public.</strong> Its file
-        was deleted, replaced, or moved to another bucket, but the picture could not be removed.
+        <strong className="font-semibold">A picture of a file may still be public.</strong> It was
+        to go, with its file or because a link was saved without it, but it could not be removed.
       </p>
       {stored.length > 0 && (
         <>
           <p>
             Delete each: open it in Storage, close its details, and choose Delete in the menu of its
-            row. If that is refused because a link shows it, choose the domain's image on that link
-            first.
+            row. If that is refused because a link shows it, open that link, choose Leave the
+            picture out, and save it first.
           </p>
           <Pictures pictures={stored} />
         </>

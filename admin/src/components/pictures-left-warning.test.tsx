@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 /** A picture of a file that is gone, and still public, is said in the dashboard */
+import { AUTOMATIC_PICTURE_DOMAINS } from '@bifrost/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -38,6 +39,7 @@ const says = (...pictures: object[]) =>
   answer.mockImplementation(async () => Response.json({ success: true, data: { pictures } }));
 
 beforeEach(() => {
+  allowPictures('example.com');
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', answer);
   container = document.createElement('div');
@@ -80,7 +82,6 @@ describe('the warning about pictures that are left', () => {
   });
 
   it('says that it could not be checked, which is not "none"; an older Worker has no list', async () => {
-    allowPictures('example.com');
     answer.mockImplementation(async () => Response.json({ success: false }, { status: 404 }));
     expect(await shown()).toBeNull();
     await act(async () => root.unmount());
@@ -94,19 +95,18 @@ describe('the warning about pictures that are left', () => {
     });
   });
 
-  it('with pictures off, one that is left is still named, and a failed check is not', async () => {
+  it('asks for nothing while no domain shows pictures', async () => {
+    (AUTOMATIC_PICTURE_DOMAINS as string[]).length = 0;
     says({ bucket: 'files', key: KEY, left: 'stored' });
-    expect(await shown()).toContain('A picture of a file may still be public.');
-    await act(async () => root.unmount());
-    root = createRoot(container);
-    answer.mockReset();
-    answer.mockImplementation(async () => Response.json({ success: false }, { status: 503 }));
-    await shown();
-    await vi.waitFor(() => expect(answer).toHaveBeenCalledTimes(2), {
-      timeout: 5000,
-      interval: 100,
-    });
+    await act(async () =>
+      root.render(
+        <QueryClientProvider client={new QueryClient()}>
+          <PicturesLeftWarning />
+        </QueryClientProvider>,
+      ),
+    );
     await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
+    expect(answer).not.toHaveBeenCalled();
     expect(container.textContent).toBe('');
   });
 });

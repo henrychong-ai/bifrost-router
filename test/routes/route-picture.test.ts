@@ -15,6 +15,7 @@ import { adminRoutes } from '../../src/routes/admin';
 import {
   PREVIEW_IMAGE_NOT_FOUND,
   PREVIEW_PICTURE_NO_CARD,
+  PREVIEW_PICTURE_OTHER_BUCKET,
 } from '../../src/routes/route-preview-image';
 import type { AppEnv } from '../../src/types';
 import {
@@ -260,12 +261,29 @@ describe('the look at who uses it', () => {
       "SELECT details FROM audit_logs WHERE action = 'r2_delete'",
     ).all<{ details: string }>();
     expect(results.map(({ details }) => JSON.parse(details))).toEqual([
-      { automatic: true, bucket: 'files', key: KEY, outcome: 'failed' },
+      { automatic: true, bucket: 'files', key: KEY, unconfirmed: true },
     ]);
   });
 });
 
 const remove = () => call('DELETE', `/storage/files/objects/${encodeURIComponent(KEY)}`);
+
+describe('a picture from another bucket than the file', () => {
+  it('is refused, by create, update and move; a seed comes without it', async () => {
+    await env.ASSETS_BUCKET.put(KEY, IMAGE);
+    const elsewhere = { ...picture(), previewImageBucket: 'assets' };
+    const refused = { status: 400, body: { error: PREVIEW_PICTURE_OTHER_BUCKET } };
+    expect(await create(fileRoute(elsewhere))).toMatchObject(refused);
+    await create(fileRoute());
+    expect(await update('/briefing', elsewhere)).toMatchObject(refused);
+    expect(await migrate('/briefing', '/moved', elsewhere)).toMatchObject(refused);
+    const routes = [fileRoute({ path: '/seeded', ...elsewhere })];
+    const seeded = await call('POST', `/routes/seed?domain=${DOMAIN}`, { routes });
+    expect(seeded.status).toBe(200);
+    expect([await previewFields(), await previewFields('/seeded')]).toEqual([{}, {}]);
+    await env.ASSETS_BUCKET.delete(KEY);
+  });
+});
 
 describe('deleting it in Storage', () => {
   it('is refused while a link shows it, not while one only names it', async () => {

@@ -31,7 +31,14 @@ import {
   type KVRouteConfigWithDomain,
   scanRoutesByKey,
 } from '../kv/routes';
-import { type AppEnv, type Bindings, BUCKET_BINDINGS, type KVRouteConfig } from '../types';
+import {
+  type AppEnv,
+  type Bindings,
+  BUCKET_BINDINGS,
+  getR2CustomDomainUrls,
+  type KVRouteConfig,
+  R2_BUCKET_CUSTOM_DOMAINS,
+} from '../types';
 import { readStoredJson } from '../utils/boundary';
 import { purgeR2CacheForObject } from '../utils/cache';
 import { errorName } from '../utils/error-name';
@@ -204,6 +211,8 @@ interface Place {
    * link is purged too. Otherwise no link serves one that goes.
    */
   served?: boolean;
+  /** Stored by this very request: nobody can have asked for its address yet. */
+  unseen?: boolean;
 }
 
 /** Whether a picture is in use, asked anew before each try; it then stays. */
@@ -212,18 +221,20 @@ type AskWhetherUsed = () => Promise<(picture: string) => boolean | Promise<boole
 /**
  * Remove pictures, side by side: deleted, with a row each, and their public addresses
  * purged. What failed is tried again, asking first whether the picture is used by now.
- * One whose purge fails is deleted, but a copy of it may still be served. Whether none
- * is left; what is, is in the audit log.
+ * One whose purge fails is deleted, but a copy of it may still be served; so may one
+ * whose addresses cannot be purged at all here (no API token, or a domain without a zone
+ * id), which is not tried again. Whether none is left; what is, is in the audit log.
  */
 async function removePictures(
   c: Context<AppEnv>,
-  { binding, bucket, report, served = false }: Place,
+  { binding, bucket, report, served = false, unseen = false }: Place,
   pictures: readonly string[],
   until: number,
   whetherUsed?: AskWhetherUsed,
 ): Promise<boolean> {
   const deleted = new Set<string>();
   const settled = new Set<string>();
+  const unpurged = new Set<string>();
   // Not waited for before the purge, which matters more; written before this ends
   const rows: Promise<void>[] = [];
   const remove = async (picture: string, isUsed?: ReturnType<AskWhetherUsed>) => {
@@ -236,7 +247,11 @@ async function removePictures(
       deleted.add(picture);
       rows.push(report(picture, {}));
     }
-    const { failed, routeDiscoveryComplete } = await purgeR2CacheForObject(
+    if (unseen) {
+      settled.add(picture);
+      return;
+    }
+    const { purged, failed, urls, routeDiscoveryComplete } = await purgeR2CacheForObject(
       c.env.ROUTES,
       bucket,
       picture,
@@ -244,6 +259,10 @@ async function removePictures(
       served ? undefined : [],
     );
     if (failed > 0 || !routeDiscoveryComplete) throw new Error('The address was not purged');
+    // A domain without a zone id is not even among the addresses
+    const domains = ownEntry(R2_BUCKET_CUSTOM_DOMAINS, bucket)?.length ?? 0;
+    const known = getR2CustomDomainUrls(bucket, picture).length;
+    if (purged < urls.length || known < domains) unpurged.add(picture);
     settled.add(picture);
   };
   try {
@@ -254,7 +273,6 @@ async function removePictures(
       const failure = tries.find(each => each.status === 'rejected');
       if (failure) throw failure.reason;
     }, until);
-    return true;
   } catch (error) {
     await Promise.all(
       pictures
@@ -269,15 +287,21 @@ async function removePictures(
           ),
         ),
     );
-    return false;
   } finally {
-    await Promise.all(rows);
+    const cause = new Error('The address cannot be purged here');
+    await Promise.all([
+      ...rows,
+      ...[...unpurged].map(picture => reportFailure(bucket, picture, report, cause, 'cached-copy')),
+    ]);
   }
+  return pictures.every(picture => settled.has(picture)) && unpurged.size === 0;
 }
 
 /**
  * A picture may still be public: in the audit log with its name, in the log without.
- * `left`: it is deleted, and only a copy of it at the edge may be left.
+ * `left`: it is deleted, and only a copy of it at the edge may be left. Otherwise the
+ * row says `unconfirmed`, as for any storage write without a known outcome, so that it
+ * is never taken for a delete that was done.
  */
 async function reportFailure(
   bucket: string,
@@ -294,7 +318,7 @@ async function reportFailure(
       errorName: errorName(error),
     }),
   );
-  await report(key, { outcome: 'failed', ...(left && { left }) });
+  await report(key, left ? { left } : { unconfirmed: true });
 }
 
 /**
@@ -312,7 +336,7 @@ export async function pictureStands(
 ): Promise<'stands' | 'taken-back' | 'unknown'> {
   const looked = await pictureSource(binding, key, picture).catch(() => undefined);
   if (looked) return 'stands';
-  const place = { binding, bucket, report: reporter(c, bucket, key) };
+  const place = { binding, bucket, report: reporter(c, bucket, key), unseen: true };
   const isGone = await removePictures(c, place, [picture], Date.now() + PICTURES_LIMIT_MS);
   return isGone && looked === null ? 'taken-back' : 'unknown';
 }
@@ -385,15 +409,20 @@ export async function removeAutomaticPictures(
   const prefix = await automaticPicturePrefix(gone.etag);
   let pictures: string[] = [];
   try {
-    if (inDoubt) {
+    // One list request for each file that goes, also while no domain is named: pictures
+    // of an earlier time must go with their file too
+    pictures = await persistently(() => listPictures(binding, prefix), until);
+    if (pictures.length > 0 && inDoubt) {
       await scheduler.wait(IN_DOUBT_PAUSE_MS);
       const now = await persistently(() => binding.head(gone.key), until);
       if (now?.etag === gone.etag) return;
     }
-    pictures = await persistently(() => listPictures(binding, prefix), until);
   } catch (error) {
-    // Which ones there are could not be read
+    // Which ones there are, or whether the file is, could not be read. Where pictures were
+    // never on, there is most likely none, and no row says otherwise
+    if (pictures.length === 0 && AUTOMATIC_PICTURE_DOMAINS.length === 0) return;
     await reportFailure(bucket, prefix, place.report, error);
+    return;
   }
   if (pictures.length === 0) return;
   const whetherUsed: AskWhetherUsed = async () => {
@@ -482,7 +511,7 @@ export async function removeUnusedPicture(
   await removePictures(c, place, [picture], Date.now() + PICTURES_LIMIT_MS, whetherUsed);
 }
 
-/** A picture of a file that is gone, which may still be public. */
+/** A picture nobody wants any more, which may still be public. */
 export interface PictureLeft {
   bucket: string;
   key: string;
@@ -496,6 +525,7 @@ const LEFT_ROWS = 50;
 /** How long a copy at the edge is worth a warning: longer than a bucket's usual cache time. */
 const COPY_HOURS = 24;
 
+/** A picture that may still be there, or a copy of it, as an audit row says it. */
 const LeftDetailsSchema = z.object({
   bucket: z.string(),
   key: z.string().startsWith(AUTOMATIC_PICTURE_FOLDER),
@@ -504,11 +534,12 @@ const LeftDetailsSchema = z.object({
 });
 
 /**
- * The pictures of files that are gone (deleted, replaced, or moved to where files have no
- * public address) whose removal failed for good, and which are still there now. The
- * removal runs after the answer, so this is how the dashboard gets to say it. Read from
- * the audit log, and each is looked for again: one somebody deleted since, or whose file
- * is there again with the content it shows, is not in the list.
+ * The pictures whose removal failed for good, and which are still there now: of a file
+ * that is gone (deleted, replaced, or moved to where files have no public address), or
+ * one no link was to show any more. The removal runs after the answer, so this is how the
+ * dashboard gets to say it. Read from the audit log, and each is looked for again: one
+ * somebody deleted since, whose file is there again with the content it shows, or that a
+ * link names again, is not in the list.
  */
 export async function picturesLeft(env: Bindings): Promise<PictureLeft[]> {
   const now = Math.floor(Date.now() / 1000);
@@ -516,14 +547,20 @@ export async function picturesLeft(env: Bindings): Promise<PictureLeft[]> {
     `SELECT details, created_at AS at FROM audit_logs
       WHERE action = 'r2_delete' AND created_at >= ?1
         AND CASE WHEN json_valid(details) THEN
-          json_extract(details, '$.automatic') = 1
-          AND json_extract(details, '$.fileGone') = 1
-          AND json_extract(details, '$.outcome') = 'failed'
+          substr(json_extract(details, '$.key'), 1, ${AUTOMATIC_PICTURE_FOLDER.length})
+            = '${AUTOMATIC_PICTURE_FOLDER}'
+          AND (json_extract(details, '$.unconfirmed') = 1
+            OR json_extract(details, '$.left') = 'cached-copy')
         ELSE 0 END
       ORDER BY created_at DESC LIMIT ?2`,
   )
     .bind(now - LEFT_DAYS * 86_400, LEFT_ROWS)
     .all();
+  let routes: KVRouteConfig[] | undefined;
+  const isNamed = async (bucket: string, picture: string) => {
+    routes ??= await scanRoutesByKey(env.ROUTES);
+    return routes.some(route => namesPicture(route, bucket, picture));
+  };
   const found = new Map<string, PictureLeft>();
   const add = (picture: PictureLeft) =>
     found.set(JSON.stringify([picture.bucket, picture.key]), picture);
@@ -544,6 +581,8 @@ export async function picturesLeft(env: Bindings): Promise<PictureLeft[]> {
     // A whole name, or how the names start when the pictures could not be listed
     const listed = await binding?.list({ prefix: key });
     for (const object of listed?.objects ?? []) {
+      // Its file is still public: it is only left while no link names it
+      if (file === undefined && (await isNamed(bucket, object.key))) continue;
       // Stored after the removal failed: a picture of a file that is there again
       if (Math.floor(object.uploaded.getTime() / 1000) <= at) {
         add({ bucket, key: object.key, left: 'stored' });
