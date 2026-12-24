@@ -3,9 +3,9 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback } from 'react';
 import type { R2MetadataUpdate, StorageListParams } from '@/lib/api-client';
 import { api } from '@/lib/api-client';
-import { MalformedAnswerError } from '@/lib/api-error';
 import { PREVIEW_SOURCE_DETAILS_TIMEOUT_MS, requestDeadline } from '@/lib/preview-image';
 import type { RouteWithDomain } from '@/lib/schemas';
+import { storageListsAreStale } from '@/lib/storage-write-outcome';
 import { routeKeys, usePendingRouteView } from './use-routes';
 
 // =============================================================================
@@ -89,9 +89,28 @@ export function useObjectMeta(bucket: string, key: string, options: ObjectMetaRe
 // Mutations
 // =============================================================================
 
-export function useUploadObject() {
+/**
+ * What every storage write does with the cached lists: they are read
+ * again after a success, and after a failure that leaves them showing something
+ * else than what is stored (`storageListsAreStale`). A refusal changed nothing
+ * and reads nothing.
+ */
+function useStorageRefresh() {
   const queryClient = useQueryClient();
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: storageKeys.all });
+  };
+  return {
+    onSuccess: refresh,
+    onError: (error: unknown) => {
+      if (storageListsAreStale(error)) refresh();
+    },
+  };
+}
+
+export function useUploadObject() {
   return useMutation({
+    ...useStorageRefresh(),
     mutationFn: ({
       bucket,
       file,
@@ -101,18 +120,8 @@ export function useUploadObject() {
       bucket: string;
       file: File;
       key: string;
-      options?: { overwrite?: boolean };
+      options?: { overwrite?: boolean; expectedVersion?: string | undefined };
     }) => api.storage.uploadObject(bucket, file, key, options),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-    },
-    // An answer that could not be read may follow a stored upload (v1.49.0):
-    // the lists are reloaded to show what is really there
-    onError: error => {
-      if (error instanceof MalformedAnswerError) {
-        void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-      }
-    },
   });
 }
 
@@ -125,30 +134,31 @@ export const UPLOAD_ANSWER_UNREADABLE =
   "The upload's answer could not be read; check the list before uploading again.";
 
 export function useDeleteObject() {
-  const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ bucket, key }: { bucket: string; key: string }) =>
-      api.storage.deleteObject(bucket, key),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-    },
+    ...useStorageRefresh(),
+    mutationFn: ({
+      bucket,
+      key,
+      expectedVersion,
+    }: {
+      bucket: string;
+      key: string;
+      expectedVersion?: string | undefined;
+    }) => api.storage.deleteObject(bucket, key, expectedVersion),
   });
 }
 
 export function useRenameObject() {
-  const queryClient = useQueryClient();
   return useMutation({
+    ...useStorageRefresh(),
     mutationFn: ({ bucket, oldKey, newKey }: { bucket: string; oldKey: string; newKey: string }) =>
       api.storage.renameObject(bucket, oldKey, newKey),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-    },
   });
 }
 
 export function useMoveObject() {
-  const queryClient = useQueryClient();
   return useMutation({
+    ...useStorageRefresh(),
     mutationFn: ({
       bucket,
       key,
@@ -160,15 +170,12 @@ export function useMoveObject() {
       destinationBucket: string;
       destinationKey?: string;
     }) => api.storage.moveObject(bucket, key, destinationBucket, destinationKey),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-    },
   });
 }
 
 export function useUpdateObjectMetadata() {
-  const queryClient = useQueryClient();
   return useMutation({
+    ...useStorageRefresh(),
     mutationFn: ({
       bucket,
       key,
@@ -178,9 +185,24 @@ export function useUpdateObjectMetadata() {
       key: string;
       metadata: R2MetadataUpdate;
     }) => api.storage.updateObjectMetadata(bucket, key, metadata),
-    onSuccess: () => {
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-    },
+  });
+}
+
+/** Set or clear a file's note (a hook, as every other storage write). */
+export function useSetObjectComment() {
+  return useMutation({
+    ...useStorageRefresh(),
+    mutationFn: ({
+      bucket,
+      key,
+      comment,
+      expectedComment,
+    }: {
+      bucket: string;
+      key: string;
+      comment: string | null;
+      expectedComment: string | null;
+    }) => api.storage.setComment(bucket, key, comment, expectedComment),
   });
 }
 

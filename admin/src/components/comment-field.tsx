@@ -1,5 +1,5 @@
 import { COMMENT_MAX_LENGTH } from '@bifrost/shared';
-import { MessageSquareText } from 'lucide-react';
+import { MessageSquareText, MessageSquareWarning } from 'lucide-react';
 import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -68,6 +68,24 @@ export function CommentTextarea({
         {length}/{COMMENT_MAX_LENGTH}
       </span>
     </div>
+  );
+}
+
+/** The mark of a listed file whose note could not be read: not the same as no note. */
+export function CommentUnreadableIndicator(): React.ReactElement {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          className="inline-flex text-amber-600"
+          aria-label="The note could not be read"
+          data-testid="comment-unreadable-indicator"
+        >
+          <MessageSquareWarning className="size-3.5" />
+        </span>
+      </TooltipTrigger>
+      <TooltipContent side="top">The note of this file could not be read just now.</TooltipContent>
+    </Tooltip>
   );
 }
 

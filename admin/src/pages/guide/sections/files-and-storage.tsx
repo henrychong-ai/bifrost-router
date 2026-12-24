@@ -74,6 +74,14 @@ export function FilesAndStorageSection() {
         card is sent: both buttons are shown disabled, with that reason under them. While the
         dashboard is still checking the route's file, the buttons wait a moment.
       </p>
+      <p>
+        <strong>If a file changes while you work on it,</strong> Replace, Save Metadata, and Delete
+        do nothing and say so. The file's dialog then shows the current version and keeps what you
+        typed or chose: check it and try again. Replacing a file keeps its cache and download
+        settings. A note that somebody changed meanwhile is not replaced either: you see it beside
+        yours. If a rename or move did not finish, its message says what is where and stays until
+        you close it: do what it says before you try again.
+      </p>
       <Tip>
         Files in public buckets are served from a CDN — after replacing one, the auto-purge handles
         freshness. If a colleague still sees the old version, it is almost always their browser

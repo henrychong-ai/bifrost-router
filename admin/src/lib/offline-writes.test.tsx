@@ -63,6 +63,10 @@ const writes: Record<string, [() => unknown, unknown]> = {
     storage.useUpdateObjectMetadata,
     { bucket: 'files', key: 'a', metadata: { contentType: 'text/plain' } },
   ],
+  useSetObjectComment: [
+    storage.useSetObjectComment,
+    { bucket: 'files', key: 'a', comment: 'note', expectedComment: null },
+  ],
   usePurgeCache: [storage.usePurgeCache, { bucket: 'files', key: 'a' }],
   useCreateRoute: [routes.useCreateRoute, { data: route, domain }],
   useUpdateRoute: [routes.useUpdateRoute, { path: '/a', data: { target: 'x' }, domain }],
@@ -146,7 +150,9 @@ describe('a write asked for offline', () => {
 describe('the API client offline', () => {
   it('refuses the writes that use no hook, and still sends reads', async () => {
     setOnline(false);
-    await expect(storageApi.setComment('files', 'a.png', 'note')).rejects.toThrow(OFFLINE_TEXT);
+    await expect(storageApi.setComment('files', 'a.png', 'note', null)).rejects.toThrow(
+      OFFLINE_TEXT,
+    );
     await expect(storageApi.purgeCache('files', 'a.png')).rejects.toThrow(OFFLINE_TEXT);
     expect(request).not.toHaveBeenCalled();
     await routesApi.list('example.com').catch(() => {});

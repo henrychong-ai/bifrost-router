@@ -218,12 +218,46 @@ async function fetchApi<T>(
 export { objectKeySegments, pathSegments };
 
 /**
+ * A stored object as the listing and the details describe it. Declared whole:
+ * Zod drops a field that is not, and the dashboard would never see it.
+ */
+const R2ObjectInfoSchema = z.object({
+  key: z.string(),
+  size: z.number(),
+  etag: z.string(),
+  // Absent from an older Worker
+  version: z.string().optional(),
+  uploaded: z.string(),
+  httpMetadata: z
+    .object({
+      contentType: z.string().optional(),
+      cacheControl: z.string().optional(),
+      contentDisposition: z.string().optional(),
+      contentLanguage: z.string().optional(),
+      contentEncoding: z.string().optional(),
+    })
+    .optional(),
+  customMetadata: z.record(z.string(), z.string()).optional(),
+  comment: z.string().optional(),
+  commentUpdatedBy: z.string().nullable().optional(),
+  commentUpdatedAt: z.number().optional(),
+  // The note could not be read, which is not "none"
+  commentUnreadable: z.literal(true).optional(),
+  // Of an upload, rename or move: what went wrong with the note
+  noteWarning: z.string().optional(),
+});
+
+/** What a write stored: its key for certain, and what else the answer says. */
+const StoredObjectSchema = R2ObjectInfoSchema.partial().required({ key: true });
+export type StoredObject = z.infer<typeof StoredObjectSchema>;
+
+/**
  * The upload's 2xx answer, read as untrusted data (v1.49.0): only the stored
  * object's key is used. `success` must be `true`, and `data.key` a string.
  */
 const UploadAnswerSchema = z.object({
   success: z.literal(true),
-  data: z.object({ key: z.string() }),
+  data: StoredObjectSchema,
 });
 
 /** The media address's 2xx answer (v1.49.0), read as untrusted data: only `url` is used. */
@@ -827,23 +861,7 @@ export const metadataApi = {
 // Storage API Types
 // =============================================================================
 
-export interface R2ObjectInfo {
-  key: string;
-  size: number;
-  etag: string;
-  uploaded: string;
-  httpMetadata?: {
-    contentType?: string;
-    cacheControl?: string;
-    contentDisposition?: string;
-    contentLanguage?: string;
-    contentEncoding?: string;
-  };
-  customMetadata?: Record<string, string>;
-  comment?: string;
-  commentUpdatedBy?: string | null;
-  commentUpdatedAt?: number;
-}
+export type R2ObjectInfo = z.infer<typeof R2ObjectInfoSchema>;
 
 export interface R2ListResponse {
   objects: R2ObjectInfo[];
@@ -877,6 +895,8 @@ export interface R2MetadataUpdate {
   contentType?: string;
   cacheControl?: string;
   contentDisposition?: string;
+  /** The version the update is for */
+  expectedVersion?: string | undefined;
 }
 
 export interface R2BucketInfo {
@@ -926,27 +946,7 @@ export const storageApi = {
       z.object({
         success: z.boolean(),
         data: z.object({
-          objects: z.array(
-            z.object({
-              key: z.string(),
-              size: z.number(),
-              etag: z.string(),
-              uploaded: z.string(),
-              httpMetadata: z
-                .object({
-                  contentType: z.string().optional(),
-                  cacheControl: z.string().optional(),
-                  contentDisposition: z.string().optional(),
-                  contentLanguage: z.string().optional(),
-                  contentEncoding: z.string().optional(),
-                })
-                .optional(),
-              customMetadata: z.record(z.string(), z.string()).optional(),
-              comment: z.string().optional(),
-              commentUpdatedBy: z.string().nullable().optional(),
-              commentUpdatedAt: z.number().optional(),
-            }),
-          ),
+          objects: z.array(R2ObjectInfoSchema),
           truncated: z.boolean(),
           cursor: z.string().optional(),
           delimitedPrefixes: z.array(z.string()),
@@ -979,26 +979,8 @@ export const storageApi = {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/meta/${objectKeySegments(key)}`,
       z.object({
-        success: z.boolean(),
-        data: z.object({
-          key: z.string(),
-          size: z.number(),
-          etag: z.string(),
-          uploaded: z.string(),
-          httpMetadata: z
-            .object({
-              contentType: z.string().optional(),
-              cacheControl: z.string().optional(),
-              contentDisposition: z.string().optional(),
-              contentLanguage: z.string().optional(),
-              contentEncoding: z.string().optional(),
-            })
-            .optional(),
-          customMetadata: z.record(z.string(), z.string()).optional(),
-          comment: z.string().optional(),
-          commentUpdatedBy: z.string().nullable().optional(),
-          commentUpdatedAt: z.number().optional(),
-        }),
+        success: z.literal(true),
+        data: R2ObjectInfoSchema,
       }),
       signal ? { signal } : {},
     );
@@ -1085,8 +1067,12 @@ export const storageApi = {
     bucket: string,
     file: File,
     key: string,
-    options?: { overwrite?: boolean; signal?: AbortSignal | undefined },
-  ): Promise<{ key: string }> {
+    options?: {
+      overwrite?: boolean;
+      expectedVersion?: string | undefined;
+      signal?: AbortSignal | undefined;
+    },
+  ): Promise<StoredObject> {
     const url = new URL(`/api/storage/${encodeURIComponent(bucket)}/upload`, API_BASE);
 
     const formData = new FormData();
@@ -1094,6 +1080,10 @@ export const storageApi = {
     formData.append('key', key);
     if (options?.overwrite) {
       formData.append('overwrite', 'true');
+    }
+    // The version this upload replaces: another one there is refused
+    if (options?.expectedVersion !== undefined) {
+      formData.append('expectedVersion', options.expectedVersion);
     }
 
     const response = await apiFetch(url, {
@@ -1117,19 +1107,19 @@ export const storageApi = {
     }
     const parsed = UploadAnswerSchema.safeParse(data);
     if (!parsed.success) throw new MalformedAnswerError();
-    return { key: parsed.data.data.key };
+    return parsed.data.data;
   },
 
   /**
-   * Delete an object from a bucket
+   * Delete an object from a bucket; with `expectedVersion` only that version of
+   * it
    */
-  async deleteObject(bucket: string, key: string): Promise<void> {
+  async deleteObject(bucket: string, key: string, expectedVersion?: string): Promise<void> {
+    const query = buildQueryString({ expectedVersion });
     await fetchApi(
-      `/api/storage/${encodeURIComponent(bucket)}/objects/${objectKeySegments(key)}`,
+      `/api/storage/${encodeURIComponent(bucket)}/objects/${objectKeySegments(key)}${query}`,
       z.object({
-        success: z.boolean(),
-        message: z.string().optional(),
-        error: z.string().optional(),
+        success: z.literal(true),
       }),
       { method: 'DELETE' },
     );
@@ -1138,27 +1128,19 @@ export const storageApi = {
   /**
    * Rename/move an object within a bucket
    */
-  async renameObject(bucket: string, oldKey: string, newKey: string): Promise<R2ObjectInfo> {
+  async renameObject(bucket: string, oldKey: string, newKey: string): Promise<StoredObject> {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/rename`,
       z.object({
-        success: z.boolean(),
-        data: z
-          .object({
-            key: z.string(),
-            size: z.number().optional(),
-            etag: z.string().optional(),
-            uploaded: z.string().optional(),
-          })
-          .optional(),
-        error: z.string().optional(),
+        success: z.literal(true),
+        data: StoredObjectSchema,
       }),
       {
         method: 'POST',
         body: JSON.stringify({ oldKey, newKey }),
       },
     );
-    return response.data as R2ObjectInfo;
+    return response.data;
   },
 
   /**
@@ -1169,27 +1151,19 @@ export const storageApi = {
     key: string,
     destinationBucket: string,
     destinationKey?: string,
-  ): Promise<R2ObjectInfo> {
+  ): Promise<StoredObject> {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/move`,
       z.object({
-        success: z.boolean(),
-        data: z
-          .object({
-            key: z.string(),
-            size: z.number().optional(),
-            etag: z.string().optional(),
-            uploaded: z.string().optional(),
-          })
-          .optional(),
-        error: z.string().optional(),
+        success: z.literal(true),
+        data: StoredObjectSchema,
       }),
       {
         method: 'POST',
         body: JSON.stringify({ key, destinationBucket, destinationKey }),
       },
     );
-    return response.data as R2ObjectInfo;
+    return response.data;
   },
 
   /**
@@ -1199,36 +1173,31 @@ export const storageApi = {
     bucket: string,
     key: string,
     metadata: R2MetadataUpdate,
-  ): Promise<R2ObjectInfo> {
+  ): Promise<StoredObject> {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/metadata/${objectKeySegments(key)}`,
       z.object({
-        success: z.boolean(),
-        data: z
-          .object({
-            key: z.string(),
-            size: z.number().optional(),
-            etag: z.string().optional(),
-            uploaded: z.string().optional(),
-          })
-          .optional(),
-        error: z.string().optional(),
+        success: z.literal(true),
+        data: StoredObjectSchema,
       }),
       {
         method: 'PUT',
         body: JSON.stringify(metadata),
       },
     );
-    return response.data as R2ObjectInfo;
+    return response.data;
   },
 
   /**
    * Set or clear an object's free-text comment / note. Pass null (or '') to clear.
+   * `expectedComment` is the note the person saw, null for none: another one
+   * there is not replaced.
    */
   async setComment(
     bucket: string,
     key: string,
     comment: string | null,
+    expectedComment: string | null,
   ): Promise<{
     bucket: string;
     key: string;
@@ -1239,30 +1208,21 @@ export const storageApi = {
     const response = await fetchApi(
       `/api/storage/${encodeURIComponent(bucket)}/comment/${objectKeySegments(key)}`,
       z.object({
-        success: z.boolean(),
-        data: z
-          .object({
-            bucket: z.string(),
-            key: z.string(),
-            comment: z.string().nullable(),
-            commentUpdatedBy: z.string().nullable(),
-            commentUpdatedAt: z.number().nullable(),
-          })
-          .optional(),
-        error: z.string().optional(),
+        success: z.literal(true),
+        data: z.object({
+          bucket: z.string(),
+          key: z.string(),
+          comment: z.string().nullable(),
+          commentUpdatedBy: z.string().nullable(),
+          commentUpdatedAt: z.number().nullable(),
+        }),
       }),
       {
         method: 'PUT',
-        body: JSON.stringify({ comment }),
+        body: JSON.stringify({ comment, expectedComment }),
       },
     );
-    return response.data as {
-      bucket: string;
-      key: string;
-      comment: string | null;
-      commentUpdatedBy: string | null;
-      commentUpdatedAt: number | null;
-    };
+    return response.data;
   },
 
   /**

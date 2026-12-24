@@ -53,6 +53,7 @@ vi.mock('@/hooks', () => ({
   usePurgeCache: mutation,
   useRenameObject: mutation,
   useRoutesByTarget: () => ({ data: state.routes, isLoading: false }),
+  useSetObjectComment: mutation,
   useUpdateObjectMetadata: mutation,
   useUploadObject: mutation,
 }));

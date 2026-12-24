@@ -77,7 +77,7 @@ describe('object keys in dashboard URLs', () => {
       'comment',
       '/api/storage/files/comment/',
       { success: true, data: {} },
-      key => storageApi.setComment('files', key, 'note'),
+      key => storageApi.setComment('files', key, 'note', null),
     ],
     [
       'purge-cache',
@@ -119,7 +119,7 @@ describe('object keys the dashboard cannot send exactly', () => {
       'metadata',
       (key: string) => storageApi.updateObjectMetadata('files', key, { contentType: 'text/plain' }),
     ],
-    ['comment', (key: string) => storageApi.setComment('files', key, 'note')],
+    ['comment', (key: string) => storageApi.setComment('files', key, 'note', null)],
     ['purge-cache', (key: string) => storageApi.purgeCache('files', key)],
     ['feedback attachment', (key: string) => feedbackApi.attachment('f-1', key)],
   ])(

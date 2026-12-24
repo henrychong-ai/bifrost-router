@@ -66,6 +66,7 @@ export {
   usePurgeCache,
   useRenameObject,
   useRoutesByTarget,
+  useSetObjectComment,
   useStorageBuckets,
   useStorageObjects,
   useUpdateObjectMetadata,

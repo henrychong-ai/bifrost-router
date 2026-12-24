@@ -535,6 +535,51 @@ describe('computeNavTargets', () => {
 // =============================================================================
 
 describe('parseDetails (rename)', () => {
+  it.each([
+    ['source-present', ' (copied; the original was not deleted)'],
+    ['source-changed', ' (copied; the original was not deleted and changed)'],
+    ['copy-changed', ' (copied; the original was kept, because the copy was changed or deleted)'],
+    ['copy-unconfirmed', ' (the original was kept; the copy may be missing)'],
+    ['unconfirmed', ' (copied; the original may not have been deleted)'],
+    ['a state of a later version', ' (copied; the original may not have been deleted)'],
+  ])('a rename and a move left %s say that the original stayed', (incomplete, note) => {
+    expect(
+      parseDetails(JSON.stringify({ bucket: 'files', oldKey: 'a', newKey: 'b', incomplete })),
+    ).toBe(`a -> b${note}`);
+    expect(
+      parseDetails(
+        JSON.stringify({
+          sourceBucket: 'files',
+          destinationBucket: 'assets',
+          key: 'a',
+          incomplete,
+        }),
+      ),
+    ).toBe(`files/a → assets/a${note}`);
+  });
+
+  it('a delete of such an original names the entry of its rename or move', () => {
+    const event = { r2Action: 'DeleteObject', bucket: 'files', key: 'a' };
+    expect(parseDetails(JSON.stringify({ ...event, incompleteMoveAuditId: 7 }))).toBe(
+      'DeleteObject: files/a (original of the unfinished rename or move in record #7)',
+    );
+    expect(parseDetails(JSON.stringify({ ...event, incompleteMoveAuditId: '<b>' }))).toBe(
+      'DeleteObject: files/a',
+    );
+  });
+
+  it('a write without a known outcome says so, and an event names it', () => {
+    const write = { bucket: 'files', key: 'a', size: 2, unconfirmed: true };
+    expect(parseDetails(JSON.stringify(write))).toBe('files/a (outcome not known)');
+    expect(parseDetails(JSON.stringify({ ...write, replaced: { size: 1 } }))).toBe(
+      'files/a (1 → 2 bytes) (outcome not known)',
+    );
+    const event = { r2Action: 'PutObject', bucket: 'files', key: 'a' };
+    expect(parseDetails(JSON.stringify({ ...event, unconfirmedAuditId: 7 }))).toBe(
+      'PutObject: files/a (perhaps the unconfirmed write in record #7)',
+    );
+  });
+
   it('formats r2_rename {bucket, oldKey, newKey} as "old -> new"', () => {
     expect(
       parseDetails(JSON.stringify({ bucket: 'files', oldKey: 'a.pdf', newKey: 'b.pdf' })),

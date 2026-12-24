@@ -15,6 +15,7 @@ import { previewImageBuckets } from '@bifrost/shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { toast } from 'sonner';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError,
@@ -956,6 +957,21 @@ describe('PreviewImageMaker', () => {
     await clickUpload();
     await untilShown(() => onCreated.mock.calls.length > 0);
     expect(onCreated).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes on a warning about the note of the stored image', async () => {
+    const warning = vi.spyOn(toast, 'warning').mockReturnValue(1);
+    const noteWarning = 'The file was stored. It may show the note of an earlier file: check it.';
+    mocks.upload.mockImplementationOnce(async (_bucket, _file, key) => ({ key, noteWarning }));
+    const onCreated = await render();
+    await click('Create image from file');
+    await clickUpload();
+    await untilShown(() => onCreated.mock.calls.length > 0);
+    expect(warning).toHaveBeenCalledExactlyOnceWith(
+      noteWarning,
+      expect.objectContaining({ duration: Number.POSITIVE_INFINITY }),
+    );
+    warning.mockRestore();
   });
 
   // the answer must name the key asked for; another key, or a

@@ -29,10 +29,24 @@ describe('storageApi.uploadObject', () => {
     vi.unstubAllGlobals();
   });
 
+  it('names the version it replaces, and only when there is one', async () => {
+    const sent = answer(JSON.stringify({ success: true, data: { key: 'a.jpg' } }));
+    const form = () => sent.mock.lastCall?.[1]?.body as FormData;
+    await storageApi.uploadObject('assets', file(), 'a.jpg', {
+      overwrite: true,
+      expectedVersion: 'v1',
+    });
+    expect([form().get('overwrite'), form().get('expectedVersion')]).toEqual(['true', 'v1']);
+    await storageApi.uploadObject('assets', file(), 'a.jpg');
+    expect([form().has('overwrite'), form().has('expectedVersion')]).toEqual([false, false]);
+  });
+
   it('a well-formed answer gives the stored key', async () => {
     answer(JSON.stringify({ success: true, data: { key: 'previews/a.jpg', size: 3 } }));
+    // And what else it says of the stored object
     await expect(storageApi.uploadObject('assets', file(), 'previews/a.jpg')).resolves.toEqual({
       key: 'previews/a.jpg',
+      size: 3,
     });
   });
 

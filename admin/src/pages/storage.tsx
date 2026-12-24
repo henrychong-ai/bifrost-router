@@ -4,7 +4,6 @@ import {
   hasHiddenKeyCharacter,
   normalizeR2Key,
 } from '@bifrost/shared';
-import { useQueryClient } from '@tanstack/react-query';
 import {
   ArrowRightLeft,
   ArrowUpRight,
@@ -28,7 +27,11 @@ import {
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { toast } from 'sonner';
-import { CommentIndicator, CommentTextarea } from '@/components/comment-field';
+import {
+  CommentIndicator,
+  CommentTextarea,
+  CommentUnreadableIndicator,
+} from '@/components/comment-field';
 import { PaginationControls } from '@/components/pagination-controls';
 import { ReadFailure } from '@/components/read-failure';
 import {
@@ -79,18 +82,19 @@ import {
 } from '@/components/ui/table';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import {
-  storageKeys,
   useDeleteObject,
   useMoveObject,
   usePurgeCache,
   useRenameObject,
   useRoutesByTarget,
+  useSetObjectComment,
   useStorageBuckets,
   useStorageObjects,
   useUpdateObjectMetadata,
   useUploadObject,
 } from '@/hooks';
 import { useReadError } from '@/hooks/use-read-error';
+import { SHOWN_OBJECT_NOTICE, useShownObject } from '@/hooks/use-shown-object';
 import { UPLOAD_ANSWER_UNREADABLE } from '@/hooks/use-storage';
 import type {
   PurgeCacheResult,
@@ -99,9 +103,17 @@ import type {
   StorageListParams,
 } from '@/lib/api-client';
 import { storageApi } from '@/lib/api-client';
-import { MalformedAnswerError } from '@/lib/api-error';
+import { ApiError, MalformedAnswerError } from '@/lib/api-error';
 import { getPersistedPageSize, getR2ObjectUrl, persistPageSize } from '@/lib/constants';
+import { STAYS, showNoteWarning } from '@/lib/note-warning';
 import { purgeCacheMessages } from '@/lib/purge-cache-messages';
+import {
+  isMoveIncompleteError,
+  isNoteChangedError,
+  isObjectChangedError,
+  storageFailureText,
+  storageWriteMayHaveLanded,
+} from '@/lib/storage-write-outcome';
 import { isUnanswered, OFFLINE_READ, waitingText } from '@/lib/unanswered';
 import { copyToClipboard } from '@/lib/utils';
 
@@ -163,6 +175,37 @@ const newKeyError = (raw: string, normalized: string): string | null => {
   return normalized ? validateObjectKey(normalized) : 'Key is empty after normalization';
 };
 
+/**
+ * The file just chosen in `input`, or null: none, or one over the limit, which
+ * also empties the field, so an earlier choice is never sent under the name of a
+ * refused one.
+ */
+function chosenFile(input: HTMLInputElement): globalThis.File | null {
+  const selected = input.files?.[0];
+  if (!selected) return null;
+  if (selected.size <= MAX_UPLOAD_SIZE) return selected;
+  toast.error('File exceeds 100MB limit');
+  input.value = '';
+  return null;
+}
+
+/** The toast of a failed rename or move: one that did not finish says what is where. */
+const showMoveFailure = (action: string, error: unknown) =>
+  toast.error(storageFailureText(action, error), isMoveIncompleteError(error) ? STAYS : undefined);
+
+/** The toast of a failed upload or Replace. */
+const uploadFailureText = (action: string, error: unknown): string =>
+  error instanceof MalformedAnswerError
+    ? UPLOAD_ANSWER_UNREADABLE
+    : storageFailureText(action, error);
+
+/** The three settings of a file as the edit form shows them: a missing one is blank. */
+const shownSettings = ({ httpMetadata }: R2ObjectInfo) => ({
+  contentType: httpMetadata?.contentType ?? '',
+  cacheControl: httpMetadata?.cacheControl ?? '',
+  contentDisposition: httpMetadata?.contentDisposition ?? '',
+});
+
 function showPurgeCacheToast(result: PurgeCacheResult) {
   for (const message of purgeCacheMessages(result)) toast[message.kind](message.text);
 }
@@ -206,13 +249,9 @@ function UploadDialog({
           : null;
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files?.[0];
-    if (!selected) return;
-    if (selected.size > MAX_UPLOAD_SIZE) {
-      toast.error('File exceeds 100MB limit');
-      return;
-    }
+    const selected = chosenFile(e.target);
     setFile(selected);
+    if (!selected) return;
     if (!key || hasHiddenKeyCharacter(key)) {
       // Clean the OS filename (caps + spaces) at the source. One with a hidden
       // character goes in as it is, so that the field refuses it
@@ -226,27 +265,23 @@ function UploadDialog({
     if (!file || !key) return;
 
     try {
-      await upload.mutateAsync({
+      const stored = await upload.mutateAsync({
         bucket,
         file,
         key: normalizedKey,
         options: { overwrite },
       });
       toast.success(`Uploaded ${getBasename(normalizedKey)}`);
+      showNoteWarning(stored);
       onOpenChange(false);
     } catch (err) {
-      if (err instanceof MalformedAnswerError) {
-        toast.error(UPLOAD_ANSWER_UNREADABLE);
-        return;
-      }
-      const status =
-        err instanceof Error && 'status' in err ? (err as { status: number }).status : 0;
+      const status = err instanceof ApiError ? err.status : 0;
       if (status === 413) {
         toast.error('File too large for upload');
       } else if (status === 400) {
         toast.error(`Validation error: ${err instanceof Error ? err.message : 'Unknown error'}`);
       } else {
-        toast.error(`Upload failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+        toast.error(uploadFailureText('Upload', err));
       }
     }
   };
@@ -420,24 +455,34 @@ function StorageEditDialog({
   allowedBuckets: string[];
 }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
   const rename = useRenameObject();
   const updateMeta = useUpdateObjectMetadata();
   const upload = useUploadObject();
+  const setNote = useSetObjectComment();
   const purgeCacheMutation = usePurgeCache();
+  // The version on show, which every write below names
+  const { shown, notice, checking, blocked, recheck, showStored } = useShownObject(bucket, object);
 
   // File preview
   const fileUrl = getR2ObjectUrl(bucket, object.key);
-  const objectContentType = object.httpMetadata?.contentType;
+  const objectContentType = shown.httpMetadata?.contentType;
   const isImage = objectContentType?.startsWith('image/');
   const isPdf = objectContentType === 'application/pdf';
 
-  // Rename state
   // Rename state. The dashboard renames to the NORMALIZED key (v1.27.0); the
   // live "Saved as" preview shows it. `keyChanged` compares the RAW field to the
   // current key so merely opening the dialog never auto-renames a mixed-case
   // object — only an actual edit does.
   const [newKey, setNewKey] = useState(object.key);
+  // One write of the version on show at a time: a second one would name a
+  // version, or a place, the first has just replaced
+  const writing = updateMeta.isPending || upload.isPending || rename.isPending || setNote.isPending;
+  const onHold = writing || blocked;
+  const holdReason = rename.isPending
+    ? 'Rename in progress'
+    : writing
+      ? 'Another change is being saved'
+      : 'What is stored now is not known';
   const normalizedNewKey = newKey ? normalizeR2Key(newKey) : '';
   const keyChanged = newKey !== object.key;
   // An unchanged name is no new one: an object may hold a hidden character already
@@ -446,13 +491,9 @@ function StorageEditDialog({
   // disabled instead of going silently dead — the dominant case is caps/spaces
   // that normalize back to the current key (a genuine no-op rename).
   const renameDisabled =
-    !keyChanged ||
-    !!keyError ||
-    !normalizedNewKey ||
-    normalizedNewKey === object.key ||
-    rename.isPending;
-  const renameDisabledReason = rename.isPending
-    ? 'Rename in progress'
+    !keyChanged || !!keyError || !normalizedNewKey || normalizedNewKey === object.key || onHold;
+  const renameDisabledReason = onHold
+    ? holdReason
     : !keyChanged
       ? 'Edit the name to rename'
       : keyError
@@ -463,17 +504,22 @@ function StorageEditDialog({
             ? 'Normalized name matches the current name'
             : null;
 
-  // Metadata state
-  const [contentType, setContentType] = useState(object.httpMetadata?.contentType || '');
-  const [cacheControl, setCacheControl] = useState(object.httpMetadata?.cacheControl || '');
-  const [contentDisposition, setContentDisposition] = useState(
-    object.httpMetadata?.contentDisposition || '',
-  );
+  // Metadata state. `savedSettings` are the values last shown or saved: a save
+  // sends only what differs from them
+  const [settings, setSettings] = useState(() => shownSettings(object));
+  const [savedSettings, setSavedSettings] = useState(settings);
+  const editSetting = (name: keyof typeof settings) => (e: React.ChangeEvent<HTMLInputElement>) =>
+    setSettings({ ...settings, [name]: e.target.value });
 
-  // Comment state
-  const [comment, setComment] = useState(object.comment || '');
-  const [commentSaving, setCommentSaving] = useState(false);
-  const commentChanged = comment !== (object.comment || '');
+  // Comment state. A note that could not be read is null: none is shown or
+  // edited, or a save would replace one nobody saw
+  const [savedComment, setSavedComment] = useState<string | null>(
+    object.commentUnreadable ? null : (object.comment ?? ''),
+  );
+  const [comment, setComment] = useState(savedComment ?? '');
+  const commentChanged = savedComment !== null && comment !== savedComment;
+  // Somebody changed the note since this form showed it
+  const [noteConflict, setNoteConflict] = useState(false);
 
   // Replace file state
   const [replaceFile, setReplaceFile] = useState<File | null>(null);
@@ -503,88 +549,177 @@ function StorageEditDialog({
       route => route.usage === 'preview-image' || route.previewImage === true,
     ) ?? false;
 
-  // Reset the fields when the object changes (another object, or this one
-  // refetched after a save), during render so no frame shows stale values.
-  const [fieldsObject, setFieldsObject] = useState(object);
-  if (object !== fieldsObject) {
-    setFieldsObject(object);
-    setNewKey(object.key);
-    setContentType(object.httpMetadata?.contentType || '');
-    setCacheControl(object.httpMetadata?.cacheControl || '');
-    setContentDisposition(object.httpMetadata?.contentDisposition || '');
-    setComment(object.comment || '');
-    setReplaceFile(null);
-  }
-
   const handleRename = async () => {
     // Skip when nothing changed, on error, or when the normalized target equals
     // the current key (renaming to itself).
     if (!keyChanged || keyError || !normalizedNewKey || normalizedNewKey === object.key) return;
     try {
-      await rename.mutateAsync({ bucket, oldKey: object.key, newKey: normalizedNewKey });
+      const stored = await rename.mutateAsync({
+        bucket,
+        oldKey: object.key,
+        newKey: normalizedNewKey,
+      });
       toast.success(`Renamed to ${getBasename(normalizedNewKey)}`);
+      showNoteWarning(stored);
       onOpenChange(false);
     } catch (err) {
-      toast.error(`Rename failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      showMoveFailure('Rename', err);
     }
   };
 
-  const handleMetadataSave = async () => {
-    const metadata: R2MetadataUpdate = {
-      contentType,
-      cacheControl,
-      contentDisposition,
-    };
+  /**
+   * Take the settings of the version now on show. A field takes its current
+   * value only while it still holds `untouched`, its value when the write was
+   * sent: the fields stay open meanwhile, and what was typed stays.
+   */
+  const takeSettings = (now: R2ObjectInfo, untouched: typeof settings) => {
+    const current = shownSettings(now);
+    setSettings(held => ({
+      contentType:
+        held.contentType === untouched.contentType ? current.contentType : held.contentType,
+      cacheControl:
+        held.cacheControl === untouched.cacheControl ? current.cacheControl : held.cacheControl,
+      contentDisposition:
+        held.contentDisposition === untouched.contentDisposition
+          ? current.contentDisposition
+          : held.contentDisposition,
+    }));
+    setSavedSettings(current);
+  };
 
+  /** Show what is stored now; what was typed or chosen stays. */
+  const showCurrent = async (reason: 'changed' | 'reread') => {
+    const now = await recheck(reason);
+    if (!now) return;
+    takeSettings(now, savedSettings);
+    // A note read before stays when this read of it failed
+    if (now.commentUnreadable) return;
+    const note = now.comment ?? '';
+    setComment(held => (held === (savedComment ?? '') ? note : held));
+    // Another note than the one shown so far: it is shown beside what was typed
+    // before a save can replace it
+    if (note !== (savedComment ?? '')) setNoteConflict(true);
+    setSavedComment(note);
+  };
+
+  /** After a failed Replace, Save Metadata or Save Comment: look at what is there now, if it may differ. */
+  const settleFailedWrite = async (error: unknown) => {
+    if (isObjectChangedError(error)) await showCurrent('changed');
+    else if (storageWriteMayHaveLanded(error)) await showCurrent('reread');
+  };
+
+  const handleMetadataSave = async () => {
+    // Only the fields that were edited: an emptied one is sent as '' and clears
+    // the setting
+    const metadata: R2MetadataUpdate = Object.fromEntries(
+      Object.entries(settings).filter(
+        ([name, value]) => value !== savedSettings[name as keyof typeof settings],
+      ),
+    );
+    if (Object.keys(metadata).length === 0) {
+      toast.success('No changes to save');
+      return;
+    }
+    const sent = settings;
     try {
-      await updateMeta.mutateAsync({ bucket, key: object.key, metadata });
+      const stored = await updateMeta.mutateAsync({
+        bucket,
+        key: object.key,
+        metadata: { ...metadata, expectedVersion: shown.version },
+      });
+      takeSettings(
+        showStored({ httpMetadata: { ...shown.httpMetadata, ...metadata }, ...stored }),
+        sent,
+      );
       toast.success('Metadata updated');
     } catch (err) {
-      toast.error(`Update failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(storageFailureText('Update', err));
+      await settleFailedWrite(err);
+    }
+  };
+
+  const [noteLoading, setNoteLoading] = useState(false);
+  /** Read a note that could not be read; nothing else on show changes. */
+  const rereadNote = async () => {
+    setNoteLoading(true);
+    try {
+      const now = await storageApi.getObjectMeta(bucket, object.key);
+      if (now.commentUnreadable) throw new Error('unreadable');
+      setComment(now.comment ?? '');
+      setSavedComment(now.comment ?? '');
+    } catch {
+      toast.error('The note could still not be read. Try again in a moment.');
+    } finally {
+      setNoteLoading(false);
+    }
+  };
+
+  /**
+   * After a save that was refused because the note had changed: show
+   * the current one beside what was typed, which stays. Unread, nothing changes,
+   * and the next save is refused again.
+   */
+  const showCurrentNote = async () => {
+    try {
+      const now = await storageApi.getObjectMeta(bucket, object.key);
+      if (now.commentUnreadable) return;
+      setSavedComment(now.comment ?? '');
+      setNoteConflict(true);
+    } catch {
+      // The toast has said that nothing was saved
     }
   };
 
   const handleCommentSave = async () => {
-    setCommentSaving(true);
     try {
-      await storageApi.setComment(bucket, object.key, comment.trim() || null);
-      void queryClient.invalidateQueries({ queryKey: storageKeys.all });
-      toast.success(comment.trim() ? 'Comment saved' : 'Comment cleared');
+      const saved = await setNote.mutateAsync({
+        bucket,
+        key: object.key,
+        comment: comment.trim() || null,
+        expectedComment: savedComment || null,
+      });
+      const note = saved.comment ?? '';
+      setComment(note);
+      setSavedComment(note);
+      setNoteConflict(false);
+      toast.success(note ? 'Comment saved' : 'Comment cleared');
     } catch (err) {
-      toast.error(`Comment save failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
-    } finally {
-      setCommentSaving(false);
+      toast.error(storageFailureText('Comment save', err));
+      if (isNoteChangedError(err)) await showCurrentNote();
+      else await settleFailedWrite(err);
     }
   };
 
   const handleReplace = async () => {
     if (!replaceFile) return;
+    // The browser sends a file whose type it does not know as
+    // application/octet-stream, which would replace the stored type.
+    // `File` alone is the icon here
+    const file =
+      replaceFile.type === '' && objectContentType
+        ? new globalThis.File([replaceFile], replaceFile.name, { type: objectContentType })
+        : replaceFile;
     try {
-      await upload.mutateAsync({
+      const stored = await upload.mutateAsync({
         bucket,
-        file: replaceFile,
+        file,
         key: object.key,
-        options: { overwrite: true },
+        options: { overwrite: true, expectedVersion: shown.version },
       });
+      takeSettings(showStored(stored), savedSettings);
       toast.success(`Replaced ${getBasename(object.key)}`);
-      setReplaceFile(null);
+      // Only the file that was sent: another may have been chosen meanwhile
+      setReplaceFile(held => (held === replaceFile ? null : held));
+      const chooser = replaceInputRef.current;
+      if (chooser?.files?.[0] === replaceFile) chooser.value = '';
     } catch (err) {
-      toast.error(
-        err instanceof MalformedAnswerError
-          ? UPLOAD_ANSWER_UNREADABLE
-          : `Replace failed: ${err instanceof Error ? err.message : 'Unknown error'}`,
-      );
+      toast.error(uploadFailureText('Replace', err));
+      await settleFailedWrite(err);
     }
   };
 
   const handleReplaceFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const selected = e.target.files?.[0];
-    if (!selected) return;
-    if (selected.size > MAX_UPLOAD_SIZE) {
-      toast.error('File exceeds 100MB limit');
-      return;
-    }
-    setReplaceFile(selected);
+    setReplaceFile(chosenFile(e.target));
   };
 
   const handlePurgeCache = async () => {
@@ -613,6 +748,26 @@ function StorageEditDialog({
           </DialogHeader>
 
           <div className="space-y-6">
+            {notice && (
+              <output
+                data-testid="shown-object-notice"
+                className="flex flex-wrap items-center gap-3 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 font-inter text-small text-amber-800"
+              >
+                <span className="flex-1">{SHOWN_OBJECT_NOTICE[notice]}</span>
+                {(notice === 'gone' || notice === 'unknown' || notice === 'unversioned') && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void showCurrent('reread')}
+                    disabled={checking || writing}
+                    className="font-inter"
+                  >
+                    {checking ? 'Checking...' : 'Check again'}
+                  </Button>
+                )}
+              </output>
+            )}
+
             {/* File Preview */}
             {isImage && fileUrl && (
               <div className="rounded-lg border border-charcoal-100 overflow-hidden bg-muted/30">
@@ -681,15 +836,21 @@ function StorageEditDialog({
                   <dt className="text-charcoal-500">Bucket</dt>
                   <dd className="font-mono text-charcoal-700">{bucket}</dd>
                   <dt className="text-charcoal-500">Size</dt>
-                  <dd className="text-charcoal-700">{formatByteSize(object.size)}</dd>
+                  <dd className="text-charcoal-700">{formatByteSize(shown.size)}</dd>
                   <dt className="text-charcoal-500">Content-Type</dt>
+                  <dd className="font-mono text-charcoal-700">{objectContentType || '-'}</dd>
+                  <dt className="text-charcoal-500">Cache-Control</dt>
                   <dd className="font-mono text-charcoal-700">
-                    {object.httpMetadata?.contentType || '-'}
+                    {shown.httpMetadata?.cacheControl || '-'}
+                  </dd>
+                  <dt className="text-charcoal-500">Content-Disposition</dt>
+                  <dd className="font-mono break-words text-charcoal-700">
+                    {shown.httpMetadata?.contentDisposition || '-'}
                   </dd>
                   <dt className="text-charcoal-500">Uploaded</dt>
-                  <dd className="text-charcoal-700">{formatDate(object.uploaded)}</dd>
+                  <dd className="text-charcoal-700">{formatDate(shown.uploaded)}</dd>
                   <dt className="text-charcoal-500">ETag</dt>
-                  <dd className="truncate font-mono text-charcoal-700">{object.etag}</dd>
+                  <dd className="truncate font-mono text-charcoal-700">{shown.etag}</dd>
                 </dl>
               </div>
             </div>
@@ -770,21 +931,51 @@ function StorageEditDialog({
                   <h4 className="font-inter text-small font-semibold text-charcoal-700">
                     Comment / Note
                   </h4>
-                  <CommentTextarea
-                    id="edit-comment"
-                    value={comment}
-                    onChange={setComment}
-                    disabled={commentSaving}
-                    label=""
-                  />
-                  <Button
-                    size="sm"
-                    onClick={() => void handleCommentSave()}
-                    disabled={!commentChanged || commentSaving}
-                    className="bg-blue-950 font-inter hover:bg-blue-900"
-                  >
-                    {commentSaving ? 'Saving...' : 'Save Comment'}
-                  </Button>
+                  {savedComment === null ? (
+                    <div className="flex flex-wrap items-center gap-3 font-inter text-tiny text-amber-700">
+                      <output data-testid="note-unreadable">
+                        The note of this file could not be read, so it cannot be edited now. That
+                        does not mean there is none.
+                      </output>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void rereadNote()}
+                        disabled={noteLoading}
+                        className="font-inter"
+                      >
+                        {noteLoading ? 'Reading...' : 'Try again'}
+                      </Button>
+                    </div>
+                  ) : (
+                    <>
+                      <CommentTextarea
+                        id="edit-comment"
+                        value={comment}
+                        onChange={setComment}
+                        disabled={setNote.isPending}
+                        label=""
+                      />
+                      {noteConflict && commentChanged && (
+                        <output
+                          data-testid="note-conflict"
+                          className="block font-inter text-tiny whitespace-pre-wrap text-amber-700"
+                        >
+                          {savedComment === ''
+                            ? 'This note was removed meanwhile. Save again to store yours.'
+                            : `This note was changed meanwhile. It now says: “${savedComment}”. Save again to replace it with yours.`}
+                        </output>
+                      )}
+                      <Button
+                        size="sm"
+                        onClick={() => void handleCommentSave()}
+                        disabled={!commentChanged || writing || checking}
+                        className="bg-blue-950 font-inter hover:bg-blue-900"
+                      >
+                        {setNote.isPending ? 'Saving...' : 'Save Comment'}
+                      </Button>
+                    </>
+                  )}
                 </div>
 
                 <div className="border-t border-charcoal-100" />
@@ -824,7 +1015,7 @@ function StorageEditDialog({
                     size="sm"
                     variant="outline"
                     onClick={() => void handleReplace()}
-                    disabled={!replaceFile || upload.isPending}
+                    disabled={!replaceFile || writing || blocked}
                     className="font-inter"
                   >
                     <RefreshCw className="mr-2 h-3.5 w-3.5" />
@@ -903,6 +1094,7 @@ function StorageEditDialog({
                         size="sm"
                         variant="outline"
                         onClick={() => setMoveOpen(true)}
+                        disabled={onHold}
                         className="font-inter"
                       >
                         <ArrowRightLeft className="mr-2 h-3.5 w-3.5" />
@@ -928,8 +1120,8 @@ function StorageEditDialog({
                     </Label>
                     <Input
                       id="edit-content-type"
-                      value={contentType}
-                      onChange={e => setContentType(e.target.value)}
+                      value={settings.contentType}
+                      onChange={editSetting('contentType')}
                       placeholder="application/pdf"
                       className="font-mono"
                     />
@@ -943,8 +1135,8 @@ function StorageEditDialog({
                     </Label>
                     <Input
                       id="edit-cache-control"
-                      value={cacheControl}
-                      onChange={e => setCacheControl(e.target.value)}
+                      value={settings.cacheControl}
+                      onChange={editSetting('cacheControl')}
                       placeholder="max-age=3600"
                       className="font-mono"
                     />
@@ -958,8 +1150,8 @@ function StorageEditDialog({
                     </Label>
                     <Input
                       id="edit-content-disposition"
-                      value={contentDisposition}
-                      onChange={e => setContentDisposition(e.target.value)}
+                      value={settings.contentDisposition}
+                      onChange={editSetting('contentDisposition')}
                       placeholder="attachment; filename=file.pdf"
                       className="font-mono"
                     />
@@ -967,7 +1159,7 @@ function StorageEditDialog({
                   <Button
                     size="sm"
                     onClick={() => void handleMetadataSave()}
-                    disabled={updateMeta.isPending}
+                    disabled={writing || blocked}
                     className="bg-blue-950 font-inter hover:bg-blue-900"
                   >
                     {updateMeta.isPending ? 'Saving...' : 'Save Metadata'}
@@ -1023,16 +1215,17 @@ function MoveDialog({
     if (!destinationBucket) return;
 
     try {
-      await move.mutateAsync({
+      const stored = await move.mutateAsync({
         bucket,
         key: objectKey,
         destinationBucket,
         destinationKey: destinationKey !== objectKey ? destinationKey : undefined,
       });
       toast.success(`Moved to ${destinationBucket}`);
+      showNoteWarning(stored);
       onOpenChange(false);
     } catch (err) {
-      toast.error(`Move failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      showMoveFailure('Move', err);
     }
   };
 
@@ -1266,6 +1459,8 @@ export function StoragePage() {
       try {
         const obj = await storageApi.getObjectMeta(selectedBucket, openKey);
         if (cancelled) return;
+        // An answer about another file opens nothing
+        if (obj.key !== openKey) throw new Error('another file');
         setEditTarget({ bucket: selectedBucket, object: obj });
         setSearchParams({}, { replace: true });
       } catch {
@@ -1304,18 +1499,20 @@ export function StoragePage() {
     }
   };
 
+  // The question closes itself on either button, so no answer has to close it
   const handleDelete = async () => {
-    if (!deleteTarget) return;
+    const version = deleteTarget?.object.version;
+    if (!deleteTarget || version === undefined) return;
     try {
       await deleteObject.mutateAsync({
         bucket: deleteTarget.bucket,
         key: deleteTarget.object.key,
+        // The version the row showed
+        expectedVersion: version,
       });
       toast.success(`Deleted ${getBasename(deleteTarget.object.key)}`);
-      // Another file's dialog may have been opened while this one was deleted
-      setDeleteTarget(shown => (shown === deleteTarget ? null : shown));
     } catch (err) {
-      toast.error(`Delete failed: ${err instanceof Error ? err.message : 'Unknown error'}`);
+      toast.error(storageFailureText('Delete', err));
     }
   };
 
@@ -1553,6 +1750,7 @@ export function StoragePage() {
                       <span className="flex items-center gap-2">
                         <File className="h-4 w-4 text-charcoal-400" />
                         {getBasename(obj.key)}
+                        {obj.commentUnreadable && <CommentUnreadableIndicator />}
                         {obj.comment && (
                           <CommentIndicator
                             comment={obj.comment}
@@ -1705,6 +1903,7 @@ export function StoragePage() {
       </Card>
 
       {/* Upload Dialog */}
+      {/* Mounted only while open, so each opening starts empty */}
       {uploadTarget && (
         <UploadDialog
           onOpenChange={() => setUploadTarget(shown => (shown === uploadTarget ? null : shown))}
@@ -1716,6 +1915,8 @@ export function StoragePage() {
       {/* Storage Edit Dialog */}
       {editTarget && (
         <StorageEditDialog
+          // The fields are those of one file
+          key={`${editTarget.bucket}/${editTarget.object.key}`}
           open={!!editTarget}
           onOpenChange={() => setEditTarget(shown => (shown === editTarget ? null : shown))}
           bucket={editTarget.bucket}
@@ -1738,6 +1939,11 @@ export function StoragePage() {
               <code className="font-mono text-blue-600">{deleteTarget?.bucket}</code>? This action
               cannot be undone.
             </AlertDialogDescription>
+            {deleteTarget && deleteTarget.object.version === undefined && (
+              <p data-testid="delete-unversioned" className="font-inter text-small text-amber-700">
+                {SHOWN_OBJECT_NOTICE.unversioned}
+              </p>
+            )}
           </AlertDialogHeader>
           {deleteTarget && (
             <DeletedFileRoutes bucket={deleteTarget.bucket} objectKey={deleteTarget.object.key} />
@@ -1746,7 +1952,7 @@ export function StoragePage() {
             <AlertDialogCancel className="font-inter">Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={() => void handleDelete()}
-              disabled={deleteObject.isPending}
+              disabled={deleteObject.isPending || deleteTarget?.object.version === undefined}
               className="bg-destructive font-inter text-white hover:bg-destructive/90"
             >
               {deleteObject.isPending ? 'Deleting...' : 'Delete'}

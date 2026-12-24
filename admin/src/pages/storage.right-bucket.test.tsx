@@ -21,7 +21,7 @@ const state = vi.hoisted(() => ({
   /** Whether `assets` is a read-only bucket. */
   assetsAccess: 'read-write' as 'read-write' | 'read-only',
   list: vi.fn<(bucket: string, params?: StorageListParams) => Promise<R2ListResponse>>(),
-  remove: vi.fn<(bucket: string, key: string) => Promise<void>>(),
+  remove: vi.fn<(bucket: string, key: string, version?: string) => Promise<void>>(),
   rename: vi.fn<(bucket: string, oldKey: string, newKey: string) => Promise<unknown>>(),
   upload: vi.fn<(bucket: string, file: File, key: string, options?: unknown) => Promise<unknown>>(),
   children: (props: { children?: ReactNode }) => props.children,
@@ -82,12 +82,19 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
   ),
 }));
 
+import { ApiError } from '@/lib/api-error';
 import { queryClient } from '@/lib/query-client';
 import { StoragePage } from './storage';
 
 /** A listing of one folder and the files `keys`. */
 const listing = (...keys: string[]): R2ListResponse => ({
-  objects: keys.map(key => ({ key, size: 1, etag: 'e', uploaded: '2026-11-28T00:00:00.000Z' })),
+  objects: keys.map(key => ({
+    key,
+    version: `v-${key}`,
+    size: 1,
+    etag: 'e',
+    uploaded: '2026-11-28T00:00:00.000Z',
+  })),
   delimitedPrefixes: ['docs/'],
   truncated: false,
   meta: { total: 2, count: 2, offset: 0, limit: 25, hasMore: false, totalIsExact: true },
@@ -167,11 +174,11 @@ async function openSecond(button: string) {
   await click(button, container, 1);
 }
 
-/** An answer the test gives when it is ready. */
-function heldAnswer() {
+/** An answer, or a refusal, the test gives when it is ready. */
+function heldAnswer(refusal: Error | null = null) {
   const held: { give?: () => void } = {};
-  const answer = new Promise<void>(resolve => {
-    held.give = resolve;
+  const answer = new Promise<void>((resolve, reject) => {
+    held.give = () => (refusal ? reject(refusal) : resolve());
   });
   return { answer, give: () => held.give?.() };
 }
@@ -245,7 +252,7 @@ describe('an open dialog when the selected bucket changes', () => {
     expect(dialog().textContent).toContain('logo.png from files');
     await click('Delete', dialog());
     await until('a delete', () => state.remove.mock.calls.length > 0);
-    expect(state.remove.mock.calls).toEqual([['files', 'logo.png']]);
+    expect(state.remove.mock.calls).toEqual([['files', 'logo.png', 'v-logo.png']]);
   });
 
   it('Rename uses the bucket the row came from', async () => {
@@ -263,7 +270,9 @@ describe('an open dialog when the selected bucket changes', () => {
     await choose(file);
     await click('Replace', dialog());
     await until('an upload', () => state.upload.mock.calls.length > 0);
-    expect(state.upload.mock.calls).toEqual([['files', file, 'logo.png', { overwrite: true }]]);
+    expect(state.upload.mock.calls).toEqual([
+      ['files', file, 'logo.png', { overwrite: true, expectedVersion: 'v-logo.png' }],
+    ]);
   });
 
   it('Upload uses the bucket and folder it was opened in', async () => {
@@ -313,8 +322,14 @@ describe('an open dialog when the selected bucket changes', () => {
 });
 
 describe('an answer that arrives after another dialog was opened', () => {
-  it('a delete leaves the dialog of the other file open', async () => {
-    const held = heldAnswer();
+  it.each([
+    ['answer', null],
+    [
+      'refusal',
+      new ApiError(409, 'logo.png was changed', undefined, { code: 'STORE_OBJECT_CHANGED' }),
+    ],
+  ])('the %s to a delete leaves the dialog of the other file open', async (_what, refusal) => {
+    const held = heldAnswer(refusal);
     state.remove.mockReturnValue(held.answer);
     await click('Delete');
     await click('Delete', dialog());
@@ -322,7 +337,8 @@ describe('an answer that arrives after another dialog was opened', () => {
     await until('its dialog closed', () => !document.body.querySelector('[role$="dialog"]'));
     await click('Delete', container, 1);
     await act(async () => held.give());
-    await until('the answer shown', () => state.toast.success.mock.calls.length > 0);
+    const told = refusal ? state.toast.error : state.toast.success;
+    await until('the answer shown', () => told.mock.calls.length > 0);
     expect(dialog().textContent).toContain('photo.png');
   });
 

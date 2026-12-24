@@ -10,6 +10,7 @@ import {
   MalformedAnswerError,
   OfflineWriteError,
 } from '@/lib/api-error';
+import { showNoteWarning } from '@/lib/note-warning';
 import {
   apiRefusalText,
   defaultPreviewImageBucket,
@@ -512,6 +513,8 @@ export function PreviewImageMaker({
         keepWith(PREVIEW_MAKER_TEXT.uploadAnswerUnreadable);
         return;
       }
+      // The image may show the note of an earlier file at its key
+      showNoteWarning(stored);
       finish(key);
     } catch (error) {
       // A success with no stored object is an unreadable answer, not a refusal

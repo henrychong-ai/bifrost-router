@@ -101,6 +101,10 @@ interface AuditDetailFields {
   route?: { target?: string };
   before?: unknown;
   after?: unknown;
+  incomplete?: string;
+  unconfirmed?: boolean;
+  incompleteMoveAuditId?: number;
+  unconfirmedAuditId?: number;
 }
 
 const text = (value: unknown): string | undefined =>
@@ -140,7 +144,26 @@ function readDetailFields(value: Record<string, unknown>): AuditDetailFields {
     route: route && { target: text(route['target']) },
     before: value['before'],
     after: value['after'],
+    incomplete: text(value['incomplete']),
+    unconfirmed: value['unconfirmed'] === true ? true : undefined,
+    incompleteMoveAuditId: count(value['incompleteMoveAuditId']),
+    unconfirmedAuditId: count(value['unconfirmedAuditId']),
   };
+}
+
+/**
+ * What a rename's or move's summary adds when its original was not deleted: the
+ * row then records a copy, not a finished move.
+ */
+function incompleteNote(incomplete: string | undefined): string {
+  if (incomplete === undefined) return '';
+  if (incomplete === 'source-present') return ' (copied; the original was not deleted)';
+  if (incomplete === 'source-changed') return ' (copied; the original was not deleted and changed)';
+  if (incomplete === 'copy-changed') {
+    return ' (copied; the original was kept, because the copy was changed or deleted)';
+  }
+  if (incomplete === 'copy-unconfirmed') return ' (the original was kept; the copy may be missing)';
+  return ' (copied; the original may not have been deleted)';
 }
 
 export function parseDetails(details: string | null): string {
@@ -151,6 +174,8 @@ export function parseDetails(details: string | null): string {
   if (value === null) return details.slice(0, 50);
   const parsed = readDetailFields(value);
   const has = (field: string) => field in value;
+  // Storage reported a failure for the write of this row
+  const outcome = parsed.unconfirmed ? ' (outcome not known)' : '';
   // CF audit-log poller entries: show the control-plane action type.
   if (has('cf_audit_id')) {
     const resource = parsed.resource?.type
@@ -160,7 +185,17 @@ export function parseDetails(details: string | null): string {
   }
   // R2 event consumer entries: show raw R2 action + object.
   if (has('r2Action')) {
-    return `${parsed.r2Action}: ${parsed.bucket}/${parsed.key}`;
+    // A delete of the original of a rename or move whose own delete failed, or an
+    // event that a write without a known outcome may have caused: which row that was
+    const move =
+      parsed.incompleteMoveAuditId === undefined
+        ? ''
+        : ` (original of the unfinished rename or move in record #${parsed.incompleteMoveAuditId})`;
+    const write =
+      parsed.unconfirmedAuditId === undefined
+        ? ''
+        : ` (perhaps the unconfirmed write in record #${parsed.unconfirmedAuditId})`;
+    return `${parsed.r2Action}: ${parsed.bucket}/${parsed.key}${move}${write}`;
   }
   // A deleted record that could not be read (v1.38.0): its key and state only
   if (value['state'] === 'invalid') {
@@ -187,21 +222,21 @@ export function parseDetails(details: string | null): string {
   // For R2 move actions, show source -> destination
   if (has('sourceBucket') && has('destinationBucket')) {
     const destKey = parsed.destinationKey || parsed.key;
-    return `${parsed.sourceBucket}/${parsed.key} → ${parsed.destinationBucket}/${destKey}`;
+    return `${parsed.sourceBucket}/${parsed.key} → ${parsed.destinationBucket}/${destKey}${incompleteNote(parsed.incomplete)}`;
   }
   // For R2 replace, show old and new size
   if (has('replaced') && parsed.replaced) {
     const oldSize = parsed.replaced.size;
     const newSize = parsed.size;
-    return `${parsed.bucket}/${parsed.key} (${oldSize} → ${newSize} bytes)`;
+    return `${parsed.bucket}/${parsed.key} (${oldSize} → ${newSize} bytes)${outcome}`;
   }
   // For R2 rename, show old -> new key
   if (has('bucket') && has('oldKey') && has('newKey')) {
-    return `${parsed.oldKey} -> ${parsed.newKey}`;
+    return `${parsed.oldKey} -> ${parsed.newKey}${incompleteNote(parsed.incomplete)}`;
   }
   // For R2 actions, show bucket/key info
   if (has('bucket') && has('key')) {
-    return `${parsed.bucket}/${parsed.key}`;
+    return `${parsed.bucket}/${parsed.key}${outcome}`;
   }
   // For other actions, show a summary
   if (has('route')) {

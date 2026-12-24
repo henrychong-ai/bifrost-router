@@ -30,6 +30,7 @@ const state = vi.hoisted(() => ({
         key: 'docs/report.pdf',
         size: 10,
         etag: 'e1',
+        version: 'v1',
         uploaded: '2026-11-28T00:00:00.000Z',
         httpMetadata: { contentType: 'application/pdf' },
       },
@@ -43,7 +44,12 @@ const state = vi.hoisted(() => ({
 vi.mock('@/env', () => ({ env: { API_ORIGIN: 'https://api.example.test' } }));
 vi.mock('@/lib/api-client', async importOriginal => {
   const actual = await importOriginal<typeof ApiClientModule>();
-  return { ...actual, api: { ...actual.api, storage: { uploadObject: state.upload } } };
+  return {
+    ...actual,
+    api: { ...actual.api, storage: { uploadObject: state.upload } },
+    // What a Replace without a definite answer reads next
+    storageApi: { ...actual.storageApi, getObjectMeta: async () => state.listing.objects[0] },
+  };
 });
 
 vi.mock('@/hooks', async () => {
@@ -59,6 +65,7 @@ vi.mock('@/hooks', async () => {
     useMoveObject: state.mutation,
     usePurgeCache: state.mutation,
     useRenameObject: state.mutation,
+    useSetObjectComment: state.mutation,
     useUpdateObjectMetadata: state.mutation,
     // The real hook: its reload after an unreadable answer is what is checked
     useUploadObject: storage.useUploadObject,
@@ -184,14 +191,29 @@ describe('Storage: an upload answer that cannot be read', () => {
   });
 
   it.each([
-    ['Upload', uploadThroughDialog, 'Upload failed: Server error'],
-    ['Replace', replaceThroughDetails, 'Replace failed: Server error'],
+    ['Upload', uploadThroughDialog, 'Upload failed: Bucket is read-only: files'],
+    ['Replace', replaceThroughDetails, 'Replace failed: Bucket is read-only: files'],
   ])('%s refused by the server keeps its own text and reloads nothing', async (_l, act_, text) => {
     const invalidate = vi.spyOn(client, 'invalidateQueries');
-    state.upload.mockRejectedValue(new ApiError(500, 'Server error'));
+    state.upload.mockRejectedValue(new ApiError(403, 'Bucket is read-only: files'));
     await act_();
     await until(() => state.toastError.mock.calls.length > 0);
     expect(state.toastError).toHaveBeenCalledWith(text);
     expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  // A 5xx can follow a stored upload
+  it.each([
+    ['Upload', uploadThroughDialog],
+    ['Replace', replaceThroughDetails],
+  ])('%s without a definite answer says so and reloads the list', async (action, act_) => {
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    state.upload.mockRejectedValue(new ApiError(500, 'Server error'));
+    await act_();
+    await until(() => state.toastError.mock.calls.length > 0);
+    expect(state.toastError).toHaveBeenCalledWith(
+      `${action} could not be confirmed: it may have gone through. The list is reloading; check it before you try again.`,
+    );
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ['storage'] });
   });
 });
