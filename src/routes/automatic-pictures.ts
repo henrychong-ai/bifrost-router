@@ -144,7 +144,10 @@ export const REMOVAL_RETRIES_MS: readonly number[] = [500, 2000, 6000];
  * after the answer, and what failed must be recorded inside them.
  */
 const PICTURES_LIMIT_MS = 18_000;
-/** How long after a write without an answer its file is looked for. */
+/**
+ * How long after a write without an answer its file is looked for, once. What storage
+ * carries out later than that is not noticed (TODO.md).
+ */
 export const IN_DOUBT_PAUSE_MS = 5000;
 /** When the last try to write an audit row begins no more. */
 const RECORDS_LIMIT_MS = 26_000;
@@ -243,6 +246,8 @@ async function removePictures(
         settled.add(picture);
         return;
       }
+      // By name, without a version, and on purpose: the name holds the hash of the image,
+      // so whatever lies there now is that very image
       await binding.delete(picture);
       deleted.add(picture);
       rows.push(report(picture, {}));
