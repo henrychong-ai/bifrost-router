@@ -6,6 +6,23 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.59.1 (2026-12-24) — Feedback keeps its screenshots, and two development leaks are closed
+
+**Why:** a feedback report could lose its screenshots, a development deployment told whoever asked what had gone wrong inside, and the dashboard's dev server could be made to send its admin key outside the API. PATCH under the Versioning rule: fixes only. The last two concern development only; production deployments and the dashboard images never had them. **No migration;** no new secret, variable or permission.
+
+**After upgrading:** deploy the Worker, a development one too, and restart a running `pnpm dev` or `vite preview`.
+
+### Fixed
+
+- **A feedback report keeps its screenshots when the database reports a failed save that it carried out.** The files were deleted after any failure, so such a report was stored without them. Now the report is looked for first, for three seconds at most. If it is there, the submit is answered as done, with its audit entry. If it is not, its files are deleted. If that cannot be read, the files stay, the answer is a 500 as before, and the log line `feedback-files-kept` names the report's id.
+- **An unhandled error answers `{ "error": "Internal Server Error" }` in every environment.** With `ENVIRONMENT = "development"` the answer also had the error's `message`, on public redirect and proxy links too. Credentials were redacted in it, but it could name a path or a stored key. The log names the error's class, as before.
+- **The dev and preview servers refuse a path with a `.` or `..` segment** (400 `BAD_API_PATH`). They forwarded `/api/../x` to the Worker as `/x`, with the admin key of `admin/.env.local`. A browser resolves such a path before it sends it, so only another program that reaches the server could do this. Encoded dots were refused already, and nginx in the dashboard images never forwards a path that leaves `/api` this way.
+
+### Operations
+
+- `docs/credential-redaction.md` says how to revise the credential policy, its tests and their hashes.
+- Dashboard start-up code: 621.6 KiB gzip (ceiling 672.0 KiB); on-demand files 2346.7 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.59.0 (2026-12-24) — TypeScript 7, and an audit log that says more
 
 **Why:** TypeScript 7 checks this repository in about a second, so the tests are type-checked now too. And the audit log did not say whether the cache was cleared after a file change, nor find a moved file by its old place. MINOR under the Versioning rule: new audit entries and a new command. The Worker, the dashboard and the MCP server run the same JavaScript as if built with TypeScript 6. **No migration;** no new secret, variable or permission.
