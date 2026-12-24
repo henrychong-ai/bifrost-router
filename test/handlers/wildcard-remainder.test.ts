@@ -8,7 +8,7 @@
  * deeper route than it spells.
  */
 
-import { SELF } from 'cloudflare:test';
+import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { rawWildcardRemainder } from '../../src/kv/lookup';
 import { clearAllRoutes, seedRoute } from '../helpers';
@@ -69,6 +69,30 @@ describe('wildcard remainder through the router', () => {
       expect(response.headers.get('location')).toBe(location);
     });
   });
+
+  it.each([
+    ['another wildcard', '/elsewhere/*'],
+    ['no wildcard', '/blog'],
+  ])(
+    'is taken from the key a link is served at, also where its record says %s',
+    async (_label, path) => {
+      // Written outside the API: a record can hold another path than its key
+      for (const [base, type] of [
+        ['/moved', 'redirect'],
+        ['/passed', 'proxy'],
+      ]) {
+        const target = 'https://dest.example.net/base';
+        const record = { path, type, target, preservePath: true, createdAt: 1, updatedAt: 1 };
+        await env.ROUTES.put(`${HOST}:${base}/*`, JSON.stringify(record));
+      }
+      const moved = await visit('/moved/post');
+      await moved.body?.cancel();
+      expect(moved.headers.get('location')).toBe('https://dest.example.net/base/post');
+      const passed = await visit('/passed/post');
+      expect(await passed.text()).toBe('upstream');
+      expect(upstream()).toEqual(['https://dest.example.net/base/post']);
+    },
+  );
 
   describe('proxy', () => {
     beforeEach(async () => {

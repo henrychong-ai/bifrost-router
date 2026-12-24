@@ -455,7 +455,7 @@ app.all('*', async c => {
   );
 
   // Delegate to appropriate handler and get response
-  const response = await handleRoute(c, route, lookup.path);
+  const response = await handleRoute(c, route);
 
   // Record analytics asynchronously AFTER response is prepared
   const analyticsData = getAnalyticsData(c);
@@ -561,8 +561,6 @@ function refusesRequestPath(route: KVRouteConfig, url: URL): boolean {
 async function handleRoute(
   c: Parameters<typeof handleRedirect>[0],
   route: KVRouteConfig,
-  /** The path of the route's KV key, where it is served */
-  keyPath: string,
 ): Promise<Response> {
   switch (route.type) {
     case 'redirect':
@@ -572,7 +570,7 @@ async function handleRoute(
       return handleProxy(c, route);
 
     case 'r2':
-      return handleR2(c, route, keyPath);
+      return handleR2(c, route);
 
     default:
       return c.json(

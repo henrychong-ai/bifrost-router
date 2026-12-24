@@ -388,17 +388,12 @@ async function readFile(
  * - Range + conditional requests (206 / 304 / 412 / 416), judged by `fileAnswer`
  * - A HEAD answered from the object's metadata, with the headers of a GET
  *
- * `keyPath` is the path of the route's KV key (`lookupRoute`), where the route
- * is served: a link-preview card is judged and titled by it, never by the
- * record's own `path`.
+ * A link-preview card is judged and titled by the route's path, which is that of
+ * its KV key (`lookupRoute`), never the one its record holds.
  */
-export async function handleR2(
-  c: Context<AppEnv>,
-  route: KVRouteConfig,
-  keyPath: string = route.path,
-): Promise<Response> {
+export async function handleR2(c: Context<AppEnv>, route: KVRouteConfig): Promise<Response> {
   try {
-    return await serveR2File(c, route, keyPath);
+    return await serveR2File(c, route);
   } catch (error) {
     // Any read that throws, of R2 or of the edge cache, answers a fixed 500 in
     // every environment: the global onError adds the error's message on a
@@ -423,11 +418,7 @@ export async function handleR2(
   }
 }
 
-async function serveR2File(
-  c: Context<AppEnv>,
-  route: KVRouteConfig,
-  keyPath: string,
-): Promise<Response> {
+async function serveR2File(c: Context<AppEnv>, route: KVRouteConfig): Promise<Response> {
   // Only GET and HEAD read a file. The catch-all reaches this handler with
   // every method, and without this check a POST, PUT or OPTIONS was served the
   // object (from the edge cache on a HIT). Decided first, before the bucket
@@ -530,17 +521,16 @@ async function serveR2File(
     route.previewMode !== 'none' && (!!route.previewTitle || automaticCardsOn(domain));
   const platform = mayHaveCard ? detectPreviewFetcher(c.req.raw.headers) : null;
   if (platform) {
-    const link = { ...route, path: keyPath };
     const written = route.previewTitle ? routeServablePreview(route) : null;
     // Asked before the file is looked at; what the file is decides the rest
     const goesOn = written
-      ? isCardEligibleFile(link, '')
-      : mayHaveAutomaticCard(link, domain) &&
-        !AUTOMATIC_CARD_KINDS.every(kind => appShowsFile(platform, kind, keyPath));
+      ? isCardEligibleFile(route, '')
+      : mayHaveAutomaticCard(route, domain) &&
+        !AUTOMATIC_CARD_KINDS.every(kind => appShowsFile(platform, kind, route.path));
     if (goesOn) {
       const answer = await linkPreviewResponse(
         c,
-        link,
+        route,
         written,
         bucket,
         validation.sanitizedKey,

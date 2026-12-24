@@ -166,7 +166,6 @@ describe('lookupRoute wildcard lookup', () => {
     await expect(lookupRoute(kv, domain, deepPath)).resolves.toEqual({
       status: 'ok',
       route: specific,
-      path: '/a/b/*',
     });
   });
 
@@ -183,7 +182,6 @@ describe('lookupRoute wildcard lookup', () => {
     await expect(lookupRoute(kv, domain, deepPath)).resolves.toEqual({
       status: 'ok',
       route: root,
-      path: '/*',
     });
   });
 
@@ -194,8 +192,12 @@ describe('lookupRoute wildcard lookup', () => {
         [routeKey(domain, '/exact'), wildcardRoute('/elsewhere')],
       ]),
     );
-    await expect(lookupRoute(kv, domain, deepPath)).resolves.toMatchObject({ path: '/a/b/*' });
-    await expect(lookupRoute(kv, domain, '/Exact/')).resolves.toMatchObject({ path: '/exact' });
+    await expect(lookupRoute(kv, domain, deepPath)).resolves.toMatchObject({
+      route: { path: '/a/b/*' },
+    });
+    await expect(lookupRoute(kv, domain, '/Exact/')).resolves.toMatchObject({
+      route: { path: '/exact' },
+    });
   });
 
   it('loads wildcard candidates concurrently after an exact miss', async () => {

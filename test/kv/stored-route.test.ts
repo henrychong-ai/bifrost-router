@@ -279,7 +279,6 @@ describe('an invalid stored route', () => {
     expect(await lookupRoute(env.ROUTES, DOMAIN, '/ok')).toEqual({
       status: 'ok',
       route,
-      path: '/ok',
     });
     expect(warn).not.toHaveBeenCalled();
   });

@@ -194,7 +194,7 @@ async function resolveOwnHost(
     }
     case 'r2':
       // Judged and titled by the path of its key, where it is served
-      return (await linkPreviewCard({ ...route, path: lookup.path }, requestUrl, env)) ?? MINIMAL;
+      return (await linkPreviewCard(route, requestUrl, env)) ?? MINIMAL;
     default:
       return MINIMAL;
   }

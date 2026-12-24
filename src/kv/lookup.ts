@@ -40,14 +40,16 @@ export function getWildcardCandidates(path: string): string[] {
  * (`missing`: the caller may fall back to a service binding), or `invalid`:
  * a stored record on the way that cannot be read, which the caller answers
  * with a 404 and nothing else, never a broader wildcard and never a fallback.
- * `path` is the path of the KV key that matched, where the route is served (a
- * wildcard as it is stored); a record written outside the API can hold another
- * one in its own `path`.
+ * The route's `path` is that of the KV key that matched, where it is served (a
+ * wildcard as it is stored), and what the handlers judge a request by; a record
+ * written outside the API can hold another one.
  */
 export type RouteLookup =
-  | { status: 'ok'; route: KVRouteConfig; path: string }
-  | { status: 'missing' }
-  | { status: 'invalid' };
+  { status: 'ok'; route: KVRouteConfig } | { status: 'missing' } | { status: 'invalid' };
+
+/** The route with the path of its key; the same object when its record agrees. */
+const atKeyPath = (route: KVRouteConfig, path: string): KVRouteConfig =>
+  route.path === path ? route : { ...route, path };
 
 /**
  * Look up the route a request path is served by
@@ -85,7 +87,7 @@ export async function lookupRoute(
     return { status: 'invalid' };
   }
   if (exact.status === 'ok' && exact.value.enabled !== false) {
-    return { status: 'ok', route: exact.value, path };
+    return { status: 'ok', route: atKeyPath(exact.value, path) };
   }
 
   // 2. Try wildcard matches (longest prefix wins)
@@ -109,7 +111,7 @@ export async function lookupRoute(
       return { status: 'invalid' };
     }
     if (wildcard.status === 'ok' && wildcard.value.enabled !== false) {
-      return { status: 'ok', route: wildcard.value, path: wildcardPath };
+      return { status: 'ok', route: atKeyPath(wildcard.value, wildcardPath) };
     }
   }
 
