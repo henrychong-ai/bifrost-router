@@ -57,6 +57,13 @@ import { getRoute, InvalidStoredRouteError } from '../kv/routes';
 import { qrKey } from '../kv/schema';
 import type { AppEnv } from '../types';
 import { CodedHTTPException } from '../utils/coded-http-exception';
+import {
+  knownRequest,
+  readQr,
+  refuseDroppedFields,
+  refuseUnknownFields,
+  refuseUnknownIn,
+} from '../utils/known-fields';
 import { writeBodyLimit } from '../utils/write-body-limit';
 import {
   getActorInfo,
@@ -417,20 +424,30 @@ qrRoutes.get('/:id', async c => {
 /** QR-write body ceiling: QR_WRITE_MAX_BYTES (192 KiB), else 413 `PAYLOAD_TOO_LARGE`. */
 const qrWriteBodyLimit = writeBodyLimit(QR_WRITE_MAX_BYTES, 'QR writes');
 
-qrRoutes.post('/', qrWriteBodyLimit, async c => {
+/** The fields a create knows, of every type of code together. */
+const CREATE_FIELDS = Object.assign(
+  {},
+  ...CreateQRInputSchema.options.map(option => option.shape),
+) as Record<string, unknown>;
+
+qrRoutes.post('/', knownRequest(['domain']), qrWriteBodyLimit, async c => {
   const domain = requireDomain(c);
 
-  const body: unknown = await c.req.json<unknown>().catch(() => {
+  const sent: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+  const body = readQr(sent, { domain });
+  refuseUnknownFields(body, CREATE_FIELDS);
   const parsedInput = CreateQRInputSchema.safeParse(body);
   if (!parsedInput.success) {
+    refuseUnknownIn(parsedInput.error);
     const issue = parsedInput.error.issues[0];
     throw new HTTPException(400, {
       // An unpaired-surrogate refusal names its field, never its value (v1.42.1)
       message: issue ? qrIssueMessage(issue) : 'validation failed',
     });
   }
+  refuseDroppedFields(body, parsedInput.data);
   const input = parsedInput.data;
 
   const id = input.id ?? generateQrId();
@@ -479,21 +496,25 @@ qrRoutes.post('/', qrWriteBodyLimit, async c => {
   return c.json({ success: true as const, data: record }, 201);
 });
 
-qrRoutes.put('/:id', qrWriteBodyLimit, async c => {
+qrRoutes.put('/:id', knownRequest(['domain']), qrWriteBodyLimit, async c => {
   const domain = requireDomain(c);
   const id = c.req.param('id');
   const existing = await requireQR(c, domain, id);
 
-  const body: unknown = await c.req.json<unknown>().catch(() => {
+  const sent: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+  const body = readQr(sent, { domain, id });
+  refuseUnknownFields(body, UpdateQRInputSchema.shape);
   const parsedInput = UpdateQRInputSchema.safeParse(body);
   if (!parsedInput.success) {
+    refuseUnknownIn(parsedInput.error);
     const issue = parsedInput.error.issues[0];
     throw new HTTPException(400, {
       message: issue ? qrIssueMessage(issue) : 'validation failed',
     });
   }
+  refuseDroppedFields(body, parsedInput.data);
   const input = parsedInput.data;
 
   // Type is immutable (a locked design decision): changing it would silently
@@ -516,6 +537,7 @@ qrRoutes.put('/:id', qrWriteBodyLimit, async c => {
   if (input.payload !== undefined) {
     const parsed = QR_PAYLOAD_SCHEMAS[existing.type].safeParse(input.payload);
     if (!parsed.success) {
+      refuseUnknownIn(parsed.error, 'payload');
       throw new HTTPException(400, {
         message: parsed.error.issues[0]
           ? qrIssueMessage(parsed.error.issues[0])
@@ -584,7 +606,7 @@ qrRoutes.put('/:id', qrWriteBodyLimit, async c => {
   return c.json({ success: true as const, data: updated });
 });
 
-qrRoutes.delete('/:id', async c => {
+qrRoutes.delete('/:id', knownRequest(['domain'], { noBody: true }), async c => {
   const domain = requireDomain(c);
   const id = c.req.param('id');
   // One read: the state the delete found (v1.38.0). An unreadable record is

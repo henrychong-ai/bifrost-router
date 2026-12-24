@@ -8,6 +8,7 @@ import {
   ROUTE_WRITE_MAX_BYTES,
   RoutesListQuerySchema,
   searchAndRankRoutes,
+  unknownFieldsText,
 } from '@bifrost/shared';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
@@ -66,6 +67,7 @@ import { validateApiKey } from '../utils/crypto';
 import { errorName } from '../utils/error-name';
 import { adminKeyFromAuthorization } from '../utils/internal-headers';
 import { requestBodyGuard } from '../utils/json-body';
+import { knownRequest, linkAsSent, readLink, refuseUnknownFields } from '../utils/known-fields';
 import { ownHostResolver } from '../utils/og-own-host';
 import { describeOpenGraphFailure, parseOpenGraph } from '../utils/og-parser';
 import { findCredentialParams } from '../utils/unified-traffic';
@@ -588,9 +590,22 @@ adminRoutes.get('/routes', async c => {
 const routeWriteBodyLimit = writeBodyLimit(ROUTE_WRITE_MAX_BYTES, 'route writes');
 
 /**
+ * The fields each route write knows: its schema's, and the ones the handler
+ * reads off the raw body (the credential acknowledgement, the precondition).
+ */
+const CREATE_FIELDS = { ...CreateRouteSchema.shape, acknowledgeCredentialTarget: true };
+const UPDATE_FIELDS = {
+  ...UpdateRouteSchema.shape,
+  acknowledgeCredentialTarget: true,
+  expectedUpdatedAt: true,
+};
+const SEED_FIELDS = { routes: true, acknowledgeCredentialTarget: true };
+const TRANSFER_FIELDS = { ...TransferRouteRequestSchema.shape, acknowledgeCredentialTarget: true };
+
+/**
  * POST /api/routes - Create a new route
  */
-adminRoutes.post('/routes', routeWriteBodyLimit, async c => {
+adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async c => {
   const domainResult = getRequiredDomainFromRequest(c);
 
   // Return 400 for invalid domain values
@@ -606,9 +621,11 @@ adminRoutes.post('/routes', routeWriteBodyLimit, async c => {
   }
 
   const domain = domainResult.domain;
-  const body: unknown = await c.req.json<unknown>().catch(() => {
+  const sent: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+  const body = readLink(sent, { domain });
+  refuseUnknownFields(body, CREATE_FIELDS);
 
   // Validate input
   const result = CreateRouteSchema.safeParse(body);
@@ -702,7 +719,7 @@ adminRoutes.post('/routes', routeWriteBodyLimit, async c => {
  * Requires ?path= query parameter to specify which route to update.
  * This avoids URL encoding issues with paths containing "/" characters.
  */
-adminRoutes.put('/routes', routeWriteBodyLimit, async c => {
+adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit, async c => {
   const path = c.req.query('path');
 
   if (!path) {
@@ -742,9 +759,11 @@ adminRoutes.put('/routes', routeWriteBodyLimit, async c => {
   if (beforeState.status === 'invalid') throw new InvalidStoredRouteError();
   const beforeRoute = beforeState.value;
 
-  const body: unknown = await c.req.json<unknown>().catch(() => {
+  const sent: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+  const body = readLink(sent, { domain, paths: [path] });
+  refuseUnknownFields(body, UPDATE_FIELDS);
 
   // Validate input. A body that is not a JSON object goes to the schema as it
   // is, so it is refused as a type error — spread over `path` it would read as
@@ -910,113 +929,117 @@ const EXPECTED_UPDATED_AT_REFUSAL = {
  * Requires ?path= query parameter to specify which route to delete.
  * This avoids URL encoding issues with paths containing "/" characters (e.g., root path "/").
  */
-adminRoutes.delete('/routes', async c => {
-  const path = c.req.query('path');
+adminRoutes.delete(
+  '/routes',
+  knownRequest(['path', 'domain', 'recover'], { noBody: true }),
+  async c => {
+    const path = c.req.query('path');
 
-  if (!path) {
-    return c.json(
-      {
-        success: false,
-        error: 'Path query parameter is required',
-      },
-      400,
-    );
-  }
-
-  const domainResult = getRequiredDomainFromRequest(c);
-
-  // Return 400 for invalid domain values
-  if (!domainResult.valid) {
-    return c.json(
-      {
-        success: false,
-        error: domainResult.error,
-        supportedDomains: SUPPORTED_DOMAINS,
-      },
-      400,
-    );
-  }
-
-  const domain = domainResult.domain;
-
-  // The recovery of a record that cannot be read (v1.38.0): the EXACT key
-  if (c.req.query('recover') !== undefined) {
-    return recoverInvalidRouteRecord(c, domain, path);
-  }
-
-  // The ordinary delete never reaches a route other than the one it names
-  // (v1.41.2). `deleteRoute` normalises, so a DELETE quoting a LEGACY listed
-  // value would resolve to another key and delete a DIFFERENT, live record:
-  // - a path that does not round-trip (`/p?x` → `/p`) is REFUSED (400), as
-  //   create, update, migrate and transfer refuse it;
-  // - a path that is not in normalised form (`/Promo`, `/promo/`) is refused
-  //   (409 ROUTE_KEY_NOT_NORMALIZED) when a record is stored at that EXACT key,
-  //   readable or not, since that record is what the caller is looking at.
-  //   With nothing there it keeps normalising (`/Promo/` deletes `/promo`).
-  //   An already-normalised path costs no extra read.
-  // Such a record is removed by its exact key only when it cannot be read
-  // (`recover=invalid`); a readable one cannot be deleted at its own key
-  // through the API (`normalize-case` re-keys a capitalised one whose
-  // lower-case path is free, after which the ordinary delete reaches it).
-  const deletePath = ExistingRoutePathSchema.safeParse(path);
-  if (!deletePath.success) {
-    return c.json({ success: false, error: deletePath.error.issues[0].message }, 400);
-  }
-  const normalizedDeletePath = normalizePath(path);
-  if (normalizedDeletePath !== path) {
-    const atExactKey = await getRouteAtExactKey(c.env.ROUTES, domain, path);
-    if (atExactKey.status !== 'missing') {
-      throw new CodedHTTPException(
-        409,
-        'ROUTE_KEY_NOT_NORMALIZED',
-        routeKeyNotNormalizedMessage(normalizedDeletePath),
+    if (!path) {
+      return c.json(
+        {
+          success: false,
+          error: 'Path query parameter is required',
+        },
+        400,
       );
     }
-  }
 
-  // One read: the state the delete found, for the audit row and the purge.
-  // A record that cannot be read is deleted too, which is how it is recovered
-  // (v1.38.0)
-  const deleted = await deleteRoute(c.env.ROUTES, domain, path);
+    const domainResult = getRequiredDomainFromRequest(c);
 
-  if (deleted.status === 'missing') {
-    throw new HTTPException(404, { message: `Route not found: ${path}` });
-  }
-  const key = `${domain}:${normalizePath(path)}`;
+    // Return 400 for invalid domain values
+    if (!domainResult.valid) {
+      return c.json(
+        {
+          success: false,
+          error: domainResult.error,
+          supportedDomains: SUPPORTED_DOMAINS,
+        },
+        400,
+      );
+    }
 
-  // Record audit log (non-blocking) - only if executionCtx is available
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain,
-        action: 'delete',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path,
-        // An unreadable record's row names its key and state, never the value
-        details: JSON.stringify(
-          deleted.status === 'ok' ? { route: deleted.value } : { key, state: 'invalid' },
-        ),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
-    );
-  } catch {
-    // executionCtx not available (e.g., in tests) - skip audit logging
-  }
+    const domain = domainResult.domain;
 
-  // The route is gone from KV but the edge still serves the file it pointed
-  // at. An unreadable record's type is unknown, so its public URL (from the
-  // key: domain and normalised path) is purged whatever it served; purging a
-  // URL that was not cached is harmless.
-  if (deleted.status === 'ok') purgeRouteUrlIfR2(c, deleted.value, domain, path);
-  else purgeRoutePublicUrl(c, domain, path);
+    // The recovery of a record that cannot be read (v1.38.0): the EXACT key
+    if (c.req.query('recover') !== undefined) {
+      return recoverInvalidRouteRecord(c, domain, path);
+    }
 
-  return c.json({
-    success: true,
-    message: `Route deleted: ${path}`,
-  });
-});
+    // The ordinary delete never reaches a route other than the one it names
+    // (v1.41.2). `deleteRoute` normalises, so a DELETE quoting a LEGACY listed
+    // value would resolve to another key and delete a DIFFERENT, live record:
+    // - a path that does not round-trip (`/p?x` → `/p`) is REFUSED (400), as
+    //   create, update, migrate and transfer refuse it;
+    // - a path that is not in normalised form (`/Promo`, `/promo/`) is refused
+    //   (409 ROUTE_KEY_NOT_NORMALIZED) when a record is stored at that EXACT key,
+    //   readable or not, since that record is what the caller is looking at.
+    //   With nothing there it keeps normalising (`/Promo/` deletes `/promo`).
+    //   An already-normalised path costs no extra read.
+    // Such a record is removed by its exact key only when it cannot be read
+    // (`recover=invalid`); a readable one cannot be deleted at its own key
+    // through the API (`normalize-case` re-keys a capitalised one whose
+    // lower-case path is free, after which the ordinary delete reaches it).
+    const deletePath = ExistingRoutePathSchema.safeParse(path);
+    if (!deletePath.success) {
+      return c.json({ success: false, error: deletePath.error.issues[0].message }, 400);
+    }
+    const normalizedDeletePath = normalizePath(path);
+    if (normalizedDeletePath !== path) {
+      const atExactKey = await getRouteAtExactKey(c.env.ROUTES, domain, path);
+      if (atExactKey.status !== 'missing') {
+        throw new CodedHTTPException(
+          409,
+          'ROUTE_KEY_NOT_NORMALIZED',
+          routeKeyNotNormalizedMessage(normalizedDeletePath),
+        );
+      }
+    }
+
+    // One read: the state the delete found, for the audit row and the purge.
+    // A record that cannot be read is deleted too, which is how it is recovered
+    // (v1.38.0)
+    const deleted = await deleteRoute(c.env.ROUTES, domain, path);
+
+    if (deleted.status === 'missing') {
+      throw new HTTPException(404, { message: `Route not found: ${path}` });
+    }
+    const key = `${domain}:${normalizePath(path)}`;
+
+    // Record audit log (non-blocking) - only if executionCtx is available
+    try {
+      const actor = getActorInfo(c);
+      c.executionCtx.waitUntil(
+        recordAuditLog(c.env.DB, {
+          domain,
+          action: 'delete',
+          actorLogin: actor.login,
+          actorName: actor.name,
+          path,
+          // An unreadable record's row names its key and state, never the value
+          details: JSON.stringify(
+            deleted.status === 'ok' ? { route: deleted.value } : { key, state: 'invalid' },
+          ),
+          ipAddress: c.req.header('CF-Connecting-IP') || null,
+        }),
+      );
+    } catch {
+      // executionCtx not available (e.g., in tests) - skip audit logging
+    }
+
+    // The route is gone from KV but the edge still serves the file it pointed
+    // at. An unreadable record's type is unknown, so its public URL (from the
+    // key: domain and normalised path) is purged whatever it served; purging a
+    // URL that was not cached is harmless.
+    if (deleted.status === 'ok') purgeRouteUrlIfR2(c, deleted.value, domain, path);
+    else purgeRoutePublicUrl(c, domain, path);
+
+    return c.json({
+      success: true,
+      message: `Route deleted: ${path}`,
+    });
+  },
+);
 
 /**
  * The link-preview rules (`previewRuleError`) on the path the route is stored
@@ -1102,7 +1125,7 @@ async function recoverInvalidRouteRecord(
 /**
  * POST /api/routes/seed - Seed routes from static config
  */
-adminRoutes.post('/routes/seed', routeWriteBodyLimit, async c => {
+adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, async c => {
   const domainResult = getRequiredDomainFromRequest(c);
 
   // Return 400 for invalid domain values
@@ -1134,12 +1157,26 @@ adminRoutes.post('/routes/seed', routeWriteBodyLimit, async c => {
     );
   }
 
+  refuseUnknownFields(body, SEED_FIELDS);
+
   // Validate all routes
   const validRoutes: NewRouteRecord[] = [];
   const errors = [];
 
   const submitted: unknown[] = body['routes'];
-  for (const route of submitted) {
+  for (const sent of submitted) {
+    const { link: route, refused } = linkAsSent(sent, { domain });
+    const unknown = isRecord(route)
+      ? Object.keys(route).filter(name => !Object.hasOwn(CreateRouteSchema.shape, name))
+      : [];
+    const message = refused ?? (unknown.length > 0 ? unknownFieldsText(unknown) : undefined);
+    if (message !== undefined) {
+      errors.push({
+        path: isRecord(route) ? route['path'] : undefined,
+        issues: [{ code: 'custom' as const, message, path: [] }],
+      });
+      continue;
+    }
     const result = CreateRouteSchema.safeParse(route);
     if (result.success) {
       // Link-preview fields as they will be stored (v1.48.0); the preview
@@ -1309,199 +1346,212 @@ adminRoutes.post('/routes/seed', routeWriteBodyLimit, async c => {
 /**
  * POST /api/routes/migrate - Migrate a route to a new path
  */
-adminRoutes.post('/routes/migrate', routeWriteBodyLimit, async c => {
-  const oldPath = c.req.query('oldPath');
-  const newPath = c.req.query('newPath');
+adminRoutes.post(
+  '/routes/migrate',
+  knownRequest(['oldPath', 'newPath', 'domain']),
+  routeWriteBodyLimit,
+  async c => {
+    const oldPath = c.req.query('oldPath');
+    const newPath = c.req.query('newPath');
 
-  if (!oldPath) {
-    return c.json({ success: false, error: 'oldPath query parameter is required' }, 400);
-  }
-  if (!newPath) {
-    return c.json({ success: false, error: 'newPath query parameter is required' }, 400);
-  }
-  if (!oldPath.startsWith('/')) {
-    return c.json({ success: false, error: 'oldPath must start with /' }, 400);
-  }
-  if (!newPath.startsWith('/')) {
-    return c.json({ success: false, error: 'newPath must start with /' }, 400);
-  }
-  // Migrate validated the leading slash and nothing else, so a `newPath`
-  // carrying an encoded `?` or `#` was stored under a key that its own listed
-  // value can never resolve again. The old path names an existing route (the
-  // rules it was stored under); the new one is introduced here, so it is
-  // well-formed Unicode too.
-  for (const parsed of [
-    ExistingRoutePathSchema.safeParse(oldPath),
-    NewRoutePathSchema.safeParse(newPath),
-  ]) {
-    if (!parsed.success) {
-      return c.json({ success: false, error: parsed.error.issues[0].message }, 400);
+    if (!oldPath) {
+      return c.json({ success: false, error: 'oldPath query parameter is required' }, 400);
     }
-  }
-
-  const domainResult = getRequiredDomainFromRequest(c);
-  if (!domainResult.valid) {
-    return c.json(
-      {
-        success: false,
-        error: domainResult.error,
-        supportedDomains: SUPPORTED_DOMAINS,
-      },
-      400,
-    );
-  }
-
-  const domain = domainResult.domain;
-
-  // The same path once normalised: refused before anything is read
-  if (normalizePath(oldPath) === normalizePath(newPath)) {
-    return c.json({ success: false, error: 'Old path and new path cannot be the same' }, 400);
-  }
-
-  // An optional patch (v1.38.0): the other fields of an edit that also
-  // changes the path, applied to the moved record in the SAME single write at
-  // the new key. KV takes one write per key per second, so a move followed by
-  // an update of the new key could lose the update. The patch is validated as
-  // an update body; the credential guard and the size checks run on the
-  // merged record, and a refusal moves nothing. No body, an empty one, `{}`,
-  // or one with no field besides `path` (every other key stripped by the
-  // schema) moves the record unedited, as before: no credential guard, no
-  // patch in the audit row.
-  const rawBody = await c.req.text();
-  let patch: RoutePatch | undefined;
-  let acknowledged = false;
-  // The client precondition (v1.40.0), as on PUT: checked against the source
-  let expectedUpdatedAt: number | undefined;
-  if (rawBody.trim() !== '') {
-    // A body is optional here; one that is sent says it is JSON (the body
-    // guard refused anything else before this handler ran)
-    let body: unknown;
-    try {
-      body = JSON.parse(rawBody);
-    } catch {
-      return c.json({ success: false, error: 'Invalid JSON body' }, 400);
+    if (!newPath) {
+      return c.json({ success: false, error: 'newPath query parameter is required' }, 400);
     }
-    // Parsed as an update body, whose `path` is the route's own: here the new
-    // path, which the move sets itself
-    const result = UpdateRouteSchema.safeParse(isRecord(body) ? { ...body, path: newPath } : body);
-    if (!result.success) {
+    if (!oldPath.startsWith('/')) {
+      return c.json({ success: false, error: 'oldPath must start with /' }, 400);
+    }
+    if (!newPath.startsWith('/')) {
+      return c.json({ success: false, error: 'newPath must start with /' }, 400);
+    }
+    // Migrate validated the leading slash and nothing else, so a `newPath`
+    // carrying an encoded `?` or `#` was stored under a key that its own listed
+    // value can never resolve again. The old path names an existing route (the
+    // rules it was stored under); the new one is introduced here, so it is
+    // well-formed Unicode too.
+    for (const parsed of [
+      ExistingRoutePathSchema.safeParse(oldPath),
+      NewRoutePathSchema.safeParse(newPath),
+    ]) {
+      if (!parsed.success) {
+        return c.json({ success: false, error: parsed.error.issues[0].message }, 400);
+      }
+    }
+
+    const domainResult = getRequiredDomainFromRequest(c);
+    if (!domainResult.valid) {
       return c.json(
-        { success: false, error: 'Validation failed', details: result.error.issues },
+        {
+          success: false,
+          error: domainResult.error,
+          supportedDomains: SUPPORTED_DOMAINS,
+        },
         400,
       );
     }
-    const { path: _path, ...fields } = result.data;
-    if (Object.values(fields).some(value => value !== undefined)) patch = fields;
-    acknowledged = readCredentialAcknowledgement(body);
-    const expected = readExpectedUpdatedAt(isRecord(body) ? body : {});
-    if (!expected.valid) return c.json(EXPECTED_UPDATED_AT_REFUSAL, 400);
-    expectedUpdatedAt = expected.value;
-  }
 
-  // The source, read ONCE here (v1.38.0): the credential guard, the merge and
-  // the audit row use this record, and migrateRoute only confirms it is still
-  // the same before writing. A source that has gone is 404, one replaced in
-  // between 409 ROUTE_SOURCE_CHANGED, an unreadable one 409
-  // ROUTE_RECORD_INVALID; nothing is re-read and moved in its place.
-  const source = presentRoute(await getRoute(c.env.ROUTES, domain, oldPath));
-  if (!source) {
-    throw new HTTPException(404, { message: `Route not found: ${oldPath}` });
-  }
-  // Changed since the client loaded it: nothing moves (v1.40.0)
-  if (expectedUpdatedAt !== undefined && source.updatedAt !== expectedUpdatedAt) {
-    throw new RouteSourceChangedError();
-  }
+    const domain = domainResult.domain;
 
-  // The link-preview rules (v1.48.0) on the EFFECTIVE moved record, before
-  // anything moves: when the patch touches the preview or the type, as an
-  // update checks them, and on every move to a wildcard path, where no
-  // preview may be (a route with no preview passes)
-  const effectiveRoute = { ...applyRoutePatch(source, patch ?? {}), path: normalizePath(newPath) };
-  if ((patch && patchAppliesPreviewRules(patch)) || isWildcardRoutePath(effectiveRoute.path)) {
-    const previewRefusal = previewRuleError(effectiveRoute);
-    if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
-  }
+    // The same path once normalised: refused before anything is read
+    if (normalizePath(oldPath) === normalizePath(newPath)) {
+      return c.json({ success: false, error: 'Old path and new path cannot be the same' }, 400);
+    }
 
-  let credentialParams: string[] = [];
-  if (patch) {
-    // As an update guards it: the EFFECTIVE moved record, before anything moves
-    credentialParams = credentialTargetParameters(
-      mergeRoutePatch(source, patch, normalizePath(newPath)),
-    );
-    if (credentialParams.length > 0 && !acknowledged) {
-      return c.json(
-        credentialTargetRefusal(
-          credentialParams,
-          patch.target === undefined ? "This route's stored target" : 'This route target',
-        ),
-        400,
+    // An optional patch (v1.38.0): the other fields of an edit that also
+    // changes the path, applied to the moved record in the SAME single write at
+    // the new key. KV takes one write per key per second, so a move followed by
+    // an update of the new key could lose the update. The patch is validated as
+    // an update body; the credential guard and the size checks run on the
+    // merged record, and a refusal moves nothing. No body, an empty one, `{}`,
+    // or one with no field besides `path` (every other key stripped by the
+    // schema) moves the record unedited, as before: no credential guard, no
+    // patch in the audit row.
+    const rawBody = await c.req.text();
+    let patch: RoutePatch | undefined;
+    let acknowledged = false;
+    // The client precondition (v1.40.0), as on PUT: checked against the source
+    let expectedUpdatedAt: number | undefined;
+    if (rawBody.trim() !== '') {
+      // A body is optional here; one that is sent says it is JSON (the body
+      // guard refused anything else before this handler ran)
+      let sent: unknown;
+      try {
+        sent = JSON.parse(rawBody);
+      } catch {
+        return c.json({ success: false, error: 'Invalid JSON body' }, 400);
+      }
+      // The link as it was read names the old path, as it will be the new one
+      const body = readLink(sent, { domain, paths: [oldPath, newPath] });
+      refuseUnknownFields(body, UPDATE_FIELDS);
+      // Parsed as an update body, whose `path` is the route's own: here the new
+      // path, which the move sets itself
+      const result = UpdateRouteSchema.safeParse(
+        isRecord(body) ? { ...body, path: newPath } : body,
       );
+      if (!result.success) {
+        return c.json(
+          { success: false, error: 'Validation failed', details: result.error.issues },
+          400,
+        );
+      }
+      const { path: _path, ...fields } = result.data;
+      if (Object.values(fields).some(value => value !== undefined)) patch = fields;
+      acknowledged = readCredentialAcknowledgement(body);
+      const expected = readExpectedUpdatedAt(isRecord(body) ? body : {});
+      if (!expected.valid) return c.json(EXPECTED_UPDATED_AT_REFUSAL, 400);
+      expectedUpdatedAt = expected.value;
     }
-    // Changes that name the preview image have it measured (v1.48.0)
-    const imageSize = await previewImageSizeForWrite(
-      c.env,
-      effectiveRoute,
-      patchTouchesPreviewImage(patch),
-    );
-    if (isPreviewImageRefusal(imageSize)) {
-      return c.json({ success: false, error: imageSize.error }, 400);
-    }
-    if (imageSize) patch = { ...patch, ...imageSize };
-  }
 
-  try {
-    const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, { source, patch });
-
-    if (!route) {
+    // The source, read ONCE here (v1.38.0): the credential guard, the merge and
+    // the audit row use this record, and migrateRoute only confirms it is still
+    // the same before writing. A source that has gone is 404, one replaced in
+    // between 409 ROUTE_SOURCE_CHANGED, an unreadable one 409
+    // ROUTE_RECORD_INVALID; nothing is re-read and moved in its place.
+    const source = presentRoute(await getRoute(c.env.ROUTES, domain, oldPath));
+    if (!source) {
       throw new HTTPException(404, { message: `Route not found: ${oldPath}` });
     }
-
-    // Audit log
-    try {
-      const actor = getActorInfo(c);
-      c.executionCtx.waitUntil(
-        recordAuditLog(c.env.DB, {
-          domain,
-          action: 'migrate',
-          actorLogin: actor.login,
-          actorName: actor.name,
-          path: newPath,
-          details: JSON.stringify({
-            oldPath,
-            newPath,
-            route,
-            // A move that also edited the route keeps the parsed edit and
-            // the record before it (v1.38.0)
-            ...(patch ? { before: source, edited: patch } : {}),
-            ...(credentialParams.length > 0
-              ? { credentialTargetAcknowledged: credentialParams }
-              : {}),
-          }),
-          ipAddress: c.req.header('CF-Connecting-IP') || null,
-        }),
-      );
-    } catch {
-      /* skip in tests */
+    // Changed since the client loaded it: nothing moves (v1.40.0)
+    if (expectedUpdatedAt !== undefined && source.updatedAt !== expectedUpdatedAt) {
+      throw new RouteSourceChangedError();
     }
 
-    // BOTH paths: the old URL now 404s but still serves cached bytes (when the
-    // route served r2 before the move or after it), and the new URL may hold a
-    // cached 404 or a previously-deleted route's body.
-    purgeRouteUrlIfR2(c, route.type === 'r2' ? route : source, domain, oldPath);
-    purgeRouteUrlIfR2(c, route, domain, newPath);
+    // The link-preview rules (v1.48.0) on the EFFECTIVE moved record, before
+    // anything moves: when the patch touches the preview or the type, as an
+    // update checks them, and on every move to a wildcard path, where no
+    // preview may be (a route with no preview passes)
+    const effectiveRoute = {
+      ...applyRoutePatch(source, patch ?? {}),
+      path: normalizePath(newPath),
+    };
+    if ((patch && patchAppliesPreviewRules(patch)) || isWildcardRoutePath(effectiveRoute.path)) {
+      const previewRefusal = previewRuleError(effectiveRoute);
+      if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
+    }
 
-    return c.json({
-      success: true,
-      data: route,
-      message: `Route migrated from ${oldPath} to ${newPath}`,
-    });
-  } catch (error) {
-    // Only a refusal's own text is answered: any other error is not one, may
-    // follow the first of the two writes, and names a KV key
-    if (!(error instanceof RouteMoveRefusedError)) throw error;
-    return c.json({ success: false, error: error.message }, error.status);
-  }
-});
+    let credentialParams: string[] = [];
+    if (patch) {
+      // As an update guards it: the EFFECTIVE moved record, before anything moves
+      credentialParams = credentialTargetParameters(
+        mergeRoutePatch(source, patch, normalizePath(newPath)),
+      );
+      if (credentialParams.length > 0 && !acknowledged) {
+        return c.json(
+          credentialTargetRefusal(
+            credentialParams,
+            patch.target === undefined ? "This route's stored target" : 'This route target',
+          ),
+          400,
+        );
+      }
+      // Changes that name the preview image have it measured (v1.48.0)
+      const imageSize = await previewImageSizeForWrite(
+        c.env,
+        effectiveRoute,
+        patchTouchesPreviewImage(patch),
+      );
+      if (isPreviewImageRefusal(imageSize)) {
+        return c.json({ success: false, error: imageSize.error }, 400);
+      }
+      if (imageSize) patch = { ...patch, ...imageSize };
+    }
+
+    try {
+      const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, { source, patch });
+
+      if (!route) {
+        throw new HTTPException(404, { message: `Route not found: ${oldPath}` });
+      }
+
+      // Audit log
+      try {
+        const actor = getActorInfo(c);
+        c.executionCtx.waitUntil(
+          recordAuditLog(c.env.DB, {
+            domain,
+            action: 'migrate',
+            actorLogin: actor.login,
+            actorName: actor.name,
+            path: newPath,
+            details: JSON.stringify({
+              oldPath,
+              newPath,
+              route,
+              // A move that also edited the route keeps the parsed edit and
+              // the record before it (v1.38.0)
+              ...(patch ? { before: source, edited: patch } : {}),
+              ...(credentialParams.length > 0
+                ? { credentialTargetAcknowledged: credentialParams }
+                : {}),
+            }),
+            ipAddress: c.req.header('CF-Connecting-IP') || null,
+          }),
+        );
+      } catch {
+        /* skip in tests */
+      }
+
+      // BOTH paths: the old URL now 404s but still serves cached bytes (when the
+      // route served r2 before the move or after it), and the new URL may hold a
+      // cached 404 or a previously-deleted route's body.
+      purgeRouteUrlIfR2(c, route.type === 'r2' ? route : source, domain, oldPath);
+      purgeRouteUrlIfR2(c, route, domain, newPath);
+
+      return c.json({
+        success: true,
+        data: route,
+        message: `Route migrated from ${oldPath} to ${newPath}`,
+      });
+    } catch (error) {
+      // Only a refusal's own text is answered: any other error is not one, may
+      // follow the first of the two writes, and names a KV key
+      if (!(error instanceof RouteMoveRefusedError)) throw error;
+      return c.json({ success: false, error: error.message }, error.status);
+    }
+  },
+);
 
 /**
  * GET /api/changelog - The engineering changelog, for authenticated callers
@@ -1622,12 +1672,14 @@ adminRoutes.get('/metadata/og', async c => {
  * - fromDomain: Source domain (required)
  * - toDomain: Destination domain (required)
  */
-adminRoutes.post('/routes/transfer', routeWriteBodyLimit, async c => {
+adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async c => {
   // The RAW body is kept: the request-only `acknowledgeCredentialTarget` flag
   // is read from it below and is never part of the parsed shape.
   const body: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+
+  refuseUnknownFields(body, TRANSFER_FIELDS);
 
   // Types first, before any lookup or mutation. The field checks below keep
   // their own messages for a present-but-unusable value.
@@ -1782,7 +1834,7 @@ export const NORMALIZE_CASE_STORAGE_FAILURE =
  * migrates any routes with non-lowercase paths to their lowercase equivalent.
  * Idempotent — safe to re-run.
  */
-adminRoutes.post('/routes/normalize-case', async c => {
+adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), async c => {
   // The readable routes only: an unreadable record's path cannot be known to
   // need lower-casing from its value, and it is never re-keyed (its listing
   // row and the recovery delete are the way to deal with it)

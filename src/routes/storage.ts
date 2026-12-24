@@ -18,7 +18,7 @@ import {
 import type { Context } from 'hono';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
-import { type ZodType, z } from 'zod';
+import { z } from 'zod';
 import { recordAuditLog } from '../db/analytics';
 import {
   carryFileComment,
@@ -36,6 +36,7 @@ import { type ByteRange, isR2InvalidRange, parseByteRange } from '../utils/byte-
 import { purgeR2CacheForObject } from '../utils/cache';
 import { CodedHTTPException } from '../utils/coded-http-exception';
 import { errorName } from '../utils/error-name';
+import { knownRequest, readKnownForm, refuseUnknownFields } from '../utils/known-fields';
 import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
 import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
 import { validateR2Key } from '../utils/path-validation';
@@ -112,10 +113,15 @@ function getActorInfo(c: { req: { header: (name: string) => string | undefined }
  * decided here — before the handler makes any R2 or D1 call. The handler's own
  * checks (empty values, `validateR2Key`, bucket lookups) still run afterwards.
  */
-async function parseJsonBody<T>(c: Context<AppEnv>, schema: ZodType<T>, what: string): Promise<T> {
+async function parseJsonBody<S extends z.ZodObject>(
+  c: Context<AppEnv>,
+  schema: S,
+  what: string,
+): Promise<z.output<S>> {
   const raw: unknown = await c.req.json<unknown>().catch(() => {
     throw new HTTPException(400, { message: 'Invalid JSON body' });
   });
+  refuseUnknownFields(raw, schema.shape);
   const parsed = schema.safeParse(raw);
   if (!parsed.success) {
     const issue = parsed.error.issues[0];
@@ -632,7 +638,7 @@ function keyPath(key: string): string {
  * keyed request that sends the same fetch metadata). `url` is a path on the
  * dashboard origin: the download plus `?media=`.
  */
-storageRoutes.post('/:bucket/media-address', jsonWriteLimit, async c => {
+storageRoutes.post('/:bucket/media-address', knownRequest(), jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   const bucket = getBucket(c.env, bucketName);
   if (!bucket) {
@@ -678,7 +684,7 @@ storageRoutes.post('/:bucket/media-address', jsonWriteLimit, async c => {
 });
 
 // POST /:bucket/upload - Upload file
-storageRoutes.post('/:bucket/upload', async c => {
+storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -689,7 +695,11 @@ storageRoutes.post('/:bucket/upload', async c => {
     throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
   }
 
-  const body = await c.req.parseBody();
+  const body = await readKnownForm(c, {
+    known: ['file', 'key', 'overwrite', 'comments'],
+    files: ['file'],
+    flags: ['overwrite'],
+  });
   const file = body['file'];
   const key = body['key'];
   const overwrite = body['overwrite'] === 'true';
@@ -847,7 +857,7 @@ storageRoutes.post('/:bucket/upload', async c => {
 });
 
 // DELETE /:bucket/objects/:key{.+} - Delete object
-storageRoutes.delete('/:bucket/objects/:key{.+}', async c => {
+storageRoutes.delete('/:bucket/objects/:key{.+}', knownRequest([], { noBody: true }), async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -916,7 +926,7 @@ storageRoutes.delete('/:bucket/objects/:key{.+}', async c => {
 });
 
 // POST /:bucket/rename - Rename/move object
-storageRoutes.post('/:bucket/rename', jsonWriteLimit, async c => {
+storageRoutes.post('/:bucket/rename', knownRequest(), jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -1055,7 +1065,7 @@ storageRoutes.post('/:bucket/rename', jsonWriteLimit, async c => {
 });
 
 // POST /:bucket/move - Move object to a different bucket
-storageRoutes.post('/:bucket/move', jsonWriteLimit, async c => {
+storageRoutes.post('/:bucket/move', knownRequest(), jsonWriteLimit, async c => {
   const sourceBucketName = c.req.param('bucket');
   if (isReadOnlyBucket(sourceBucketName)) {
     return c.json(
@@ -1230,6 +1240,7 @@ storageRoutes.post('/:bucket/move', jsonWriteLimit, async c => {
 // PUT /:bucket/metadata/:key{.+} - Update metadata
 storageRoutes.put(
   '/:bucket/metadata/:key{.+}',
+  knownRequest(),
   writeBodyLimit(METADATA_WRITE_MAX_BYTES, 'file settings'),
   async c => {
     const bucketName = c.req.param('bucket');
@@ -1327,7 +1338,7 @@ storageRoutes.put(
 // so the edit is a single UPSERT with no object copy. Unlike the metadata
 // endpoint, this works regardless of file size (no copy-size guard) and an
 // empty/null comment clears the note.
-storageRoutes.put('/:bucket/comment/:key{.+}', jsonWriteLimit, async c => {
+storageRoutes.put('/:bucket/comment/:key{.+}', knownRequest(), jsonWriteLimit, async c => {
   const bucketName = c.req.param('bucket');
   if (isReadOnlyBucket(bucketName)) {
     return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
@@ -1413,7 +1424,7 @@ storageRoutes.put('/:bucket/comment/:key{.+}', jsonWriteLimit, async c => {
  * Requires CLOUDFLARE_API_TOKEN with Zone > Cache Purge permission.
  * Gracefully degrades without it (returns URLs but purged=0).
  */
-storageRoutes.post('/:bucket/purge-cache/:key{.+}', async c => {
+storageRoutes.post('/:bucket/purge-cache/:key{.+}', knownRequest([], { noBody: true }), async c => {
   const bucketName = c.req.param('bucket') as AllR2BucketName;
   const key = c.req.param('key');
 

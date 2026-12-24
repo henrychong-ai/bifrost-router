@@ -329,9 +329,14 @@ describe('admin JSON bodies must be sent as JSON (415)', () => {
   // the feedback submission take multipart, and no other body route does
   it('exempts exactly the registered upload and feedback routes', () => {
     const app = new Hono<AppEnv>().route('/api', adminRoutes);
-    const bodyRoutes = app.routes.filter(({ method }) =>
-      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method),
-    );
+    // Once each: a route's own middleware is in the table beside its handler
+    const bodyRoutes = [
+      ...new Map(
+        app.routes
+          .filter(({ method }) => ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method))
+          .map(({ method, path }) => [`${method} ${path}`, { method, path }]),
+      ).values(),
+    ];
     // The routes were read: a few known body routes are among them
     expect(bodyRoutes.map(({ method, path }) => `${method} ${path}`)).toEqual(
       expect.arrayContaining([

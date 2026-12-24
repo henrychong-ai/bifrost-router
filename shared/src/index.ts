@@ -516,6 +516,15 @@ export {
 } from './tools.js';
 // Types
 export * from './types.js';
+// A write refuses a field it does not know: one text for the API and the MCP tools
+export {
+  droppedFields,
+  ROUTE_FIELDS_SET_BY_SERVER,
+  UNKNOWN_FIELD,
+  unknownArgumentsIn,
+  unknownFieldsIn,
+  unknownFieldsText,
+} from './unknown-fields.js';
 // Contact-card name rules (v1.42.0): the shown name (vCard FN) and the filled
 // test, one source for the serializer, QR search, and the dashboard form.
 export {

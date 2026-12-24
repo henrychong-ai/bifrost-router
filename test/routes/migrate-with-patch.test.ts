@@ -115,7 +115,8 @@ describe('POST /api/routes/migrate with the rest of the edit', () => {
       routeKey(DOMAIN, '/promo'),
       JSON.stringify({ ...STORED, target: 'https://example.com/cb?token=LIVE' }),
     );
-    const bodies = [{}, { path: '/elsewhere' }, { targte: 'https://x.example', foo: 1 }];
+    // The link's own paths, the old and the new, are no change either
+    const bodies = [{}, { path: '/plain-0' }, { path: '/plain-2', updatedAt: 1 }];
     for (const [index, body] of bodies.entries()) {
       const from = index === 0 ? '/promo' : `/plain-${index - 1}`;
       const response = await migrate(
@@ -133,11 +134,11 @@ describe('POST /api/routes/migrate with the rest of the edit', () => {
     }
   });
 
-  it('audits the parsed patch as edited: never the path, a stripped key or the flag', async () => {
+  it('audits the parsed patch as edited: never the path, a field the Worker sets or the flag', async () => {
     const response = await migrate({
       cacheControl: 'no-store',
-      path: '/ignored',
-      targte: 'https://x.example',
+      path: '/promo',
+      createdAt: 5,
       acknowledgeCredentialTarget: true,
     });
     expect(response.status).toBe(200);
@@ -145,7 +146,15 @@ describe('POST /api/routes/migrate with the rest of the edit', () => {
   });
 
   it('refuses a body that is not JSON or not a valid patch, moving nothing', async () => {
-    for (const body of ['{not json', { statusCode: 303 }, { type: 'bogus' }, [1]]) {
+    for (const body of [
+      '{not json',
+      { statusCode: 303 },
+      { type: 'bogus' },
+      [1],
+      { targte: 'https://x.example' },
+      { path: '/elsewhere' },
+      { domain: 'secondary.example.net' },
+    ]) {
       const response = await migrate(body);
       expect(response.status).toBe(400);
       expect(await stored('/promo')).toMatchObject({ path: '/promo' });

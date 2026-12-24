@@ -1,7 +1,19 @@
 openapi: 3.0.3
 info:
   title: Bifrost Admin API
-  description: Edge router management API for route configuration and analytics
+  description: >-
+    Edge router management API for route configuration and analytics.
+
+
+    A write refuses what it does not know: an unknown field of its body or form
+    (nested ones included) or an unknown query parameter answers 400
+    `UNKNOWN_FIELD` and names it; a field sent twice, a flag that is neither
+    `true` nor `false`, and a body sent where none is read answer 400
+    `INVALID_FIELD`. Nothing is changed then. A route or QR code that was read
+    can be sent back whole: the fields the server sets (`createdAt`,
+    `updatedAt`, `createdBy`, `previewImageWidth`, `previewImageHeight`) are
+    ignored, and `domain`, and on an update `path` or `id`, are accepted when
+    they name the very record.
   version: 1.52.0
   contact:
     name: Bifrost Maintainers

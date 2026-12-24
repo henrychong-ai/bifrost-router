@@ -40,6 +40,7 @@ import {
   TransferRouteToolInputSchema,
   UpdateQrToolInputSchema,
   UpdateRouteToolInputSchema,
+  unknownArgumentsIn,
 } from '@bifrost/shared';
 import type { z } from 'zod';
 import {
@@ -103,6 +104,10 @@ function validated<S extends z.ZodType>(
     if (early !== undefined) return early;
     const parsed = schema.safeParse(args);
     if (!parsed.success) return invalidArgumentsError(name, parsed.error);
+    // The schema leaves out a name it does not know, so the tool would write
+    // without it: refused before anything is sent
+    const unknown = unknownArgumentsIn(name, args, parsed.data);
+    if (unknown !== undefined) return `Error: invalid arguments for ${name}: ${unknown}`;
     return run(client, parsed.data);
   };
 }

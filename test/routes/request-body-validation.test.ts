@@ -274,7 +274,7 @@ describe('request-body validation (storage and route write endpoints)', () => {
     expect(data.details.map(issue => issue.path.join('.'))).toEqual(['toDomain']);
   });
 
-  it('rename: still ignores undeclared keys', async () => {
+  it('rename: refuses a key it does not know, renaming nothing', async () => {
     await env.FILES_BUCKET.put('validation/rename-src.txt', 'x');
 
     const response = await send(
@@ -288,9 +288,14 @@ describe('request-body validation (storage and route write endpoints)', () => {
       }),
     );
 
-    expect(response.status).toBe(200);
-    expect(await env.FILES_BUCKET.head('validation/rename-dst.txt')).not.toBeNull();
-    expect(await env.FILES_BUCKET.head('validation/rename-src.txt')).toBeNull();
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({
+      success: false,
+      error: 'UNKNOWN_FIELD',
+      message: 'Unknown field: note. Nothing was changed.',
+    });
+    expect(await env.FILES_BUCKET.head('validation/rename-dst.txt')).toBeNull();
+    expect(await env.FILES_BUCKET.head('validation/rename-src.txt')).not.toBeNull();
   });
 
   it('move: still treats a null destinationKey as "keep the source key"', async () => {

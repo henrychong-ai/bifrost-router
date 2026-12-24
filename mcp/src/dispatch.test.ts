@@ -354,3 +354,53 @@ describe('stringified numeric and boolean arguments keep working', () => {
     expect(advertised.filter(field => !covered.has(field))).toEqual([]);
   });
 });
+
+describe('an argument the tool does not know', () => {
+  const at = { domain: DOMAIN };
+  const file = { bucket: 'files', key: 'a.txt' };
+  const WRITES: Record<string, Record<string, unknown>> = {
+    create_route: { ...at, path: '/a', type: 'redirect', target: 'https://example.org/' },
+    update_route: { ...at, path: '/a', target: 'https://example.org/' },
+    delete_route: { ...at, path: '/a' },
+    toggle_route: { ...at, path: '/a', enabled: false },
+    migrate_route: { ...at, oldPath: '/a', newPath: '/b' },
+    transfer_route: { path: '/a', from_domain: DOMAIN, to_domain: 'secondary.example.net' },
+    upload_object: { ...file, content_base64: 'YQ==' },
+    delete_object: file,
+    rename_object: { bucket: 'files', old_key: 'a.txt', new_key: 'b.txt' },
+    move_object: { ...file, destination_bucket: 'assets' },
+    update_object_metadata: { ...file, content_type: 'text/plain' },
+    update_object_comment: { ...file, comment: 'x' },
+    purge_cache: file,
+    create_qr: { ...at, type: 'text', payload: { text: 'x' } },
+    update_qr: { ...at, id: 'code', description: 'x' },
+    delete_qr: { ...at, id: 'code' },
+  };
+
+  it('is tested for every tool that writes', () => {
+    const writes = toolDefinitions
+      .map(tool => tool.name)
+      .filter(name => !/^(get|list)_/.test(name));
+    expect(Object.keys(WRITES).toSorted()).toEqual(writes.toSorted());
+  });
+
+  it.each(Object.entries(WRITES))('%s refuses it and sends nothing', async (name, args) => {
+    expect(await callTool(client, name, { ...args, colour: 'red' })).toBe(
+      `Error: invalid arguments for ${name}: Unknown argument: colour. Nothing was changed.`,
+    );
+    expect(calls).toEqual([]);
+    // The same call without it goes out
+    await callTool(client, name, args);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('is refused inside an argument too, and ignored by a tool that reads', async () => {
+    const linkedRoute = { domain: DOMAIN, path: '/a', colour: 'red' };
+    expect(await callTool(client, 'update_qr', { ...at, id: 'code', linkedRoute })).toContain(
+      'Unknown argument: linkedRoute.colour.',
+    );
+    expect(calls).toEqual([]);
+    await callTool(client, 'list_routes', { ...at, colour: 'red' });
+    expect(calls).toHaveLength(1);
+  });
+});

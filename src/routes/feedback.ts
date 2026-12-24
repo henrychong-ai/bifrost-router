@@ -52,6 +52,7 @@ import {
   redactSensitive,
   sanitizeFeedbackText,
   TriageFeedbackRequestSchema,
+  TriageFeedbackSchema,
   uuidv7,
 } from '@bifrost/shared';
 import type { Context } from 'hono';
@@ -71,6 +72,7 @@ import type { AppEnv } from '../types';
 import { guard, isRecord, logInvalidBoundary, readStoredJson } from '../utils/boundary';
 import { CodedHTTPException } from '../utils/coded-http-exception';
 import { scheduleFeedbackSlackNotice } from '../utils/feedback-slack-notice';
+import { knownRequest, readKnownForm, refuseUnknownFields } from '../utils/known-fields';
 import { fenceMarkdownText, markdownCodeSpan } from '../utils/markdown-literal';
 
 export const feedbackRoutes = new Hono<AppEnv>();
@@ -133,7 +135,7 @@ function auditFeedback(
 // ---------------------------------------------------------------------------
 // POST /api/feedback — submit (multipart)
 // ---------------------------------------------------------------------------
-feedbackRoutes.post('/', async c => {
+feedbackRoutes.post('/', knownRequest(), async c => {
   const bucket = feedbackBucket(c);
 
   // Reject an oversized body BEFORE buffering the multipart payload (≤ 3
@@ -148,7 +150,24 @@ feedbackRoutes.post('/', async c => {
     throw new HTTPException(413, { message: 'feedback submission too large' });
   }
 
-  const body = await c.req.parseBody({ all: true });
+  const body = await readKnownForm(c, {
+    known: [
+      'type',
+      'title',
+      'description',
+      'priority',
+      'steps',
+      'expected',
+      'actual',
+      'submitterEmail',
+      'submitterName',
+      'context',
+      'capture',
+      'screenshot',
+    ],
+    files: ['screenshot'],
+    repeatable: ['screenshot'],
+  });
 
   // ====================================================================
   // Validate EVERYTHING before any R2 write — a rejected submission must
@@ -512,10 +531,11 @@ feedbackRoutes.get('/:id/attachment/:key{.+}', async c => {
 /** The 503 of a triage that was stored but could not be read back. */
 export const FEEDBACK_SAVED_UNREAD_MESSAGE =
   'The change was saved, but the item could not be read back. Reload it to see it.';
-feedbackRoutes.patch('/:id', async c => {
+feedbackRoutes.patch('/:id', knownRequest(), async c => {
   const id = c.req.param('id');
 
   const raw: unknown = await c.req.json<unknown>().catch(() => null);
+  refuseUnknownFields(raw, TriageFeedbackSchema.shape);
   const parsed = TriageFeedbackRequestSchema.safeParse(raw);
   if (!parsed.success) {
     throw new HTTPException(400, {
@@ -563,7 +583,7 @@ feedbackRoutes.patch('/:id', async c => {
 // ---------------------------------------------------------------------------
 // DELETE /api/feedback/:id — delete (cascades R2 artifacts)
 // ---------------------------------------------------------------------------
-feedbackRoutes.delete('/:id', async c => {
+feedbackRoutes.delete('/:id', knownRequest([], { noBody: true }), async c => {
   const id = c.req.param('id');
 
   const existing = await getFeedbackById(c.env.DB, id);
