@@ -946,6 +946,8 @@ export const R2UpdateMetadataRequestSchema = z.object({
   contentType: z.string().optional(),
   cacheControl: z.string().optional(),
   contentDisposition: z.string().optional(),
+  // Only this version of the object is changed
+  expectedVersion: z.string().optional(),
 });
 
 /**

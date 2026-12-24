@@ -632,6 +632,13 @@ export interface R2ObjectInfo {
   customMetadata?: Record<string, string> | undefined;
 
   /**
+   * The object's R2 version: new with every write of the object, also
+   * of the same bytes. A replacement, a metadata update and a delete take it
+   * back as `expectedVersion`. Absent only in an older Worker's answer.
+   */
+  version?: string | undefined;
+
+  /**
    * Free-text comment / note for this file, stored in the D1 `file_comments`
    * sidecar keyed by (bucket, key). Present only when a comment exists.
    */
@@ -648,6 +655,13 @@ export interface R2ObjectInfo {
    * edit must not start from an empty field.
    */
   commentUnreadable?: true;
+
+  /**
+   * Only in the answer to an upload, rename or move: the file was
+   * written, but its note was not, or may be wrong. A whole sentence for the
+   * reader; it holds the text of a note that was not saved.
+   */
+  noteWarning?: string;
 }
 
 /**

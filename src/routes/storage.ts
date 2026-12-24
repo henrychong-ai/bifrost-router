@@ -1,4 +1,4 @@
-import type { AllR2BucketName, AuditAction, R2ObjectInfo } from '@bifrost/shared';
+import type { AllR2BucketName, R2ObjectInfo } from '@bifrost/shared';
 import {
   ALL_R2_BUCKETS,
   CommentSchema,
@@ -41,7 +41,6 @@ import { ALL_BUCKET_BINDINGS, isValidR2Bucket } from '../types';
 import { type ByteRange, isR2InvalidRange, parseByteRange } from '../utils/byte-range';
 import { purgeR2CacheForObject } from '../utils/cache';
 import { CodedHTTPException } from '../utils/coded-http-exception';
-import { errorName } from '../utils/error-name';
 import { knownRequest, readKnownForm, refuseUnknownFields } from '../utils/known-fields';
 import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
 import { MEDIA_ADDRESS_RESPONSE_HEADERS } from '../utils/media-response';
@@ -50,11 +49,20 @@ import { writeBodyLimit } from '../utils/write-body-limit';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 import {
   auditWrite,
+  createOnly,
   getActorInfo,
+  newHeaderError,
   objectChanged,
+  onlyOver,
+  purgeObjectCache,
+  saveUploadNote,
+  settingsToStore,
   stillThere,
   storageRefusal,
+  toR2ObjectInfo,
+  type UploadSettings,
   unsavedNote,
+  writeUnconfirmed,
 } from './storage-writes';
 
 const DEFAULT_R2_COPY_SIZE_LIMIT_MB = 100;
@@ -73,25 +81,6 @@ function getBucket(env: Bindings, bucketName: string): R2Bucket | null {
   const bindingName = ownEntry(ALL_BUCKET_BINDINGS, bucketName);
   if (!bindingName) return null;
   return ((env as Record<string, unknown>)[bindingName] as R2Bucket | undefined) ?? null;
-}
-
-function toR2ObjectInfo(obj: R2Object): R2ObjectInfo {
-  return {
-    key: obj.key,
-    size: obj.size,
-    etag: obj.etag,
-    uploaded: obj.uploaded.toISOString(),
-    httpMetadata: obj.httpMetadata
-      ? {
-          contentType: obj.httpMetadata.contentType,
-          cacheControl: obj.httpMetadata.cacheControl,
-          contentDisposition: obj.httpMetadata.contentDisposition,
-          contentLanguage: obj.httpMetadata.contentLanguage,
-          contentEncoding: obj.httpMetadata.contentEncoding,
-        }
-      : undefined,
-    customMetadata: obj.customMetadata,
-  };
 }
 
 function isReadOnlyBucket(name: string): boolean {
@@ -171,17 +160,6 @@ const jsonWriteLimit = writeBodyLimit(JSON_WRITE_MAX_BYTES, 'storage writes');
 export const storageRoutes = new Hono<AppEnv>();
 
 /**
- * The R2 `put` condition "only if no object exists at the key" (v1.48.0): the
- * RFC 7232 `If-None-Match: *` header, which R2's `onlyIf` accepts (every
- * conditional header but `If-Range`). A failed condition makes `put` answer
- * `null` and store nothing. A fresh `Headers` each call: one is never shared
- * between writes.
- */
-function createOnly(): Headers {
-  return new Headers({ 'If-None-Match': '*' });
-}
-
-/**
  * The plain upload conflict (v1.48.0: with the code `STORE_OBJECT_EXISTS`
  * beside the unchanged text, so a client can tell it from the preview-image
  * refusal): the key holds an object and the upload does not overwrite, or
@@ -192,54 +170,6 @@ function objectExistsRefusal(key: string) {
 }
 
 // GET /buckets - List all R2 buckets
-/**
- * Fire-and-forget edge-cache purge for one object key.
- *
- * Deliberately NOT inside an audit-logging try block: cache invalidation is a
- * correctness concern (stale bytes keep serving from every PoP until max-age
- * expires) and must not be skipped because an unrelated audit write threw.
- *
- * The purge promise carries its own rejection handler. An unhandled rejection
- * inside `waitUntil` can abort the whole invocation, so a transient Cloudflare
- * API failure must never take the mutation's response down with it — it is
- * logged and swallowed.
- */
-function purgeObjectCache(
-  c: Context<AppEnv>,
-  bucket: string,
-  key: string,
-  /**
-   * The routes serving the object, when the write has already listed them
-   * (v1.48.0: the preview-image check's scan), so the purge does not scan
-   * the route namespace a second time
-   */
-  servingRoutes?: ReadonlyArray<{ domain: string; path: string }>,
-): void {
-  try {
-    c.executionCtx.waitUntil(
-      purgeR2CacheForObject(
-        c.env.ROUTES,
-        bucket,
-        key,
-        c.env.CLOUDFLARE_API_TOKEN,
-        servingRoutes,
-      ).catch(error => {
-        console.error(
-          JSON.stringify({
-            level: 'error',
-            message: 'cache purge failed',
-            // The bucket, never the object key (v1.47.0)
-            bucket,
-            errorName: errorName(error),
-          }),
-        );
-      }),
-    );
-  } catch {
-    // executionCtx not available (e.g., in tests) - skip cache purge
-  }
-}
-
 storageRoutes.get('/buckets', async c => {
   return c.json({
     success: true,
@@ -388,7 +318,7 @@ storageRoutes.get('/:bucket/objects', async c => {
 });
 
 // GET /:bucket/meta/:key{.+} - Get object metadata
-storageRoutes.get('/:bucket/meta/:key{.+}', async c => {
+storageRoutes.get('/:bucket/meta/:key{[\\s\\S]+}', async c => {
   const bucketName = c.req.param('bucket');
   const key = c.req.param('key');
   const bucket = getBucket(c.env, bucketName);
@@ -575,7 +505,7 @@ async function serveMediaAddress(c: Context<AppEnv>, grant: MediaGrant): Promise
  * request with a verified signed media address (`mediaGrant`, set by the
  * admin chain) is served by `serveMediaAddress` instead.
  */
-storageRoutes.get('/:bucket/objects/:key{.+}', async c => {
+storageRoutes.get('/:bucket/objects/:key{[\\s\\S]+}', async c => {
   const grant = c.get('mediaGrant');
   // Awaited here, not handed back: a refusal before its first read is an
   // already-rejected promise, which workerd reports as unhandled while it is
@@ -721,13 +651,24 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   }
 
   const body = await readKnownForm(c, {
-    known: ['file', 'key', 'overwrite', 'comments'],
+    known: [
+      'file',
+      'key',
+      'overwrite',
+      'comments',
+      'expectedVersion',
+      'cacheControl',
+      'contentDisposition',
+    ],
     files: ['file'],
     flags: ['overwrite'],
   });
   const file = body['file'];
   const key = body['key'];
   const overwrite = body['overwrite'] === 'true';
+  // With `overwrite`: the `version` of the object to replace. The
+  // upload is refused unless that very version is there
+  const expectedVersion = body['expectedVersion'];
   // Optional free-text comment. Only touch the comment store when the field is
   // present, so an overwrite that omits it preserves the existing note.
   const commentsRaw = body['comments'];
@@ -739,17 +680,28 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   if (!key || typeof key !== 'string') {
     throw new HTTPException(400, { message: 'Key is required' });
   }
+  if (expectedVersion !== undefined && !overwrite) {
+    throw new HTTPException(400, { message: 'expectedVersion needs overwrite=true' });
+  }
+  const { cacheControl, contentDisposition } = body;
+  const sentSettings: UploadSettings = {
+    ...(typeof cacheControl === 'string' && { cacheControl }),
+    ...(typeof contentDisposition === 'string' && { contentDisposition }),
+  };
 
   // Key normalization (v1.27.0, flag-gated) — a NEW-key site. Normalize to
-  // lowercase-kebab when R2_KEY_NORMALIZE === 'sanitize'.
-  // Replace-keeps-existing-key: when OVERWRITING and the normalized key would
-  // differ from an EXISTING object stored at the raw key, keep the raw key so
-  // the overwrite hits that object instead of orphaning it under a new key.
-  let normalizeKey = c.env.R2_KEY_NORMALIZE === 'sanitize'; // gitleaks:allow
+  // lowercase-kebab when R2_KEY_NORMALIZE === 'sanitize'. Replace-keeps-existing-key:
+  // when OVERWRITING and the normalized key would differ from an EXISTING object stored
+  // at the raw key, keep the raw key so the overwrite hits that object instead of
+  // orphaning it under a new key. That read is also the existence read below: a second
+  // one could find it deleted, and the upload would then create a key it should not. A
+  // caller that names the version it replaces names its exact key too
+  let normalizeKey = expectedVersion === undefined && c.env.R2_KEY_NORMALIZE === 'sanitize'; // gitleaks:allow
+  let existingAtRaw: R2Object | null = null;
   if (normalizeKey && overwrite) {
     const raw = validateR2Key(key);
     if (raw.valid && normalizeR2Key(raw.sanitizedKey) !== raw.sanitizedKey) {
-      const existingAtRaw = await bucket.head(raw.sanitizedKey);
+      existingAtRaw = await bucket.head(raw.sanitizedKey);
       if (existingAtRaw) normalizeKey = false;
     }
   }
@@ -772,25 +724,34 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
     }
   }
 
-  const existing = await bucket.head(validation.sanitizedKey);
-  // No new object under a key with hidden characters, judged on the key as sent
-  // (the normaliser would drop them silently). Replacing an object already
-  // stored under that very key makes no new key
-  if (hasHiddenKeyCharacter(key) && existing?.key !== key) {
-    throw new HTTPException(400, { message: HIDDEN_KEY_CHARACTER_MESSAGE });
+  const existing = existingAtRaw ?? (await bucket.head(validation.sanitizedKey));
+  if (expectedVersion !== undefined && existing?.version !== expectedVersion) {
+    return objectChanged(c, validation.sanitizedKey, 'your file was not stored');
   }
   if (existing && !overwrite) {
+    // The plain conflict carries a code, so a client can tell it from the in-use refusal
+    // below
     return c.json(objectExistsRefusal(validation.sanitizedKey), 409);
   }
 
-  // v1.48.0: an object a route (or a domain default) shows as its
-  // link-preview image is never replaced. The route stores the size measured
-  // when it named the image, and nothing measures a replacement: publish it
-  // under a new key and repoint the route. Checked only when the upload would
-  // replace an object, after the key checks and the existence read; only in a
-  // bucket that can hold a preview image. The one scan also gives the cache
-  // purge below the routes serving the object; a scan that fails writes
-  // nothing (500)
+  // The version the last read below finds is this one, or the upload is
+  // refused, so these are the values a sent one is compared with
+  const refusedHeader = newHeaderError({ contentType: file.type, ...sentSettings }, existing);
+  if (refusedHeader) throw new HTTPException(400, { message: refusedHeader });
+
+  // No new object under a key with hidden characters, judged on the key as sent (the
+  // normaliser would drop them silently). Replacing an object already stored under that
+  // very key is not a new key
+  if (hasHiddenKeyCharacter(key) && existing?.key !== key) {
+    throw new HTTPException(400, { message: HIDDEN_KEY_CHARACTER_MESSAGE });
+  }
+
+  // An object a route shows as its link-preview image is never replaced: the route
+  // stores the size measured when it named the image, and nothing measures a
+  // replacement. Publish it under a new key and repoint the route. Checked only when the
+  // upload would replace an object, after the key checks and the existence read every
+  // overwrite makes. The one scan also gives the cache purge below the routes serving
+  // the object; a scan that fails writes nothing (`checkPreviewImageNotInUse`)
   let servingRoutes: ReadonlyArray<{ domain: string; path: string }> | undefined;
   if (existing) {
     const check = await checkPreviewImageNotInUse(
@@ -803,156 +764,205 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
     servingRoutes = check.serving;
   }
 
-  // A key the `head` found empty is written create-only (v1.48.0): another
-  // writer may have created it meanwhile, and an unconditional put would
-  // replace its object. R2 answers `null`, storing nothing, when the
-  // condition fails
-  const uploaded = await bucket.put(validation.sanitizedKey, file.stream(), {
-    httpMetadata: { contentType: file.type },
-    ...(existing ? {} : { onlyIf: createOnly() }),
-  });
-  if (!uploaded && !existing) {
+  // Read again after the route scan, which can take long. The settings kept are those of
+  // this read, and one saved since the first read (the same bytes, so the condition of
+  // the put would not see it) is not undone
+  const replaced = existing && (await bucket.head(validation.sanitizedKey));
+  if (existing && replaced?.version !== existing.version) {
+    return objectChanged(c, validation.sanitizedKey, 'your file was not stored');
+  }
+
+  // A key the `head` found empty is written create-only: another writer may have created
+  // it meanwhile, and an unconditional put would replace its object. A replacement is
+  // written only over the object the last `head` found, so one deleted meanwhile does
+  // not come back and a newer one is not lost. R2 answers `null`, storing nothing, when
+  // the condition fails, and nothing below runs. A file part without a type says nothing
+  // about the new bytes: a replacement then keeps the stored type
+  const contentType = file.type || (replaced?.httpMetadata?.contentType ?? '');
+  const recordUpload = (outcome: Record<string, unknown>) =>
+    auditWrite(
+      c,
+      existing ? 'r2_replace' : 'r2_upload',
+      `${bucketName}/${validation.sanitizedKey}`,
+      {
+        bucket: bucketName,
+        key: validation.sanitizedKey,
+        contentType,
+        overwrite,
+        ...(existing && { replaced: { size: existing.size, etag: existing.etag } }),
+        ...outcome,
+      },
+    );
+  const purge = () => purgeObjectCache(c, bucketName, validation.sanitizedKey, servingRoutes);
+  // The note at the key before the file is stored: the replaced file's
+  // own, or one an earlier file left there. Only that one is written over or
+  // cleared below. An upload that touches no note does not read it
+  const noteBefore =
+    commentProvided || !existing
+      ? await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey)
+      : null;
+  let uploaded: R2Object | null;
+  try {
+    uploaded = await bucket.put(validation.sanitizedKey, file.stream(), {
+      httpMetadata: { contentType, ...settingsToStore(sentSettings, replaced) },
+      onlyIf: replaced ? onlyOver(replaced) : createOnly(),
+    });
+  } catch (cause) {
+    recordUpload({ size: file.size, unconfirmed: true });
+    purge();
+    return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'upload', cause);
+  }
+  if (!uploaded) {
+    if (existing) return objectChanged(c, validation.sanitizedKey, 'your file was not stored');
     return c.json(objectExistsRefusal(validation.sanitizedKey), 409);
   }
 
-  // Persist the file comment if one was supplied (best-effort — never fail the
-  // upload over a note). An omitted field leaves any existing comment untouched.
-  let commentValue: string | null = null;
+  // The file is stored; what cannot be done for its note is said in the answer.
+  // A new file starts without a note: one an earlier file left at its key, by a
+  // delete or move outside Bifrost or a half-finished move, is not its own
+  let noteWarning: string | undefined;
+  let savedNote: string | null = null;
   if (commentProvided) {
-    try {
-      const commentActor = getActorInfo(c);
-      const saved = await setFileComment(c.env.DB, {
+    const saved = await saveUploadNote(
+      c.env.DB,
+      {
         bucket: bucketName,
+        binding: bucket,
         key: validation.sanitizedKey,
-        comment: commentsRaw,
-        updatedBy: commentActor.login,
-        read: await getFileComment(c.env.DB, bucketName, validation.sanitizedKey),
-      });
-      commentValue = saved === 'changed' ? null : (saved.stored?.comment ?? null);
-    } catch (err) {
-      console.error(
-        JSON.stringify({
-          level: 'error',
-          message: 'Failed to set file comment on upload',
-          errorName: errorName(err),
-          bucket: bucketName,
-        }),
-      );
+        version: uploaded.version,
+      },
+      { comment: commentsRaw, updatedBy: getActorInfo(c).login, read: noteBefore },
+    );
+    savedNote = saved.stored;
+    noteWarning = saved.noteWarning;
+  } else if (!existing) {
+    const cleared =
+      noteBefore === 'unreadable'
+        ? 'failed'
+        : await deleteFileCommentAsRead(c.env.DB, bucketName, validation.sanitizedKey, noteBefore);
+    if (cleared === 'failed') {
+      noteWarning =
+        'The file was stored. It may show the note of an earlier file at this key: check it.';
     }
   }
 
-  const auditAction: AuditAction = existing ? 'r2_replace' : 'r2_upload';
-
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: auditAction,
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${bucketName}/${validation.sanitizedKey}`,
-        details: JSON.stringify({
-          bucket: bucketName,
-          key: validation.sanitizedKey,
-          size: uploaded?.size,
-          contentType: file.type,
-          overwrite,
-          ...(existing && { replaced: { size: existing.size, etag: existing.etag } }),
-          ...(commentProvided && { comment: commentValue }),
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
-    );
-  } catch {
-    // executionCtx not available in tests - skip audit logging
-  }
+  recordUpload({
+    size: uploaded.size,
+    ...(commentProvided && { comment: savedNote }),
+    ...(noteWarning !== undefined && { noteNotSaved: true }),
+  });
 
   // Replacing an object leaves the OLD bytes cached at every edge PoP under the
   // same URLs. A first upload has nothing cached to invalidate.
-  if (existing) {
-    purgeObjectCache(c, bucketName, validation.sanitizedKey, servingRoutes);
-  }
+  if (existing) purge();
 
   return c.json(
     {
       success: true,
-      data: uploaded ? toR2ObjectInfo(uploaded) : { key: validation.sanitizedKey },
+      data: { ...toR2ObjectInfo(uploaded), ...(noteWarning !== undefined && { noteWarning }) },
     },
     201,
   );
 });
 
 // DELETE /:bucket/objects/:key{.+} - Delete object
-storageRoutes.delete('/:bucket/objects/:key{.+}', knownRequest([], { noBody: true }), async c => {
-  const bucketName = c.req.param('bucket');
-  if (isReadOnlyBucket(bucketName)) {
-    return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
-  }
+//
+// Query: expectedVersion? - the `version` of the object to delete. Refused with
+// 409 STORE_OBJECT_CHANGED unless that very version is there.
+storageRoutes.delete(
+  '/:bucket/objects/:key{[\\s\\S]+}',
+  knownRequest(['expectedVersion'], { noBody: true }),
+  async c => {
+    const bucketName = c.req.param('bucket');
+    if (isReadOnlyBucket(bucketName)) {
+      return c.json({ success: false, error: `Bucket is read-only: ${bucketName}` }, 403);
+    }
 
-  const key = c.req.param('key');
-  const bucket = getBucket(c.env, bucketName);
-  if (!bucket) {
-    throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
-  }
+    const key = c.req.param('key');
+    const bucket = getBucket(c.env, bucketName);
+    if (!bucket) {
+      throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
+    }
 
-  const validation = validateR2Key(key);
-  if (!validation.valid) {
-    throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
-  }
+    const validation = validateR2Key(key);
+    if (!validation.valid) {
+      throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
+    }
 
-  const existing = await bucket.head(validation.sanitizedKey);
-  if (!existing) {
-    throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
-  }
+    const expectedVersion = c.req.query('expectedVersion');
+    const refuseChanged = () =>
+      objectChanged(c, validation.sanitizedKey, 'this delete was not carried out');
 
-  // v1.48.0: an object a route (or a domain default) shows as its
-  // link-preview image is never deleted (the card would show a missing
-  // image); the same check as an overwrite, after the key check and the
-  // existence read. Its scan also gives the purge below the routes serving
-  // the object
-  const check = await checkPreviewImageNotInUse(
-    c.env,
-    'delete',
-    bucketName,
-    validation.sanitizedKey,
-  );
-  if (check.refusal) return c.json(check.refusal, 409);
+    const existing = await bucket.head(validation.sanitizedKey);
+    if (expectedVersion !== undefined && existing?.version !== expectedVersion) {
+      return refuseChanged();
+    }
+    if (!existing) {
+      throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
+    }
 
-  // The note goes with the file, so it does not appear on a later file at the key
-  const note = await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey);
-  await bucket.delete(validation.sanitizedKey);
-  if (note !== 'unreadable') {
-    await deleteFileCommentAsRead(c.env.DB, bucketName, validation.sanitizedKey, note);
-  }
-
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        domain: 'storage',
-        action: 'r2_delete',
-        actorLogin: actor.login,
-        actorName: actor.name,
-        path: `${bucketName}/${validation.sanitizedKey}`,
-        details: JSON.stringify({
-          bucket: bucketName,
-          key: validation.sanitizedKey,
-          size: existing.size,
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
+    // v1.48.0: an object a route (or a domain default) shows as its
+    // link-preview image is never deleted (the card would show a missing
+    // image); the same check as an overwrite, after the key check and the
+    // existence read. Its scan also gives the purge below the routes serving
+    // the object
+    const check = await checkPreviewImageNotInUse(
+      c.env,
+      'delete',
+      bucketName,
+      validation.sanitizedKey,
     );
-  } catch {
-    // executionCtx not available in tests - skip audit logging
-  }
+    if (check.refusal) return c.json(check.refusal, 409);
 
-  // The bytes are gone but every edge PoP still holds them. Purge the URLs that
-  // served this key, or the object stays readable until max-age expires.
-  purgeObjectCache(c, bucketName, validation.sanitizedKey, check.serving);
+    // The note that goes with the file, as it is now. One that cannot
+    // be read stays behind, and the file is deleted all the same: the next file
+    // stored at the key clears it
+    const note = await getFileCommentOrUnreadable(c.env.DB, bucketName, validation.sanitizedKey);
 
-  return c.json({ success: true, message: `Deleted: ${validation.sanitizedKey}` });
-});
+    // R2 has no conditional delete, so the version is read again here, after the
+    // route scan above, which can take long, whether or not the caller
+    // named one: what goes is the file this call found first. A replacement stored
+    // between this read and the delete is still lost: that window is very small,
+    // and it cannot be closed here
+    const now = await bucket.head(validation.sanitizedKey);
+    if (now?.version !== existing.version) return refuseChanged();
+
+    // A delete that storage reports as failed may have been applied: it
+    // is one when nothing is there any more
+    let failure: { cause: unknown } | null = null;
+    try {
+      await bucket.delete(validation.sanitizedKey);
+    } catch (cause) {
+      const gone = await bucket.head(validation.sanitizedKey).then(
+        left => left === null,
+        () => false,
+      );
+      if (!gone) failure = { cause };
+    }
+
+    // Remove that note so it does not appear on a later file at the key; never the
+    // note of a new file there, also when a rename carried it
+    if (!failure && note !== 'unreadable') {
+      await deleteFileCommentAsRead(c.env.DB, bucketName, validation.sanitizedKey, note);
+    }
+
+    auditWrite(c, 'r2_delete', `${bucketName}/${validation.sanitizedKey}`, {
+      bucket: bucketName,
+      key: validation.sanitizedKey,
+      size: existing.size,
+      ...(failure && { unconfirmed: true }),
+    });
+
+    // The bytes are gone but every edge PoP still holds them. Purge the URLs that
+    // served this key, or the object stays readable until max-age expires.
+    purgeObjectCache(c, bucketName, validation.sanitizedKey, check.serving);
+
+    if (failure) {
+      return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'delete', failure.cause);
+    }
+    return c.json({ success: true, message: `Deleted: ${validation.sanitizedKey}` });
+  },
+);
 
 // POST /:bucket/rename - Rename/move object
 storageRoutes.post('/:bucket/rename', knownRequest(), jsonWriteLimit, async c => {
@@ -1265,8 +1275,11 @@ storageRoutes.post('/:bucket/move', knownRequest(), jsonWriteLimit, async c => {
 });
 
 // PUT /:bucket/metadata/:key{.+} - Update metadata
+//
+// JSON body: { contentType?, cacheControl?, contentDisposition?, expectedVersion? }
+// With `expectedVersion` only that version of the object is changed.
 storageRoutes.put(
-  '/:bucket/metadata/:key{.+}',
+  '/:bucket/metadata/:key{[\\s\\S]+}',
   knownRequest(),
   writeBodyLimit(METADATA_WRITE_MAX_BYTES, 'file settings'),
   async c => {
@@ -1286,28 +1299,45 @@ storageRoutes.put(
       throw new HTTPException(400, { message: validation.error ?? 'Invalid R2 key' });
     }
 
-    const { contentType, cacheControl, contentDisposition } = await parseJsonBody(
+    const { contentType, cacheControl, contentDisposition, expectedVersion } = await parseJsonBody(
       c,
       R2UpdateMetadataRequestSchema,
       'metadata update',
     );
 
-    const copySizeLimit = getR2CopySizeLimit(c.env);
-    const headResult = await bucket.head(validation.sanitizedKey);
-    if (!headResult) {
+    // One read gives the size, the version and the bytes, so each is checked on the very
+    // object that is written back. Every refusal lets go of its body
+    const original = await bucket.get(validation.sanitizedKey);
+    const release = async () => original?.body.cancel().catch(() => {});
+    if (expectedVersion !== undefined && original?.version !== expectedVersion) {
+      await release();
+      return objectChanged(c, validation.sanitizedKey, 'its details were not saved');
+    }
+    if (!original) {
       throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
     }
-    if (headResult.size > copySizeLimit) {
-      const sizeMB = (headResult.size / (1024 * 1024)).toFixed(1);
+    // Nothing to change, so nothing is written, recorded or purged
+    if (
+      contentType === undefined &&
+      cacheControl === undefined &&
+      contentDisposition === undefined
+    ) {
+      await release();
+      return c.json({ success: true, data: toR2ObjectInfo(original) });
+    }
+    const refused = newHeaderError({ contentType, cacheControl, contentDisposition }, original);
+    if (refused) {
+      await release();
+      throw new HTTPException(400, { message: refused });
+    }
+    const copySizeLimit = getR2CopySizeLimit(c.env);
+    if (original.size > copySizeLimit) {
+      await release();
+      const sizeMB = (original.size / (1024 * 1024)).toFixed(1);
       const limitMB = (copySizeLimit / (1024 * 1024)).toFixed(0);
       throw new HTTPException(413, {
         message: `Object too large for metadata update (${sizeMB} MB). Copy operations are limited to ${limitMB} MB to avoid Worker CPU timeout.`,
       });
-    }
-
-    const original = await bucket.get(validation.sanitizedKey);
-    if (!original) {
-      throw new HTTPException(404, { message: `Object not found: ${validation.sanitizedKey}` });
     }
 
     const updatedMetadata: R2HTTPMetadata = {
@@ -1317,42 +1347,43 @@ storageRoutes.put(
       ...(contentDisposition !== undefined && { contentDisposition }),
     };
 
-    const updated = await bucket.put(validation.sanitizedKey, original.body, {
-      httpMetadata: updatedMetadata,
-      ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
-    });
-
+    // Only over the object just read: one deleted meanwhile does not come back,
+    // and newer content is not replaced by the older bytes
+    /** Record the change, and purge the served URLs: their headers changed. */
+    const recordUpdate = (outcome: Record<string, unknown>) => {
+      auditWrite(c, 'r2_metadata_update', `${bucketName}/${validation.sanitizedKey}`, {
+        bucket: bucketName,
+        key: validation.sanitizedKey,
+        contentType,
+        cacheControl,
+        contentDisposition,
+        ...outcome,
+      });
+      purgeObjectCache(c, bucketName, validation.sanitizedKey);
+    };
+    let updated: R2Object | null;
     try {
-      const actor = getActorInfo(c);
-      c.executionCtx.waitUntil(
-        recordAuditLog(c.env.DB, {
-          domain: 'storage',
-          action: 'r2_metadata_update',
-          actorLogin: actor.login,
-          actorName: actor.name,
-          path: `${bucketName}/${validation.sanitizedKey}`,
-          details: JSON.stringify({
-            bucket: bucketName,
-            key: validation.sanitizedKey,
-            contentType,
-            cacheControl,
-            contentDisposition,
-          }),
-          ipAddress: c.req.header('CF-Connecting-IP') || null,
-        }),
-      );
-    } catch {
-      // executionCtx not available in tests - skip audit logging
+      updated = await bucket.put(validation.sanitizedKey, original.body, {
+        httpMetadata: updatedMetadata,
+        ...(original.customMetadata !== undefined && { customMetadata: original.customMetadata }),
+        onlyIf: onlyOver(original),
+      });
+    } catch (cause) {
+      await release();
+      recordUpdate({ unconfirmed: true });
+      return writeUnconfirmed(c, bucketName, validation.sanitizedKey, 'details update', cause);
+    }
+    if (!updated) {
+      // A stream the put already locked cannot be cancelled, which is harmless
+      await release();
+      return objectChanged(c, validation.sanitizedKey, 'its details were not saved');
     }
 
-    // Purge the served URLs — the object's response headers just changed
-    // (Content-Type/Cache-Control/Content-Disposition), the same staleness class
-    // as an overwrite.
-    purgeObjectCache(c, bucketName, validation.sanitizedKey);
+    recordUpdate({});
 
     return c.json({
       success: true,
-      data: updated ? toR2ObjectInfo(updated) : { key: validation.sanitizedKey },
+      data: toR2ObjectInfo(updated),
     });
   },
 );
@@ -1487,46 +1518,50 @@ storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteL
  * Requires CLOUDFLARE_API_TOKEN with Zone > Cache Purge permission.
  * Gracefully degrades without it (returns URLs but purged=0).
  */
-storageRoutes.post('/:bucket/purge-cache/:key{.+}', knownRequest([], { noBody: true }), async c => {
-  const bucketName = c.req.param('bucket') as AllR2BucketName;
-  const key = c.req.param('key');
+storageRoutes.post(
+  '/:bucket/purge-cache/:key{[\\s\\S]+}',
+  knownRequest([], { noBody: true }),
+  async c => {
+    const bucketName = c.req.param('bucket') as AllR2BucketName;
+    const key = c.req.param('key');
 
-  if (!ALL_R2_BUCKETS.includes(bucketName)) {
-    return c.json({ success: false, error: `Unknown bucket: ${bucketName}` }, 400);
-  }
+    if (!ALL_R2_BUCKETS.includes(bucketName)) {
+      return c.json({ success: false, error: `Unknown bucket: ${bucketName}` }, 400);
+    }
 
-  const result = await purgeR2CacheForObject(
-    c.env.ROUTES,
-    bucketName,
-    key,
-    c.env.CLOUDFLARE_API_TOKEN,
-  );
-
-  // Record audit log
-  try {
-    const actor = getActorInfo(c);
-    c.executionCtx.waitUntil(
-      recordAuditLog(c.env.DB, {
-        action: 'r2_cache_purge',
-        domain: 'bifrost.example.com',
-        path: `/${bucketName}/${key}`,
-        actorLogin: actor.login,
-        actorName: actor.name,
-        details: JSON.stringify({
-          bucket: bucketName,
-          key,
-          purged: result.purged,
-          failed: result.failed,
-          urls: result.urls,
-          // false when the route listing failed: route URLs may be missing
-          routeDiscoveryComplete: result.routeDiscoveryComplete,
-        }),
-        ipAddress: c.req.header('CF-Connecting-IP') || null,
-      }),
+    const result = await purgeR2CacheForObject(
+      c.env.ROUTES,
+      bucketName,
+      key,
+      c.env.CLOUDFLARE_API_TOKEN,
     );
-  } catch {
-    // executionCtx not available in tests
-  }
 
-  return c.json({ success: true, data: result });
-});
+    // Record audit log
+    try {
+      const actor = getActorInfo(c);
+      c.executionCtx.waitUntil(
+        recordAuditLog(c.env.DB, {
+          action: 'r2_cache_purge',
+          domain: 'bifrost.example.com',
+          path: `/${bucketName}/${key}`,
+          actorLogin: actor.login,
+          actorName: actor.name,
+          details: JSON.stringify({
+            bucket: bucketName,
+            key,
+            purged: result.purged,
+            failed: result.failed,
+            urls: result.urls,
+            // false when the route listing failed: route URLs may be missing
+            routeDiscoveryComplete: result.routeDiscoveryComplete,
+          }),
+          ipAddress: c.req.header('CF-Connecting-IP') || null,
+        }),
+      );
+    } catch {
+      // executionCtx not available in tests
+    }
+
+    return c.json({ success: true, data: result });
+  },
+);

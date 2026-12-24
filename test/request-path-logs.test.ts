@@ -158,7 +158,7 @@ describe('request paths stay out of the logs', () => {
     );
     expect(status).toBeGreaterThanOrEqual(400);
     expect(logged('request')).toEqual([
-      expect.objectContaining({ route: '/api/storage/:bucket/meta/:key{.+}' }),
+      expect.objectContaining({ route: '/api/storage/:bucket/meta/:key{[\\s\\S]+}' }),
     ]);
     expect(lines.join('\n')).not.toContain('SECRET');
   });

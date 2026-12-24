@@ -214,6 +214,8 @@ export {
 } from './mime.js';
 // What a new R2 key may not hold: hidden characters
 export { HIDDEN_KEY_CHARACTER_MESSAGE, hasHiddenKeyCharacter } from './new-r2-key.js';
+// The header values a caller may store with a file
+export { OBJECT_HEADER_NAMES, type ObjectHeaderName, objectHeaderError } from './object-headers.js';
 // A route path, slug or object key as URL path segments (v1.39.0), for the
 // dashboard and the API client alike
 export { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments.js';

@@ -659,8 +659,8 @@ paths:
             `capped`. When the folder holds more than that, `capped` is true,
             `meta.totalIsExact` is false, `meta.total` is a floor and
             `meta.hasMore` turns false at the cap: entries past it cannot be
-            reached by paging, only by a narrower `prefix`. An object whose note
-            could not be read has `commentUnreadable: true`; that does not mean
+            reached by paging, only by a narrower `prefix`. Each object has its
+            `version`. An object whose note could not be read has `commentUnreadable: true`; that does not mean
             that there is none.
           content:
             application/json:
@@ -677,8 +677,8 @@ paths:
       responses:
         '200':
           description: >-
-            Object metadata, with `commentUnreadable: true` when its note could
-            not be read
+            Object metadata with the object's `version`, and with
+            `commentUnreadable: true` when its note could not be read
         '404':
           description: Object not found
 
@@ -776,11 +776,23 @@ paths:
       parameters:
         - $ref: '#/components/parameters/BucketPath'
         - $ref: '#/components/parameters/R2KeyPath'
+        - name: expectedVersion
+          in: query
+          required: false
+          description: >-
+            The `version` of the object to delete, from a listing or the
+            details. Any other version there, or none, is refused.
+          schema:
+            type: string
       responses:
         '200':
           description: Deleted
+        '400':
+          description: Invalid R2 key, or expectedVersion sent more than once
         '403':
           description: Read-only bucket
+        '404':
+          description: Object not found, when no expectedVersion was sent
         '409':
           description: >-
             Nothing is deleted: a route, or a domain's default card image,
@@ -788,6 +800,17 @@ paths:
             STORE_PREVIEW_IMAGE_IN_USE`, v1.48.0; `message` names each route
             and domain default). Point the route at another image, or remove
             its preview image, first. Checked in a bucket that can hold a preview image (one with an R2 custom domain).
+            Or the object is not the version `expectedVersion` names, was
+            changed while this call ran, or is gone (`error:
+            STORE_OBJECT_CHANGED`): look at what is there, then delete again.
+            The version is compared first and again just before the delete. R2
+            has no conditional delete, so a replacement stored between that last
+            read and the delete is still deleted.
+        '500':
+          description: >-
+            Storage reported a failure, but the write may have been carried out
+            (`error: STORE_WRITE_UNCONFIRMED`). Look at what is stored before
+            you repeat it.
 
   /api/storage/{bucket}/media-address:
     post:
@@ -875,19 +898,49 @@ paths:
                     `false`, or none, answers 409 for an existing key. Any other
                     value, an empty one included, is a 400 `INVALID_FIELD`, also
                     for a new key
+                expectedVersion:
+                  type: string
+                  description: >-
+                    With `overwrite=true`: the `version` of the object to
+                    replace, from a listing or the details. The key is then
+                    taken as it is, never normalised
+                cacheControl:
+                  type: string
+                  maxLength: 256
+                  description: >-
+                    Cache-Control stored with the object, without control
+                    characters. An empty value stores none
+                contentDisposition:
+                  type: string
+                  maxLength: 1024
+                  description: >-
+                    Content-Disposition stored with the object, without control
+                    characters. An empty value stores none
                 comments:
                   type: string
                   maxLength: 1000
                   description: >-
                     Optional file comment, at most 1,000 characters (a longer
-                    one is a 400). Omitted, an existing comment is kept
+                    one is a 400). Omitted, an existing comment is kept. One
+                    that could not be saved never fails the upload: the answer
+                    then has `noteWarning`, with its text
       responses:
         '201':
-          description: Uploaded; `data` is the stored object's metadata
+          description: >-
+            Uploaded; `data` is the stored object's metadata, with
+            `noteWarning` when something went wrong with its note. An upload
+            that replaces an object keeps the Cache-Control and
+            Content-Disposition it does not send, and the Content-Type when the
+            file part names none. The other settings (Content-Encoding,
+            Content-Language, expiry, custom metadata) are not kept.
         '403':
           description: Read-only bucket
         '400':
-          description: Missing file or key, invalid R2 key, or invalid comment
+          description: >-
+            Nothing is stored. Missing file or key, invalid R2 key or comment;
+            `expectedVersion` without `overwrite=true`; or a setting or file
+            type that is too long or holds a control character (a value equal to
+            the stored one is accepted).
         '404':
           description: Bucket not found
         '409':
@@ -899,11 +952,19 @@ paths:
             image, shows the object as its link-preview image (`error:
             STORE_PREVIEW_IMAGE_IN_USE`; `message` names each route and domain
             default; publish the new image under a new key and repoint the
-            route).
+            route); or, with `overwrite`, the object is not the version
+            `expectedVersion` names, or was changed or deleted while this upload
+            was checked (`error: STORE_OBJECT_CHANGED`; look at what is there,
+            then upload again).
         '415':
           description: >-
             The body is not `multipart/form-data` (`error:
             UNSUPPORTED_MEDIA_TYPE`, v1.39.0)
+        '500':
+          description: >-
+            Storage reported a failure, but the write may have been carried out
+            (`error: STORE_WRITE_UNCONFIRMED`). Look at what is stored before
+            you repeat it.
 
   /api/storage/{bucket}/rename:
     post:
@@ -995,13 +1056,40 @@ paths:
                   type: string
                 contentDisposition:
                   type: string
+                expectedVersion:
+                  type: string
+                  description: >-
+                    The `version` of the object to change, from a listing or the
+                    details
       responses:
         '200':
-          description: Metadata updated
+          description: >-
+            Metadata updated. A body without any of the three settings changes
+            nothing and writes nothing.
+        '400':
+          description: >-
+            Nothing is saved: a new Content-Type or Cache-Control of more than
+            256 characters, a new Content-Disposition of more than 1,024, or one
+            with a control character. A value equal to the stored one is
+            accepted.
+        '404':
+          description: Bucket or object not found
+        '409':
+          description: >-
+            Nothing is saved: the object is not the version `expectedVersion`
+            names, or was changed or deleted while the update ran (`error:
+            STORE_OBJECT_CHANGED`). Look at what is there, then try again.
+            Another change of the settings alone while the update runs is not
+            detected, and is lost.
         '413':
           description: >-
             Object too large for copy operation, or a request body over 32 KB
             (`error: PAYLOAD_TOO_LARGE`); nothing changes
+        '500':
+          description: >-
+            Storage reported a failure, but the write may have been carried out
+            (`error: STORE_WRITE_UNCONFIRMED`). Look at what is stored before
+            you repeat it.
 
   /api/storage/{bucket}/comment/{key}:
     put:

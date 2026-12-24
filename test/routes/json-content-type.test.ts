@@ -342,7 +342,7 @@ describe('admin JSON bodies must be sent as JSON (415)', () => {
       expect.arrayContaining([
         'PUT /api/routes',
         'POST /api/routes/migrate',
-        'DELETE /api/storage/:bucket/objects/:key{.+}',
+        'DELETE /api/storage/:bucket/objects/:key{[\\s\\S]+}',
         'PATCH /api/feedback/:id',
       ]),
     );
