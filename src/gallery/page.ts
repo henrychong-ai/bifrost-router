@@ -150,7 +150,7 @@ function renderBody(input: GalleryPageInput): string {
   return `<header><div class="in">${image}<div><h1>${escapeHtml(site.name)}</h1><p class="intro">${escapeHtml(site.intro)}</p></div></div></header>
 <main><div class="in">${
     sample
-      ? `<p class="sample"><strong>Sample links.</strong> Nobody has marked a link for ${escapeHtml(domain)} yet, so these are made up, and each opens ${escapeHtml(website.label)}. Until a link is marked, a visitor is sent there too.</p>`
+      ? `<p class="sample"><strong>Sample links.</strong> The page of ${escapeHtml(domain)} has no link to show now, so these are made up, and each opens ${escapeHtml(website.label)}. Until it has one, a visitor is sent there too.</p>`
       : ''
   }
 ${content.featured ? `<ul class="rows">${renderRow(input, content.featured, true)}</ul>` : ''}

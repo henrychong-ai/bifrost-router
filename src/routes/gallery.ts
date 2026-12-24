@@ -23,6 +23,7 @@ import { z } from 'zod';
 import { recordAuditLog } from '../db/analytics';
 import { checkedContent } from '../gallery/content';
 import { servedDomains, servedSite } from '../gallery/domains';
+import { isBeforeMigration, logGallery } from '../gallery/log';
 import { contentLinks } from '../gallery/model';
 import { renderGalleryPage } from '../gallery/page';
 import { SAMPLE_CONTENT } from '../gallery/samples';
@@ -35,6 +36,7 @@ import {
 } from '../gallery/store';
 import { getRouteByNormalizedPath } from '../kv/routes';
 import type { AppEnv } from '../types';
+import { errorName } from '../utils/error-name';
 import { knownRequest, refuseUnknownFields } from '../utils/known-fields';
 import { writeBodyLimit } from '../utils/write-body-limit';
 import {
@@ -51,6 +53,25 @@ const invalid = (message: string) =>
   });
 
 export const galleryRoutes = new Hono<AppEnv>();
+
+/**
+ * A list that cannot be read or written: a fixed text, never the database's own, which
+ * quotes the statement.
+ */
+galleryRoutes.onError((error, c) => {
+  if (error instanceof HTTPException) return error.getResponse();
+  const isUnready = isBeforeMigration(error);
+  if (!isUnready) logGallery('error', 'gallery-request-failed', { error: errorName(error) });
+  return c.json(
+    {
+      success: false,
+      error: isUnready
+        ? 'The database is not ready for galleries yet: apply migration 0014 (drizzle/0014_link_galleries.sql) first.'
+        : 'The database gave no answer, so whether anything was changed is not known. Load the page again.',
+    },
+    503,
+  );
+});
 
 /** The gallery domain a request names, and its site. */
 function requireGallery(c: Context<AppEnv>): { domain: string; site: GallerySite } {

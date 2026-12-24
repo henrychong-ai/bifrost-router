@@ -128,7 +128,7 @@ describe('PUT /api/gallery/settings', () => {
       },
     });
     const answer = await put({ enabled: true }, { env: { DB: unreadable } });
-    expect(answer.status).toBe(500);
+    expect(answer).toMatchObject({ status: 503, body: { success: false } });
     expect((await galleries(`?domain=${DOMAIN}`))[0]?.settings.enabled).toBe(true);
     const details = await env.DB.prepare(
       "SELECT details FROM audit_logs WHERE action = 'gallery_settings_update'",

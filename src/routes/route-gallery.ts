@@ -6,19 +6,25 @@ import {
   GALLERY_DELAYED_NOTE,
   GALLERY_ERRORS,
   GALLERY_FULL_NOTE,
+  GALLERY_IGNORED_NOTE,
+  GALLERY_UNREADY_NOTE,
   type GalleryRuleInput,
   galleryRuleError,
+  isRecord,
 } from '@bifrost/shared';
 import type { Context } from 'hono';
 import { servedSite } from '../gallery/domains';
 import {
   adminHosts,
   afterRouteWrite,
+  buildsOnOldCopy,
   galleryIsFull,
   type ListLater,
+  listableEntry,
   workerBlock,
 } from '../gallery/store';
 import { normalizePath } from '../kv/lookup';
+import { ROUTE_COPY_TOO_OLD_MESSAGE, RouteSourceChangedError } from '../kv/routes';
 import type { AppEnv, KVRouteConfig } from '../types';
 
 /**
@@ -28,15 +34,20 @@ import type { AppEnv, KVRouteConfig } from '../types';
  * is refused too: the acknowledgement was for a link one hands out, not for a
  * public list. Any other edit is never refused: a listed link that stops
  * being listable just leaves the page.
+ *
+ * On a domain without a gallery a new mark is refused. One that is `known`, on a link
+ * marked before or in a seed, means nothing there and is let through: the operator may
+ * have taken the domain out since, and the link must still be saved or restored.
  */
 export function galleryRefusal(
   c: Context<AppEnv>,
   domain: string,
   path: string,
   route: GalleryRuleInput,
+  { known = false }: { known?: boolean } = {},
 ): string | null {
   if (route.showInGallery !== true) return null;
-  if (!servedSite(c.env, domain)) return GALLERY_ERRORS.domain;
+  if (!servedSite(c.env, domain)) return known ? null : GALLERY_ERRORS.domain;
   return (
     galleryRuleError(domain, normalizePath(path), route, adminHosts(c.env)) ?? workerBlock(route)
   );
@@ -55,6 +66,46 @@ export async function galleryFullRefusal(
 ): Promise<string | null> {
   if (after.showInGallery !== true || before?.showInGallery === true) return null;
   return (await galleryIsFull(c.env, domain, 1)) ? GALLERY_ERRORS.full : null;
+}
+
+/**
+ * What the answer says of a mark (`sent`) on a domain without a gallery: it is stored
+ * as it was sent, and does nothing.
+ */
+export const ignoredMarkNote = (
+  c: Context<AppEnv>,
+  domain: string,
+  sent: { showInGallery?: unknown } | undefined,
+): { galleryNote?: string } =>
+  sent?.showInGallery === true && !servedSite(c.env, domain)
+    ? { galleryNote: GALLERY_IGNORED_NOTE }
+    : {};
+
+/**
+ * Refuse an edit or move with 409 `ROUTE_SOURCE_CHANGED` when its result would be on
+ * the gallery page and it was built on an old copy of the link (`buildsOnOldCopy`):
+ * `before` is the stored copy that was read, at `path`, and `sent` the body, which
+ * holds a save time when a link that was read is sent back whole. One that leaves the
+ * link off the page always goes through, and an unmarked link asks nothing.
+ */
+export async function refuseOldCopy(
+  c: Context<AppEnv>,
+  domain: string,
+  path: string,
+  before: KVRouteConfig,
+  after: KVRouteConfig,
+  sent: unknown,
+): Promise<void> {
+  if (listableEntry(c.env, domain, normalizePath(after.path), after) === null) return;
+  const sentAt = isRecord(sent) ? sent['updatedAt'] : undefined;
+  const isOld = await buildsOnOldCopy(
+    c.env,
+    domain,
+    normalizePath(path),
+    before,
+    typeof sentAt === 'number' ? sentAt : undefined,
+  );
+  if (isOld) throw new RouteSourceChangedError(ROUTE_COPY_TOO_OLD_MESSAGE);
 }
 
 /** Keep `work` running when the caller has gone; without a context (tests) it just runs. */
@@ -89,8 +140,9 @@ export async function settleGallery(
   if (route) {
     const listing = afterRouteWrite(c.env, domain, route);
     keepRunning(c, listing);
-    const { later, waits } = await listing;
+    const { later, waits, unready } = await listing;
     if (waits) return { galleryNote: GALLERY_FULL_NOTE };
+    if (unready) return { galleryNote: GALLERY_UNREADY_NOTE };
     listLater = later;
     if (listLater) keepRunning(c, listLater());
   }

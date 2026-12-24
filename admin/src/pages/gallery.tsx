@@ -30,7 +30,7 @@ type Setting = keyof GallerySettings;
 
 /** What a visitor to the domain's root gets now, in a word and a sentence. */
 function galleryState(gallery: Gallery): { label: string; live: boolean; text: string } {
-  const { domain, settings, rootLinkEnabled, links } = gallery;
+  const { domain, settings, rootLinkEnabled, links, omitted, pending } = gallery;
   if (!settings.enabled) {
     return { label: 'Off', live: false, text: `Visitors to ${domain} do not get this page.` };
   }
@@ -45,7 +45,10 @@ function galleryState(gallery: Gallery): { label: string; live: boolean; text: s
     return {
       label: 'Empty',
       live: false,
-      text: 'No link is marked yet, so visitors are sent to the website.',
+      text:
+        omitted + pending > 0
+          ? 'The links for this page cannot be shown right now, so visitors are sent to the website.'
+          : 'No link is on this page yet, so visitors are sent to the website.',
     };
   }
   return { label: 'Live', live: true, text: `Anyone can open this page at https://${domain}/.` };
@@ -172,12 +175,19 @@ function GalleryCard({ gallery, onPreview }: { gallery: Gallery; onPreview: () =
           </div>
           <div>
             <h3 className="font-inter text-small font-medium text-charcoal-700">
-              Marked links ({links.length + omitted + pending})
+              Links of this page ({links.length + omitted + pending})
             </h3>
             {links.length === 0 ? (
               <p className="mt-2 font-inter text-small text-muted-foreground">
-                None yet. Open a link on the <Link to="/routes">Routes</Link> page and switch on
-                "Show in the link gallery".
+                {omitted + pending > 0 ? (
+                  'None can be shown right now.'
+                ) : (
+                  <>
+                    None. Open a link on the <Link to="/routes">Routes</Link> page and switch on
+                    "Show in the link gallery". A marked link is left out while it is disabled, or
+                    when its target is private or carries a credential.
+                  </>
+                )}
               </p>
             ) : (
               <ol className="mt-2 max-h-56 space-y-1 overflow-y-auto">

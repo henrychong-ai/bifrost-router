@@ -39,9 +39,12 @@ export const galleryFormValues = (route?: RouteGalleryFields): GalleryFormValues
  * Why the form's link, as it is now, cannot be in the gallery of `domain`, or
  * null. A target that is no address at all gives no reason here: the form asks
  * for one anyway. One still being typed often does, as its first letters alone
- * name a private host, so nothing but a save may act on it. The Worker decides
- * again, with three checks more (the Admin API's host, private addresses,
- * credential-named parameters).
+ * name a private host, so nothing but a save may act on it.
+ *
+ * Null does not mean that the link will be listed. The Worker decides again and knows
+ * more: the Admin API's host, private and reserved addresses, a target with a
+ * credential-named parameter, a domain that a website answers, and a page that is
+ * full. A page that is switched off shows nothing either way.
  */
 export function formGalleryBlock(form: GalleryForm, domain: string): string | null {
   if (form.type !== 'r2' && !URL.canParse(form.target)) return null;

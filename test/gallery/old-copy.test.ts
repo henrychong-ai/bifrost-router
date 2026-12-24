@@ -1,0 +1,187 @@
+/**
+ * KV can answer with an old copy of a link. An edit built on one must not bring back a
+ * link that was taken off its gallery page: the gallery row knows the newer save.
+ */
+import { env } from 'cloudflare:test';
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
+import { compareGalleries } from '../../src/gallery/compare';
+import { SETTLED_AFTER_MS } from '../../src/gallery/store';
+import type { Bindings } from '../../src/types';
+import { clearAllRoutes } from '../helpers';
+import {
+  brokenDb,
+  call,
+  create,
+  DOMAIN,
+  freshGalleryTables,
+  hangingOn,
+  link,
+  listedPaths,
+  rowOf,
+  update,
+} from './helpers';
+
+const KEY = `${DOMAIN}:/onboarding`;
+const stored = async (key = KEY) =>
+  (await env.ROUTES.get(key, 'json')) as Record<string, unknown> | null;
+
+/** KV that still answers with `copy` for the link, as a location far away does. */
+const kvWith = (copy: unknown): { env: Partial<Bindings> } => ({
+  env: {
+    ROUTES: new Proxy(env.ROUTES, {
+      get(target, property) {
+        const value = Reflect.get(target, property) as unknown;
+        if (typeof value !== 'function') return value;
+        return (...args: unknown[]) =>
+          property === 'get' && args[0] === KEY
+            ? Promise.resolve(JSON.stringify(copy))
+            : value.apply(target, args);
+      },
+    }),
+  },
+});
+const REFUSED = { status: 409, body: { error: 'ROUTE_SOURCE_CHANGED' } };
+const move = `/routes/migrate?domain=${DOMAIN}&oldPath=/onboarding&newPath=/start`;
+
+let errors: MockInstance;
+let marked: Record<string, unknown>;
+beforeEach(async () => {
+  await clearAllRoutes();
+  await freshGalleryTables();
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {});
+  await create(link());
+  marked = (await stored()) ?? {};
+});
+afterEach(() => vi.restoreAllMocks());
+
+describe('a link taken off its page, while KV still answers with the marked copy', () => {
+  beforeEach(async () => {
+    await update('/onboarding', { showInGallery: false });
+  });
+
+  it('starts from a link that is off the page', async () => {
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it.each<[string, () => ReturnType<typeof call>]>([
+    ['an edit of something else', () => update('/onboarding', { statusCode: 301 }, kvWith(marked))],
+    ['a move', () => call('POST', move, undefined, kvWith(marked))],
+    ['a move with changes', () => call('POST', move, { statusCode: 301 }, kvWith(marked))],
+    ['the whole link sent back', () => update('/onboarding', marked, kvWith(marked))],
+  ])('%s is refused, and nothing is saved', async (_label, write) => {
+    const before = await stored();
+    expect(await write()).toMatchObject(REFUSED);
+    expect(await stored()).toEqual(before);
+    expect(await stored(`${DOMAIN}:/start`)).toBeNull();
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it.each([
+    ['unmarking it again', { showInGallery: false }],
+    ['disabling it', { enabled: false }],
+    ['a target that is never listed', { target: 'https://dash.your-tailnet.ts.net/pack' }],
+  ])('%s goes through: it stays off the page', async (_label, patch) => {
+    expect((await update('/onboarding', patch, kvWith(marked))).status).toBe(200);
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it('a link read before, sent back whole at any time later, does not bring it back', async () => {
+    const row = await rowOf('/onboarding');
+    vi.spyOn(Date, 'now').mockReturnValue((row?.version ?? 0) + SETTLED_AFTER_MS * 6);
+    expect(await update('/onboarding', marked)).toMatchObject(REFUSED);
+    expect(await listedPaths()).toEqual([]);
+    // Without the old save time it is a mark somebody makes now
+    const { updatedAt: _old, ...now } = marked;
+    expect((await update('/onboarding', now)).status).toBe(200);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
+  it('can be marked again at once', async () => {
+    const saved = (await stored())?.updatedAt;
+    expect((await rowOf('/onboarding'))?.version).toBe(saved);
+    expect((await update('/onboarding', { showInGallery: true })).status).toBe(200);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
+  it.each([
+    ['cannot be read', () => brokenDb],
+    ['never answers', () => hangingOn('select "version" from "gallery_links"')],
+  ])('while the list %s the edit goes through, with one line in the log', async (_label, db) => {
+    const options = kvWith(marked);
+    const answer = await update(
+      '/onboarding',
+      { statusCode: 301 },
+      { env: { ...options.env, DB: db() } },
+    );
+    expect(answer.status).toBe(200);
+    const lines = errors.mock.calls.map(String).filter(line => line.includes('gallery-age-unread'));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).not.toContain('onboarding');
+  });
+});
+
+describe('an edit that is never refused for it', () => {
+  it('one after another, on a listed link', async () => {
+    for (const galleryTitle of ['One', 'Two', 'Three']) {
+      expect((await update('/onboarding', { galleryTitle })).status).toBe(200);
+    }
+    expect((await call('POST', move)).status).toBe(200);
+    const back = `/routes/migrate?domain=${DOMAIN}&oldPath=/start&newPath=/onboarding`;
+    expect((await call('POST', back)).status).toBe(200);
+    expect((await update('/onboarding', { enabled: false })).status).toBe(200);
+    expect((await update('/onboarding', { enabled: true })).status).toBe(200);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
+  it('a link read a while ago and sent back whole, while it is on the page', async () => {
+    await update('/onboarding', { galleryTitle: 'Newer' });
+    expect((await update('/onboarding', marked)).status).toBe(200);
+  });
+
+  it('a link made or seeded where another was taken off', async () => {
+    await call('DELETE', `/routes?domain=${DOMAIN}&path=/onboarding`);
+    // Its removal failed, so the seed takes the row off
+    await env.DB.prepare('UPDATE gallery_links SET listed = 1, version = 1').run();
+    const plain = { path: '/onboarding', type: 'redirect', target: 'https://example.com/other' };
+    await call('POST', `/routes/seed?domain=${DOMAIN}`, { routes: [plain] });
+    const mark = { showInGallery: true, galleryTitle: 'Other' };
+    expect((await update('/onboarding', mark)).status).toBe(200);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
+  it('a link whose row the comparison left newer than its save', async () => {
+    // Taken off for a write that then failed, and put back ten minutes later
+    await env.DB.prepare('UPDATE gallery_links SET listed = 0, version = version + 5').run();
+    const later = Date.now() + SETTLED_AFTER_MS + 10;
+    await compareGalleries(env, later);
+    expect(await listedPaths()).toEqual(['/onboarding']);
+    vi.spyOn(Date, 'now').mockReturnValue(later);
+    expect((await update('/onboarding', { statusCode: 301 })).status).toBe(200);
+  });
+
+  it('an unmarked link asks the list nothing before it is saved', async () => {
+    await create(link({ path: '/plain', showInGallery: undefined }));
+    const asked: string[] = [];
+    const db = hangingOn('no such table', sql => asked.push(sql));
+    await update('/plain', { statusCode: 301 }, { env: { DB: db } });
+    expect(asked.filter(sql => sql.startsWith('select') && sql.includes('gallery'))).toEqual([]);
+  });
+});
+
+it('a save is later than the one it replaces, also when that has a clock ahead of ours', async () => {
+  const ahead = Date.now() + 60_000;
+  await env.ROUTES.put(KEY, JSON.stringify({ ...marked, updatedAt: ahead }));
+  await env.DB.prepare('UPDATE gallery_links SET version = ?').bind(ahead).run();
+  expect((await update('/onboarding', { showInGallery: false })).body.data?.updatedAt).toBe(
+    ahead + 1,
+  );
+  expect(await rowOf('/onboarding')).toMatchObject({ listed: 0, version: ahead + 1 });
+});
+
+it('a delete takes such a link off too', async () => {
+  const ahead = Date.now() + 60_000;
+  await env.ROUTES.put(KEY, JSON.stringify({ ...marked, updatedAt: ahead }));
+  await env.DB.prepare('UPDATE gallery_links SET version = ?').bind(ahead).run();
+  await call('DELETE', `/routes?domain=${DOMAIN}&path=/onboarding`);
+  expect(await rowOf('/onboarding')).toMatchObject({ listed: 0, version: ahead + 1 });
+});

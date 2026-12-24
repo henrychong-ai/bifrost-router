@@ -178,7 +178,7 @@ describe('the link-gallery section of the route dialog', () => {
 
   it('marks a listed link in the list; switching it off sends the switch alone', async () => {
     await open(marked());
-    expect(container.textContent).toContain('In gallery');
+    expect(container.textContent).toContain('Marked for gallery');
     await click(gallerySwitch()!);
     await click(button('Update'));
     expect(sent()).toEqual({ showInGallery: false });

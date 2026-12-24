@@ -8,6 +8,7 @@ import {
   GALLERY_DELAYED_NOTE,
   GALLERY_ERRORS,
   GALLERY_FULL_NOTE,
+  GALLERY_IGNORED_NOTE,
   GALLERY_MAX_LINKS,
 } from '@bifrost/shared';
 import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from 'vitest';
@@ -271,6 +272,14 @@ describe('refusals', () => {
     expect(await rowOf('/waits')).toMatchObject({ listed: 0, waiting: 0, title: '' });
   });
 
+  it('a slow save never lists a link over the row of a newer one', async () => {
+    await putRow(env.DB, DOMAIN, '/onboarding', unlistedRow(9));
+    await afterRouteWrite(env, DOMAIN, savedAt('/onboarding'));
+    expect(await rowOf('/onboarding')).toMatchObject({ listed: 0, version: 9 });
+    await afterRouteWrite(env, DOMAIN, { ...savedAt('/onboarding'), updatedAt: 9 });
+    expect(await listedPaths()).toEqual(['/onboarding']);
+  });
+
   it('two marks at the same moment cannot both take the last place', async () => {
     const row = env.DB.prepare(
       'INSERT INTO gallery_links (domain, path, listed, title, version) VALUES (?, ?, 1, ?, 1)',
@@ -326,9 +335,37 @@ describe('refusals', () => {
     const at = '/routes?domain=user5.example.com&path=/onboarding';
     expect((await call('PUT', at, old)).status).toBe(200);
     const again = await call('PUT', at, { ...old, target: 'https://example.com/new' });
-    expect(again).toMatchObject({ status: 400, body: { error: GALLERY_ERRORS.domain } });
+    expect(again).toMatchObject({
+      status: 200,
+      body: { data: { showInGallery: true, galleryNote: GALLERY_IGNORED_NOTE } },
+    });
     expect((await call('PUT', at, { target: 'https://example.com/new' })).status).toBe(200);
     await env.ROUTES.delete('user5.example.com:/onboarding');
+  });
+
+  it('a seed and a move of marked links work on a domain taken out since, and say so', async () => {
+    const seed = await call('POST', '/routes/seed?domain=user5.example.com', {
+      routes: [link(), { path: '/b', type: 'redirect', target: 'https://example.com/b' }],
+    });
+    expect(seed).toMatchObject({
+      status: 200,
+      body: { data: { created: 2, galleryNote: GALLERY_IGNORED_NOTE } },
+    });
+    const { updatedAt: _at, ...whole } = (await stored('/onboarding', 'user5.example.com')) ?? {};
+    const moved = await call(
+      'POST',
+      '/routes/migrate?domain=user5.example.com&oldPath=/onboarding&newPath=/new',
+      { ...whole, target: 'https://example.com/new' },
+    );
+    expect(moved).toMatchObject({
+      status: 200,
+      body: { data: { galleryNote: GALLERY_IGNORED_NOTE } },
+    });
+    // A mark somebody makes now is still a mistake there
+    const at = '/routes?domain=user5.example.com&path=/b';
+    const mark = { showInGallery: true, galleryTitle: 'B' };
+    expect((await call('PUT', at, mark)).body.error).toBe(GALLERY_ERRORS.domain);
+    for (const path of ['/new', '/b']) await env.ROUTES.delete(`user5.example.com:${path}`);
   });
 
   it('never refuses an edit that does not name a gallery field', async () => {
@@ -524,6 +561,16 @@ describe('taking a link off', () => {
     await afterRouteWrite(env, DOMAIN, unmarked);
     expect(await listedPaths()).toEqual(['/onboarding']);
     await update('/onboarding', { cacheControl: 'no-store' });
+    expect(await listedPaths()).toEqual([]);
+  });
+
+  it('deleting its record once that cannot be read removes it', async () => {
+    await env.ROUTES.put(`${DOMAIN}:/onboarding`, '{"broken":');
+    const answer = await call(
+      'DELETE',
+      `/routes?domain=${DOMAIN}&path=/onboarding&recover=invalid`,
+    );
+    expect(answer.status).toBe(200);
     expect(await listedPaths()).toEqual([]);
   });
 

@@ -117,6 +117,14 @@ export const GALLERY_DELAYED_NOTE =
 /** Said with the answer to a change of a marked link the full page has no room for. */
 export const GALLERY_FULL_NOTE = `The change is saved. The gallery of this domain already shows ${GALLERY_MAX_LINKS} links, so this one is not on the page. It follows within the hour after another is taken off.`;
 
+/** Said with the answer to a change of a marked link while migration 0014 is not applied. */
+export const GALLERY_UNREADY_NOTE =
+  'The change is saved, but the link is on no gallery page: the database is not ready for galleries yet. Migration 0014 must be applied first; the link then follows within the hour.';
+
+/** Said with the answer to a write that carries a mark on a domain without a gallery. */
+export const GALLERY_IGNORED_NOTE =
+  'The change is saved. This domain has no link gallery, so the mark for the gallery does nothing here.';
+
 /** The route fields the gallery rules examine. */
 export interface GalleryRuleInput {
   type?: string | undefined;

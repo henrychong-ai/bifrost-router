@@ -2250,7 +2250,7 @@ export function RoutesPage() {
                           {galleryEntry(route.domain ?? filters.domain ?? '', route.path, route) !==
                             null && (
                             <Badge variant="outline" className="font-inter text-tiny">
-                              In gallery
+                              Marked for gallery
                             </Badge>
                           )}
                         </span>

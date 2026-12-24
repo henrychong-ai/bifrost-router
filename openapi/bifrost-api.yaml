@@ -151,7 +151,9 @@ paths:
             never merged with the patch. Delete it and create it again. Or
             (`error: ROUTE_SOURCE_CHANGED`, v1.39.0) the route changed after the
             request read and checked it, or (v1.40.0) its `updatedAt` is not the
-            `expectedUpdatedAt` the request sent; nothing was saved
+            `expectedUpdatedAt` the request sent, or the edit would leave the
+            link on its gallery page and was built on a copy older than its last
+            save; nothing was saved
     delete:
       summary: Delete route
       parameters:
@@ -295,8 +297,9 @@ paths:
             Route already exists at newPath, the record at either path cannot be
             read (`error: ROUTE_RECORD_INVALID`), or the route at oldPath was
             replaced while the request ran, or (v1.40.0) is not at the
-            `expectedUpdatedAt` the request sent (`error: ROUTE_SOURCE_CHANGED`;
-            nothing moved)
+            `expectedUpdatedAt` the request sent, or the move would list the link
+            in the gallery and was built on a copy older than its last save
+            (`error: ROUTE_SOURCE_CHANGED`; nothing moved)
         '500':
           description: >-
             A write failed. The route may already stand in both places: look at both
@@ -1809,13 +1812,17 @@ paths:
           description: >-
             No domain where one is needed, or one that has no gallery
             (`{ success: false, error }`)
+        '503':
+          description: >-
+            The database gave no answer, or migration 0014 is not applied there
+            (`{ success: false, error }`)
 
   /api/gallery/preview:
     get:
       summary: Draw one gallery page
       description: >-
         The page a visitor of the domain would get, switched on or not. While
-        no link is marked it shows made-up ones, which the page says.
+        the page has no link to show it draws made-up ones, which it says.
       tags: [Link galleries]
       parameters:
         - $ref: '#/components/parameters/DomainQueryWrite'
@@ -1839,10 +1846,14 @@ paths:
                         description: The whole page
                       sample:
                         type: boolean
-                        description: Nothing is marked yet, so the links are made up
+                        description: The page has no link to show, so the links are made up
         '400':
           description: >-
             No domain where one is needed, or one that has no gallery
+            (`{ success: false, error }`)
+        '503':
+          description: >-
+            The database gave no answer, or migration 0014 is not applied there
             (`{ success: false, error }`)
 
   /api/gallery/settings:
@@ -1875,6 +1886,10 @@ paths:
         '400':
           description: >-
             No domain where one is needed, or one that has no gallery
+            (`{ success: false, error }`)
+        '503':
+          description: >-
+            The database gave no answer, or migration 0014 is not applied there
             (`{ success: false, error }`)
         '413':
           description: Request body over 1 KB (`PAYLOAD_TOO_LARGE`)
@@ -2787,8 +2802,8 @@ components:
         galleryNote:
           type: string
           description: >-
-            Only in the answer to a change: it is saved, and the
-            gallery page follows later or has no room.
+            Only in the answer to a change: it is saved, and the gallery page
+            follows later, has no room, or does not exist on this domain.
         previewMode:
           type: string
           description: '`none`: no link-preview card'

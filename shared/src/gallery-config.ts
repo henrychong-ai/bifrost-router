@@ -169,6 +169,9 @@ function secureUrl(text: string): URL | null {
   }
 }
 
+/** A bare domain under one of the usual two-part endings, such as `example.co.uk`. */
+const UNDER_A_SHARED_ENDING = /^[^.]+\.(?:ac|co|com|edu|gov|net|org)\.[a-z]{2}$/;
+
 /**
  * Why the entry of `domain` is not used, or null. An entry with a problem
  * counts as absent everywhere, so a mistake here never puts a page on a
@@ -177,7 +180,9 @@ function secureUrl(text: string): URL | null {
 export function gallerySiteProblem(domain: string, site: GallerySite): string | null {
   if (!isSupportedDomain(domain)) return 'it is not in SUPPORTED_DOMAINS';
   // A website lives on the bare domain, or above the domains of its services
-  if (domain.split('.').length < 3) return 'it is a bare domain, where a website belongs';
+  if (domain.split('.').length < 3 || UNDER_A_SHARED_ENDING.test(domain)) {
+    return 'it is a bare domain, where a website belongs';
+  }
   if (SUPPORTED_DOMAINS.some(other => other.endsWith(`.${domain}`))) {
     return 'another supported domain lies below it, so it looks like a website of its own';
   }

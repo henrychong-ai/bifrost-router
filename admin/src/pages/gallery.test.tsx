@@ -98,7 +98,8 @@ describe('GalleryPage', () => {
     ['Off', gallery(), 'do not get this page'],
     ['Live', gallery({ settings: ON }), 'Anyone can open this page'],
     ['Hidden', gallery({ settings: ON, rootLinkEnabled: true }), 'The link at / answers'],
-    ['Empty', gallery({ settings: ON, links: [] }), 'sent to the website'],
+    ['Empty', gallery({ settings: ON, links: [] }), 'No link is on this page yet'],
+    ['Empty', gallery({ settings: ON, links: [], pending: 1 }), 'cannot be shown right now'],
   ])('says what visitors get: %s', async (label, item, text) => {
     loaded(item);
     await render();
@@ -109,7 +110,7 @@ describe('GalleryPage', () => {
   it('says which links the page leaves out, and which are still being updated', async () => {
     loaded(gallery({ omitted: 2, pending: 1 }));
     await render();
-    expect(container.textContent).toContain('Marked links (4)');
+    expect(container.textContent).toContain('Links of this page (4)');
     expect(container.textContent).toContain('The page is full: 2 more marked links are not shown');
     expect(container.textContent).toContain('1 link is being updated');
   });

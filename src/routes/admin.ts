@@ -108,7 +108,13 @@ import {
   getDomainOrDefaultFromRequest,
   getRequiredDomainFromRequest,
 } from './request-context';
-import { galleryFullRefusal, galleryRefusal, settleGallery } from './route-gallery';
+import {
+  galleryFullRefusal,
+  galleryRefusal,
+  ignoredMarkNote,
+  refuseOldCopy,
+  settleGallery,
+} from './route-gallery';
 import {
   isPreviewImageRefusal,
   PREVIEW_IMAGE_NOT_FOUND,
@@ -817,9 +823,12 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   }
   // The gallery rules likewise: a stored mark never refuses an unrelated edit
   if (patchAppliesGalleryRules(result.data, beforeRoute, effectiveRoute)) {
-    const refusal = galleryRefusal(c, domain, path, effectiveRoute);
+    const refusal = galleryRefusal(c, domain, path, effectiveRoute, {
+      known: beforeRoute.showInGallery === true,
+    });
     if (refusal) return c.json({ success: false, error: refusal }, 400);
   }
+  await refuseOldCopy(c, domain, path, beforeRoute, effectiveRoute, sent);
 
   // Credential-shaped target guard — on the EFFECTIVE post-update route, so a
   // patch that leaves a credential target in place, or a re-enable of a stored
@@ -864,13 +873,13 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
     path,
     { ...result.data, ...imageSize },
     beforeRoute,
-    async () => {
+    async written => {
       gallery.unlistLater = await beforeRouteWrite(
         c.env,
         domain,
         normalizePath(path),
         beforeRoute,
-        effectiveRoute,
+        written,
       );
     },
   );
@@ -937,7 +946,7 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
 
   return c.json({
     success: true,
-    data: { ...route, ...noted },
+    data: { ...route, ...noted, ...ignoredMarkNote(c, domain, result.data) },
   });
 });
 
@@ -1308,7 +1317,8 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   const checkWrites = async (toWrite: NewRouteRecord[]): Promise<NewRouteRecord[]> => {
     const ruleRefusals = toWrite.flatMap(route => {
       const refusal =
-        previewRuleErrorAtStoredPath(route) ?? galleryRefusal(c, domain, route.path, route);
+        previewRuleErrorAtStoredPath(route) ??
+        galleryRefusal(c, domain, route.path, route, { known: true });
       return refusal ? [seedEntryRefusal(route.path, refusal)] : [];
     });
     if (ruleRefusals.length > 0) throw new SeedEntriesRefusal(ruleRefusals);
@@ -1414,7 +1424,7 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     }
     try {
       await withinTime(SEED_LIST_LIMIT_MS, async signal => {
-        await afterUnmarkedSeed(c.env, domain, unmarked);
+        await afterUnmarkedSeed(c.env, domain, unmarked, startedAt);
         for (const path of marked) {
           if (signal.aborted) return;
           const stored = await getRoute(c.env.ROUTES, domain, path).catch(() => null);
@@ -1427,6 +1437,7 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
     }
   };
 
+  const startedAt = Date.now();
   // A refusal before any write records nothing. A write that failed part-way
   // records what was written, then answers with the original error, as before
   const result = await seedRoutes(c.env.ROUTES, domain, validRoutes, checkWrites).catch(
@@ -1458,10 +1469,20 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   recordSeed(result, false);
   await listSeeded(result);
 
-  // The answer keeps its shape: the counts and the input paths written
+  // The answer keeps its shape: the counts and the input paths written, and a note
+  // when a mark on one of them means nothing on this domain
+  const written = new Set(result.createdStoredPaths);
+  const marked = validRoutes.find(
+    route => route.showInGallery === true && written.has(normalizePath(route.path)),
+  );
   return c.json({
     success: true,
-    data: { created: result.created, skipped: result.skipped, createdPaths: result.createdPaths },
+    data: {
+      created: result.created,
+      skipped: result.skipped,
+      createdPaths: result.createdPaths,
+      ...ignoredMarkNote(c, domain, marked),
+    },
   });
 });
 
@@ -1535,10 +1556,10 @@ adminRoutes.post(
     let acknowledged = false;
     // The client precondition (v1.40.0), as on PUT: checked against the source
     let expectedUpdatedAt: number | undefined;
+    let sent: unknown;
     if (rawBody.trim() !== '') {
       // A body is optional here; one that is sent says it is JSON (the body
       // guard refused anything else before this handler ran)
-      let sent: unknown;
       try {
         sent = JSON.parse(rawBody);
       } catch {
@@ -1594,9 +1615,12 @@ adminRoutes.post(
       if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
     }
     if (patch && patchAppliesGalleryRules(patch, source, effectiveRoute)) {
-      const refusal = galleryRefusal(c, domain, effectiveRoute.path, effectiveRoute);
+      const refusal = galleryRefusal(c, domain, effectiveRoute.path, effectiveRoute, {
+        known: source.showInGallery === true,
+      });
       if (refusal) return c.json({ success: false, error: refusal }, 400);
     }
+    await refuseOldCopy(c, domain, oldPath, source, effectiveRoute, sent);
 
     let credentialParams: string[] = [];
     if (patch) {
@@ -1637,13 +1661,14 @@ adminRoutes.post(
       const route = await migrateRoute(c.env.ROUTES, domain, oldPath, newPath, {
         source,
         patch,
-        beforeWrite: async () => {
+        beforeWrite: async written => {
           gallery.unlistLater = await beforeRouteWrite(
             c.env,
             domain,
             normalizePath(oldPath),
             source,
             null,
+            written.updatedAt,
           );
         },
       });
@@ -1695,7 +1720,7 @@ adminRoutes.post(
 
       return c.json({
         success: true,
-        data: { ...route, ...noted },
+        data: { ...route, ...noted, ...ignoredMarkNote(c, domain, patch) },
         message: `Route migrated from ${oldPath} to ${newPath}`,
       });
     } catch (error) {

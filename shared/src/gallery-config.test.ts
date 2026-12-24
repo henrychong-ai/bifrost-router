@@ -8,6 +8,7 @@ import {
   gallerySiteProblem,
   isGalleryDomain,
 } from './gallery-config.js';
+import { SUPPORTED_DOMAINS } from './types.js';
 
 const DOMAIN = 'links.example.com';
 const sites = GALLERY_SITES as Record<string, GallerySite>;
@@ -45,6 +46,23 @@ describe('the configuration', () => {
   it('the example takes nothing from another host', () => {
     const { picture, font, footer } = EXAMPLE_GALLERY_SITE;
     expect([picture, font.file, footer]).toEqual([null, null, []]);
+  });
+});
+
+describe('a bare domain under a two-part ending', () => {
+  const supported = SUPPORTED_DOMAINS as unknown as string[];
+  it.each([
+    ['example.co.uk', true],
+    ['example.com.sg', true],
+    ['links.example.co.uk', false],
+    ['go.example.org', false],
+  ])('%s: refused is %s', (domain, refused) => {
+    supported.push(domain);
+    try {
+      expect(gallerySiteProblem(domain, site()) !== null).toBe(refused);
+    } finally {
+      supported.pop();
+    }
   });
 });
 

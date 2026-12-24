@@ -497,6 +497,7 @@ describe('GET /api/gallery/preview', () => {
     expect(answer.body.data?.sample).toBe(true);
     const html = String(answer.body.data?.html);
     expect(html).toContain('Sample links.');
+    expect(html).toContain('has no link to show now');
     // `useGalleries` names each site after its domain
     expect(html).toContain(`<h1>${domain}</h1>`);
     // A sample never carries an address on the domain itself

@@ -208,7 +208,9 @@ const retryLater =
 /**
  * Right before a route write that may take a link off the page: `after` is
  * the record about to be written, null for a delete or a move away. Does
- * nothing while the link stays listable.
+ * nothing while the link stays listable. The row carries `savedAt`, the time of
+ * this very save, so that the next edit of the link is not taken for one of an
+ * older copy ({@link buildsOnOldCopy}).
  *
  * A row that cannot be written never holds up the route write, which can be
  * urgent: for a marked link the answer is the retry, which the caller runs
@@ -222,13 +224,14 @@ export async function beforeRouteWrite(
   path: string,
   before: KVRouteConfig | null,
   after: KVRouteConfig | null,
+  savedAt: number = after?.updatedAt ?? Date.now(),
 ): Promise<ListLater> {
   if (!isGalleryDomain(domain)) return null;
   const marked = before?.showInGallery === true;
   // An unmarked link that stays has its row settled after the write
   if (after && (!marked || listableEntry(env, domain, path, after))) return null;
   // Newer than the record it removes, whatever the two clocks say
-  const version = Math.max(Date.now(), (before?.updatedAt ?? 0) + 1);
+  const version = Math.max(savedAt, (before?.updatedAt ?? 0) + 1);
   const unlist = () =>
     withinTime(LIST_WRITE_LIMIT_MS, () =>
       marked
@@ -252,12 +255,13 @@ export async function beforeRouteWrite(
  * link's row could not be written the answer is the retry, which the caller
  * runs once in the background, and the half-hourly comparison follows. A link
  * the full page has no room for waits; the comparison lists it when it has.
+ * `unready`: the list does not exist yet (migration 0014).
  */
 export async function afterRouteWrite(
   env: GalleryEnv,
   domain: string,
   route: KVRouteConfig,
-): Promise<{ later: ListLater; waits: boolean }> {
+): Promise<{ later: ListLater; waits: boolean; unready?: boolean }> {
   const done = { later: null, waits: false };
   if (!isGalleryDomain(domain)) return done;
   const { path, updatedAt } = route;
@@ -277,7 +281,8 @@ export async function afterRouteWrite(
     // Before migration 0014 an ordinary save has nothing to report
     if (!marked && missing) return done;
     logGalleryFailure(marked ? 'gallery-list-failed' : 'gallery-unlist-skipped', domain, error);
-    return { ...done, later: marked && !missing ? retryLater(domain, write) : null };
+    if (missing) return { ...done, unready: true };
+    return { ...done, later: marked ? retryLater(domain, write) : null };
   }
 }
 
@@ -290,9 +295,10 @@ export async function afterUnmarkedSeed(
   env: GalleryEnv,
   domain: string,
   paths: ReadonlySet<string>,
+  /** No later than the save time of the seeded links, so that no edit of one looks old. */
+  version: number,
 ): Promise<void> {
   if (!isGalleryDomain(domain) || paths.size === 0) return;
-  const version = Date.now();
   try {
     await withinTime(LIST_WRITE_LIMIT_MS, async () => {
       const listed = await createDb(env.DB)
@@ -314,6 +320,8 @@ export async function readGallerySettings(
   db: D1Database,
   domains: readonly string[],
 ): Promise<Map<string, GallerySettings>> {
+  // As shipped: nothing to ask, and before migration 0014 no table to ask
+  if (domains.length === 0) return new Map();
   const rows = await createDb(db)
     .select()
     .from(gallerySettings)
@@ -416,6 +424,47 @@ export const SETTLED_AFTER_MS = 10 * 60 * 1000;
  */
 export const mayBeOldCopy = (row: Pick<GalleryRow, 'version'>, saved: number, now: number) =>
   saved < row.version && row.version >= now - SETTLED_AFTER_MS;
+
+/**
+ * Whether an edit or move that leaves a link on the page was built on an old copy of
+ * it: the gallery row at `path` reflects a newer save than the stored copy `before`
+ * that was read. Such an edit would put back what that save took off, or undo it. The
+ * row counts for as long as a KV copy can be old ({@link mayBeOldCopy}).
+ *
+ * `sentAt`: the save time of a link that was read earlier and is sent back whole. It
+ * may be of any age, so it is held against the row where it would bring a link back
+ * that is not on the page now.
+ *
+ * When the list cannot be read the edit goes through, with one log line: a save never
+ * waits for the gallery.
+ */
+export async function buildsOnOldCopy(
+  env: GalleryEnv,
+  domain: string,
+  path: string,
+  before: KVRouteConfig,
+  sentAt?: number,
+): Promise<boolean> {
+  if (!isGalleryDomain(domain)) return false;
+  try {
+    const rows = await withinTime(LIST_WRITE_LIMIT_MS, () =>
+      createDb(env.DB)
+        .select({ version: galleryLinks.version })
+        .from(galleryLinks)
+        .where(and(eq(galleryLinks.domain, domain), eq(galleryLinks.path, path))),
+    );
+    const row = rows[0];
+    if (!row) return false;
+    const comesBack = listableEntry(env, domain, path, before) === null;
+    return (
+      mayBeOldCopy(row, before.updatedAt ?? 0, Date.now()) ||
+      (comesBack && sentAt !== undefined && sentAt < row.version)
+    );
+  } catch (error) {
+    if (!isBeforeMigration(error)) logGalleryFailure('gallery-age-unread', domain, error);
+    return false;
+  }
+}
 
 /** Every row of a domain, the tombstones included (the half-hourly comparison). */
 export async function readAllRows(db: D1Database, domain: string): Promise<GalleryRow[]> {

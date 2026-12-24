@@ -1,4 +1,5 @@
 import { redactSensitive } from '@bifrost/shared';
+import { DrizzleQueryError } from 'drizzle-orm';
 import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { routePath } from 'hono/route';
@@ -605,7 +606,8 @@ app.onError((err, c) => {
   // fetch failure) or the visitor's path and query (a KV read names the
   // `domain:path` key it read, a URL parse the URL), which the redactor
   // cannot know to remove. The development-only diagnostic in the response
-  // body still goes through the shared credential redactor.
+  // body still goes through the shared credential redactor, and leaves out the
+  // message of a failed query: that is its statement and its values.
   console.error(
     JSON.stringify({
       level: 'error',
@@ -620,7 +622,10 @@ app.onError((err, c) => {
   return c.json(
     {
       error: 'Internal Server Error',
-      message: c.env.ENVIRONMENT === 'development' ? redactSensitive(err.message) : undefined,
+      message:
+        c.env.ENVIRONMENT === 'development' && !(err instanceof DrizzleQueryError)
+          ? redactSensitive(err.message)
+          : undefined,
     },
     500,
   );

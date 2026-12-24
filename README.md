@@ -604,12 +604,12 @@ A gallery is one public page at the root of a link domain. It lists only the lin
    },
    ```
 
-   Only a link domain: a bare domain, a domain with a website behind a service binding, and the Admin API's host never have one, and `pnpm test` says which entry is wrong. The `website` is another host, where visitors go while the page is empty.
+   Only a link domain: a bare domain (`example.com`, `example.co.uk`), a domain with a website behind a service binding, and the Admin API's host never have one, and `pnpm test` says which entry is wrong. The `website` is another host, where visitors go while the page is empty.
 3. **Rebuild `shared`, and redeploy the Worker and the dashboard** (and the stdio MCP server, if you use it). `*/30 * * * *` must stay in the crons of `wrangler.toml`: it puts right what a failed write left behind.
 4. **Mark links.** Open a link of that domain on the Routes page, switch on "Show in the link gallery" and give it a public title. Over the API: `showInGallery`, `galleryTitle`, and optionally `galleryDescription`, `galleryGroup`, `galleryKind` and `galleryFeatured`.
 5. **Look first, then switch on.** The Link Gallery page has a preview of what visitors would get, and two switches: the page itself, and search engines. An enabled link at `/` wins over the gallery.
 
-**Everything on the page is public.** Links to the Admin API or a private network, wildcards, and links whose target looks like it carries a credential are refused. A link you unmark, disable or delete is gone at the next load; if a note says that the list could not be updated, it is gone after about a minute. The page has no script, and as shipped asks no other host for anything. How it works: [docs/link-galleries.md](docs/link-galleries.md).
+**Everything on the page is public.** Links to the Admin API or a private network, wildcards, and links whose target looks like it carries a credential are refused. A link you unmark, disable or delete is gone at the next load; if a note says that the list could not be updated, it is gone after about a minute. A listed link that you point at another public target stays listed under the title it has. The page has no script, and as shipped asks no other host for anything. How it works: [docs/link-galleries.md](docs/link-galleries.md).
 
 ## Usage
 

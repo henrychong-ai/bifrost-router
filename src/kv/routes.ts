@@ -110,6 +110,13 @@ export class RouteSourceChangedError extends CodedHTTPException {
 export const ROUTE_CHANGED_DURING_EDIT_MESSAGE =
   'This route changed while it was being edited, so nothing was saved. Reload it and try again.';
 
+/**
+ * The fixed message of a {@link RouteSourceChangedError} for an edit built on a copy
+ * of the link that is older than its last save, as far as its gallery knows.
+ */
+export const ROUTE_COPY_TOO_OLD_MESSAGE =
+  'This link was saved or taken off its gallery a moment ago, and this edit would have used an older copy of it. Nothing was saved. Load the link again in a few minutes and try again.';
+
 const utf8 = new TextEncoder();
 
 /**
@@ -478,7 +485,9 @@ export function mergeRoutePatch(
     ...applyRoutePatch(existing, patch),
     path,
     createdAt: existing.createdAt,
-    updatedAt: Date.now(),
+    // Always after the save it replaces, whatever the two clocks say: the gallery list
+    // tells two saves of a link apart by this time
+    updatedAt: Math.max(Date.now(), (existing.updatedAt ?? 0) + 1),
   };
 }
 
@@ -510,9 +519,10 @@ export function applyRoutePatch(existing: KVRouteConfig, patch: RoutePatch): KVR
 /**
  * Run right before the first KV write of an update, a move or a transfer,
  * after every check that can still refuse it: a link leaves its gallery page
- * there, so a refused write leaves the page as it is.
+ * there, so a refused write leaves the page as it is. It is given the record
+ * that is written, with its save time.
  */
-export type BeforeWrite = () => Promise<void>;
+export type BeforeWrite = (written: KVRouteConfig) => Promise<void>;
 
 /**
  * Update an existing route
@@ -558,7 +568,7 @@ export async function updateRoute(
     ([field, value]) => field === 'enabled' || field === 'path' || value === undefined,
   );
   const serialized = serializeStoredRoute(key, updated, { checkSize: !onlyEnabled });
-  await beforeWrite?.();
+  await beforeWrite?.(updated);
 
   try {
     await kv.put(key, serialized);
@@ -883,7 +893,7 @@ export async function migrateRoute(
     mergeRoutePatch(existing, patch ?? {}, normalizedNewPath),
   );
   const serialized = serializeStoredRoute(newKey, migratedRoute);
-  await beforeWrite?.();
+  await beforeWrite?.(migratedRoute);
 
   try {
     // Write to new key first
@@ -951,7 +961,7 @@ export async function transferRoute(
   });
   clearGalleryFields(transferredRoute);
   const serialized = serializeStoredRoute(newKey, transferredRoute);
-  await beforeWrite?.();
+  await beforeWrite?.(transferredRoute);
 
   try {
     await kv.put(newKey, serialized);
