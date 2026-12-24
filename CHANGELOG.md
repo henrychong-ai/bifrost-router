@@ -6,6 +6,60 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.53.0 (2026-12-24) — A write refuses what it does not know, and a page that cannot load says so
+
+**Why:** a mistyped field, query parameter or tool argument was left out without a word, and the write was carried out as if it had not been sent. **This is a breaking change for scripts of your own:** such a write now answers 400 and changes nothing. The release also refuses some values that did something other than asked, and fixes how the dashboard behaves when a page or a list cannot be loaded. MINOR under the Versioning rule. **No migration;** no new secret, variable or permission.
+
+**After upgrading:**
+
+- Run `pnpm install`, deploy the Worker (`pnpm run deploy`, or your own pipeline) and rebuild the dashboard. A tab opened before this release still needs a reload by hand.
+- Rebuild the stdio MCP server (`pnpm -C shared build && pnpm -C mcp build`) and reconnect it (`/mcp` in Claude Code).
+- **Scripts of your own that write through the Admin API:** try them once on your development deployment. A 400 `UNKNOWN_FIELD` names each field to remove or correct.
+- **A dashboard, shared client or MCP server of v1.52.0** sends no field that is refused, so it goes on working with the new Worker. It can still meet the refusals of a value, below: a file name with a hidden character, a contact card's website or hidden character, a QR update that changes nothing, and a storage write with too much JSON. It then shows the Worker's message.
+
+### Breaking
+
+- **Every write of the Admin API refuses what it does not know:** a field of the body or form, one inside a nested object, and a query parameter. The answer is 400 `UNKNOWN_FIELD` with the names, and nothing is written. A seed lists what it refuses by entry, in `details[].issues[]`, with the same code.
+- **The MCP tools that write refuse an argument they do not know,** and send nothing. Tools that only read are unchanged.
+
+### Refused now
+
+- **A field that cannot be read as it was sent** (400 `INVALID_FIELD`): a form field or query parameter sent twice (one of the two was ignored); a form flag that is neither `true` nor `false`, such as `overwrite=TRUE` or an empty one (it counted as `false`); a file sent as text or text sent as a file; and a body sent where none is read.
+- **A new file name with a control character or a hidden text-direction character** (upload, rename, move). Such a character shows as nothing and can show the end of a name somewhere else. A file that already has one can still be opened, replaced, renamed and deleted; to move it to another bucket, give it a new name. (U+0000 to U+001F were refused in every file name before, and still are.)
+- **A storage write with more than 16 KB of JSON,** file settings 32 KB: 413 `PAYLOAD_TOO_LARGE`. An uploaded file has its own limit, as before.
+- **An MCP upload whose `content_base64` is not base64.** It was decoded as far as it went and stored.
+- **An update of a QR code that changes nothing** (no field, or only its type). It wrote the record again with a new modified time and an audit row.
+- **A contact card with a hidden text-direction character in any field, or a website that is not `http://`, `https://` or a bare domain.** The message names the field. Stored cards still open and scan as before, and their description, tags and design can be changed. Only an edit of the card's own details has to correct such a value.
+
+### Added
+
+- **A route or QR code that the API wrote can be read and sent back whole,** as long as it meets the current rules. The fields the server sets are ignored: `createdAt` and `updatedAt`, for a route `previewImageWidth` and `previewImageHeight`, for a QR code `createdBy`. `domain`, and on an update `path` or `id`, are accepted when they name the very record; another value is refused, because ignoring it would read as a write that was made there. Two kinds of record are refused until they are corrected: one written straight to KV with an extra field or a `null`, and an older contact card with a website such as `ftp://`.
+- **`previewMode` in the MCP tools:** `create_route` and `update_route` take `none` for no link-preview card, or an empty value to clear it. `get_route`, `list_routes` and the answers of both writes show it.
+- **A warning about wide logos:** the QR dialog says when a wide logo covers so much of a short code that it may not scan. Nothing is refused, and existing images are unchanged.
+
+### Fixed
+
+- **A dashboard page that cannot be loaded says so and offers Reload.** This happens most often when a new version came out while the tab was open; the whole tab went blank. The menu and the address stay.
+- **Routes and Storage keep the page when their list cannot be refreshed.** The failure stands above the rows read before, with "Try again"; an open dialog and what was typed in it stay. A list of buckets that failed no longer reads "No storage buckets available".
+- **On a phone the menu closes when a page is chosen,** and the page has the keyboard focus. Closed in another way, the menu button has it.
+- A HEAD on a feedback attachment is answered from its stored details, without opening the file.
+
+### Changed
+
+- **Packages:** Wrangler 4.177.0 with `@cloudflare/vitest-plugin` 1.13.2, Vite 8.4.5, Oxlint 1.99, Biome 2.6.12, ten Radix packages, TanStack Query 5.108.9, React Router 8.5.5 and others. The tests run on Vite 8, like the dashboard. `react-hook-form` and a form component nobody used are gone; if your fork uses `admin/src/components/ui/form.tsx`, keep both.
+- CI checkouts leave no repository token on the runner's disk (`persist-credentials: false`).
+
+### Documents
+
+- AGENTS.md ("A write refuses what it does not know", "Test time limits"), the user guide, `openapi/bifrost-api.yaml`; TODO.md: the item on `previewMode` in the MCP tools is done.
+
+### Tests
+
+- New: `unknown-fields` (Worker and shared package), `storage-new-names` (Worker), `new-r2-key` (shared), `page-boundary`, `App.lost-page` and `app-sidebar` (dashboard). Each write in the router's own table is sent an unknown query parameter and an unknown field, so a new write that ignores one fails. Updated: `failed-reads` (both lists with a dialog open), `qr-render-scan` (no code that fails to scan goes without the warning), the QR, MCP and feedback suites.
+- Every suite has one limit of 60 seconds per test and per hook, so a busy machine does not fail a test that works.
+
+Dashboard start-up code: 615.3 KiB gzip (ceiling 672.0 KiB); on-demand files 2328.7 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.52.0 (2026-12-24) — Automatic link cards, exact file answers, honest failures
 
 **Why:** several changes made since v1.51.8, released together. A domain can give its PDF and film links a card in chat apps by itself (off until you name the domain). File links answer ranges and conditions as the HTTP standard says. A read or write that failed says so instead of looking like an empty list. MCP answers mark stored text as data, and the MCP library and the icon library are on their current versions. MINOR under the Versioning rule: it holds two **breaking changes**, a 416 and a 503, below. **No migration;** no new secret, variable or permission.
