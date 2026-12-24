@@ -405,16 +405,32 @@ function UnreadableRoutesNote({ count }: { count: number }) {
   );
 }
 
-/** Which routes the file about to be deleted leaves without it, as far as they can be read. */
-function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: string }) {
+/**
+ * Which routes lose the file when it goes from its address, as far as they can
+ * be read: a delete, a rename and a move change no route. The place is always
+ * there, out of the layout while `show` is false, so that a screen reader can
+ * announce what appears in it.
+ */
+function RoutesLosingFile({
+  bucket,
+  objectKey,
+  action,
+  show = true,
+}: {
+  bucket: string;
+  objectKey: string;
+  action: 'delete' | 'rename' | 'move';
+  show?: boolean;
+}) {
   const { data, unreadable, error, isFetching, isPaused } = useRoutesByTarget(bucket, objectKey);
   const routes = data ?? [];
   // Paused: offline, so an earlier answer is all there is, without an error
   const notRead = error !== null || data === undefined || isPaused;
   const names = routes.slice(0, 5).map(route => `${route.domain}${route.path}`);
+  if (!show) return <output className="absolute" />;
   return (
     // A status, so that what arrives after the dialog opened is read out
-    <output className="block space-y-1 font-inter text-tiny text-amber-800">
+    <output className="block space-y-1 font-inter text-tiny break-words text-amber-800">
       {/* Also over an earlier answer: a list read before is not proof of now */}
       {isFetching ? (
         <span className="block text-muted-foreground">Looking for routes that use it...</span>
@@ -431,7 +447,8 @@ function DeletedFileRoutes({ bucket, objectKey }: { bucket: string; objectKey: s
           {notRead && 'When last read: '}
           {routes.length === 1 ? '1 route uses' : `${routes.length} routes use`} this file:{' '}
           {names.join(', ')}
-          {routes.length > names.length && ', ...'}
+          {routes.length > names.length ? ', ... ' : '. '}
+          {routes.length === 1 ? 'It loses' : 'They lose'} the file when you {action} it.
         </span>
       )}
       <UnreadableRoutesNote count={unreadable} />
@@ -1063,6 +1080,12 @@ function StorageEditDialog({
                       <code className="font-mono">{getBasename(normalizedNewKey)}</code>
                     </p>
                   )}
+                  <RoutesLosingFile
+                    bucket={bucket}
+                    objectKey={object.key}
+                    action="rename"
+                    show={!renameDisabled || rename.isPending}
+                  />
                   <Tooltip>
                     <TooltipTrigger asChild>
                       <span className="inline-flex">
@@ -1274,6 +1297,7 @@ function MoveDialog({
               Optionally change the key in the destination bucket.
             </p>
           </div>
+          <RoutesLosingFile bucket={bucket} objectKey={objectKey} action="move" />
           <DialogFooter>
             <Button
               type="button"
@@ -1946,7 +1970,11 @@ export function StoragePage() {
             )}
           </AlertDialogHeader>
           {deleteTarget && (
-            <DeletedFileRoutes bucket={deleteTarget.bucket} objectKey={deleteTarget.object.key} />
+            <RoutesLosingFile
+              bucket={deleteTarget.bucket}
+              objectKey={deleteTarget.object.key}
+              action="delete"
+            />
           )}
           <AlertDialogFooter>
             <AlertDialogCancel className="font-inter">Cancel</AlertDialogCancel>

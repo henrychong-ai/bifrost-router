@@ -402,6 +402,18 @@ const earlier = async (what: 'edit' | 'delete', routes: unknown[]) => {
 const dialog = () =>
   document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? '';
 
+/** Types `name` in the field of the open dialog that shows the file's name. */
+const typeName = async (name: string) => {
+  const field = [...document.querySelectorAll('[role="dialog"] input')].find(
+    input => input instanceof HTMLInputElement && input.value.endsWith('.pdf'),
+  );
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set;
+  await act(async () => {
+    set?.call(field, name);
+    field?.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
 describe('the routes that use a file', () => {
   const route = {
     domain: 'links.example.com',
@@ -426,6 +438,7 @@ describe('the routes that use a file', () => {
               key: 'report.pdf',
               size: 10,
               etag: 'e1',
+              version: 'v1',
               uploaded: '2026-01-01T00:00:00.000Z',
               httpMetadata: { contentType: 'application/pdf' },
             },
@@ -466,10 +479,43 @@ describe('the routes that use a file', () => {
 
   it('Delete names the routes, and those that could not be read', async () => {
     await open('delete', byTarget([route], 1));
-    await shows('1 route uses this file: links.example.com/report');
+    await shows(
+      '1 route uses this file: links.example.com/report. It loses the file when you delete',
+    );
     expect(text()).toContain(
       '1 stored route could not be read, so it may use this file too. The Routes page flags it.',
     );
+  });
+
+  it('Rename names the routes once there is a new name, and not before', async () => {
+    await open('edit', byTarget([route, { ...route, path: '/copy' }], 1));
+    await shows('/copy');
+    expect(text()).not.toContain('lose the file');
+    // The stored name again, once it is cleaned: nothing would be renamed
+    await typeName('Report.pdf');
+    expect(text()).not.toContain('lose the file');
+    await typeName('other.pdf');
+    expect(dialog()).toContain(
+      '2 routes use this file: links.example.com/report, links.example.com/copy. They lose the file when you rename it.',
+    );
+  });
+
+  it('Move names the routes, and is not refused for them', async () => {
+    answers['/api/storage/buckets'] = {
+      body: {
+        success: true,
+        data: {
+          buckets: [
+            { name: 'files', access: 'read-write' },
+            { name: 'assets', access: 'read-write' },
+          ],
+        },
+      },
+    };
+    await open('edit', byTarget([route], 0));
+    await act(async () => button('Move to another bucket').click());
+    await shows('links.example.com/report. It loses the file when you move it.');
+    expect(button('Move').disabled).toBe(false);
   });
 
   it('Delete names five routes at most, and says that there are more', async () => {

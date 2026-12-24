@@ -88,8 +88,9 @@ export function FilesAndStorageSection() {
         cache, not Bifrost.
       </Tip>
       <Warn>
-        Deleting a file does not delete routes that point at it — those routes will start returning
-        errors. The file detail dialog shows associated routes; check it before deleting.
+        Deleting, renaming, or moving a file does not change the routes that point at it — those
+        routes will start returning errors. Before each of the three, the dialog names the first
+        five routes that lose the file: point them at another file first.
       </Warn>
     </GuideSection>
   );
