@@ -1,4 +1,12 @@
 import { afterAll, vi } from 'vitest';
+import { reportRefusals } from '../test-support/network/report-refusals';
+import { installWorkerGuard } from '../test-support/network/worker-guard';
+
+// Nothing leaves the Worker of a test. A test stubs `fetch` for the answer it
+// needs; a call it forgot is refused, and fails it. Before any other hook, so that
+// it still sees what those leave behind.
+installWorkerGuard();
+reportRefusals();
 
 /**
  * Per-file stub/spy hygiene for the Cloudflare Workers pool.

@@ -8,7 +8,7 @@ import { installTransportGuard } from './transport-guard';
 // wrappers on top give clearer messages. Each refusal is recorded; the hooks
 // below turn any recorded refusal into a failure, so a request a library
 // swallows still fails the run loudly.
-installTransportGuard();
+installTransportGuard({ refuseNodeChildren: true });
 installNetworkGuard(globalThis);
 // happy-dom's window, when a file runs in it and it is not the global itself
 const happyDomWindow: unknown = Reflect.get(globalThis, 'window');

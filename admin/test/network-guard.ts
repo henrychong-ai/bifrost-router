@@ -1,4 +1,7 @@
-// Test-only network guard (v1.47.0). The dashboard suite must never reach a
+// Test-only network guard (v1.47.0). Its record of refusals and the transport
+// guard serve the other suites too (test-support/network/).
+//
+// The dashboard suite must never reach a
 // real upstream: a live call makes a test depend on the network and on that
 // service being up, and a blocked call inside a library is usually swallowed,
 // so the test still passes and the request goes unnoticed. Every outbound
@@ -41,7 +44,8 @@ export type BlockReason =
   | 'non-loopback address'
   | 'non-loopback name'
   | 'synchronous request'
-  | 'child process';
+  | 'child process'
+  | 'out of the Worker';
 
 export interface BlockedRequest {
   api: GuardedApi;
@@ -86,7 +90,7 @@ export function isNonLocalUrl(url: string): boolean {
 export function refuse(api: GuardedApi, reason: BlockReason = 'non-local host'): Error {
   blocked.push({ api, reason });
   return new Error(
-    `[network-guard] ${api}: ${reason} is blocked in dashboard tests. ` +
+    `[network-guard] ${api}: ${reason} is blocked in tests. ` +
       'Mock the module that makes the request or stub fetch in the test.',
   );
 }
@@ -99,7 +103,7 @@ export function takeBlockedRequests(): BlockedRequest[] {
 /** Formats recorded refusals into a single failure message (no URL). */
 export function blockedRequestsMessage(requests: readonly BlockedRequest[]): string {
   const lines = requests.map(request => `  ${request.api}: ${request.reason}`);
-  return `[network-guard] ${requests.length} request(s) to a non-local host were attempted:\n${lines.join('\n')}`;
+  return `[network-guard] ${requests.length} blocked request(s) were attempted:\n${lines.join('\n')}`;
 }
 
 type FetchLike = (input: unknown, init?: unknown) => Promise<unknown>;

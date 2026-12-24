@@ -33,7 +33,7 @@
 import childProcess from 'node:child_process';
 import dns from 'node:dns';
 import net from 'node:net';
-import { refuse } from './network-guard';
+import { refuse } from './network-guard.ts';
 
 function normaliseHost(host: string): string {
   return host
@@ -179,11 +179,26 @@ export function isNodeBinary(file: unknown): boolean {
   return typeof file === 'string' && (file === process.execPath || file === process.argv[0]);
 }
 
+/** Refuses to start a Node child: the way happy-dom sends a synchronous request. */
+function refuseNodeChild(): void {
+  // happy-dom's SyncFetch runs a synchronous request in a child Node process,
+  // whose sockets this guard never sees: launching one is refused
+  const execFileSync = childProcess.execFileSync as unknown as (...args: unknown[]) => unknown;
+  (childProcess as { execFileSync: unknown }).execFileSync = (
+    file: unknown,
+    ...rest: unknown[]
+  ) => {
+    if (isNodeBinary(file)) throw refuse('child_process', 'child process');
+    return execFileSync(file, ...rest);
+  };
+}
+
 /**
- * Patches `net.Socket.prototype.connect`, `dns.lookup`, `dns.promises.lookup`
- * and `child_process.execFileSync` (a Node child only), once.
+ * Patches `net.Socket.prototype.connect`, `dns.lookup` and
+ * `dns.promises.lookup`, once, and with `refuseNodeChildren`
+ * `child_process.execFileSync` (a Node child only).
  */
-export function installTransportGuard(): void {
+export function installTransportGuard({ refuseNodeChildren = false } = {}): void {
   const marked = net.Socket.prototype as net.Socket & { [INSTALLED]?: true };
   if (marked[INSTALLED]) return;
   marked[INSTALLED] = true;
@@ -210,16 +225,7 @@ export function installTransportGuard(): void {
 
   (dns as { lookup: unknown }).lookup = guardedLookup;
 
-  // happy-dom's SyncFetch runs a synchronous request in a child Node process,
-  // whose sockets this guard never sees: launching one is refused
-  const execFileSync = childProcess.execFileSync as unknown as (...args: unknown[]) => unknown;
-  (childProcess as { execFileSync: unknown }).execFileSync = (
-    file: unknown,
-    ...rest: unknown[]
-  ) => {
-    if (isNodeBinary(file)) throw refuse('child_process', 'child process');
-    return execFileSync(file, ...rest);
-  };
+  if (refuseNodeChildren) refuseNodeChild();
 
   (dns.promises as { lookup: unknown }).lookup = (hostname: string, options?: unknown) => {
     const answer = loopbackLookup(hostname, options);

@@ -20,7 +20,7 @@
     "test:coverage": "vitest run --coverage",
     "test:coverage:all": "pnpm run test:coverage && pnpm -C shared exec vitest run --coverage --exclude=test/qr-scan/** && pnpm -C admin exec vitest run --coverage && pnpm -C mcp exec vitest run --coverage",
     "test:qr-scan": "node scripts/run-qr-scan.mjs",
-    "test:gates": "node --test scripts/*.test.mjs",
+    "test:gates": "node --import ./test-support/network/node-tests.ts --test scripts/*.test.mjs",
     "public:check": "node scripts/check-public-sanitization.mjs",
     "boundary:check": "node scripts/check-boundary-reads.mjs",
     "names:check": "node scripts/check-name-keyed-reads.mjs",

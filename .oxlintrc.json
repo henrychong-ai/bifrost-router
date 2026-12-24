@@ -168,6 +168,7 @@
         "scripts/**",
         "shared/src/**/*.test.ts",
         "shared/src/**/*.test-support.ts",
+        "test-support/**",
         "mcp/src/**/*.test.ts",
         "**/vitest.config.ts",
         "drizzle.config.ts"

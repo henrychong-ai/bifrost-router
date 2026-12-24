@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { cloudflareTest } from '@cloudflare/vitest-plugin';
 import { defineConfig } from 'vitest/config';
 import { unstable_readConfig } from 'wrangler';
+import { refuseOutbound } from './test-support/network/outbound.ts';
 
 // The compatibility date and flags come from the DEPLOYED config, never from
 // this file, so a test cannot pass on runtime behaviour production lacks. Only
@@ -34,6 +35,8 @@ export default defineConfig({
       miniflare: {
         compatibilityDate: wranglerConfig.compatibility_date,
         compatibilityFlags: wranglerConfig.compatibility_flags,
+        // Whatever leaves a Worker goes through here, and no further
+        outboundService: refuseOutbound,
         bindings: {
           ENVIRONMENT: 'development',
           ADMIN_API_KEY: 'test-api-key-12345', // gitleaks:allow
@@ -45,10 +48,19 @@ export default defineConfig({
       },
     }),
   ],
+  resolve: {
+    alias: {
+      // A raw TCP connection would pass by `outboundService`
+      'cloudflare:sockets': fileURLToPath(
+        new URL('./test-support/network/worker-sockets.ts', import.meta.url),
+      ),
+    },
+  },
   test: {
     // Per-file afterAll restores stubbed globals + spies (intra-file stub
     // hygiene; cross-file leaks are structurally gone under per-file workers).
     setupFiles: ['./test/setup.ts'],
+    globalSetup: ['./test-support/network/outbound.ts'],
     // Suite-wide time limits. A limit stops a test that hangs; it does not
     // measure speed. So it is far above what any test takes, also on a busy
     // machine (a full gate alongside other work). Only a test that writes
@@ -105,6 +117,7 @@ export default defineConfig({
         'shared/**',
         'mcp/**',
         'test/**',
+        'test-support/**',
         '**/*.test.ts',
         'vitest.config.ts',
       ],

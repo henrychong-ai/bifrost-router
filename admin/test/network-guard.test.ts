@@ -251,7 +251,7 @@ describe('blockedRequestsMessage', () => {
         { api: 'sendBeacon', reason: 'redirect to a non-local host' },
       ]),
     ).toBe(
-      '[network-guard] 2 request(s) to a non-local host were attempted:\n' +
+      '[network-guard] 2 blocked request(s) were attempted:\n' +
         '  fetch: non-local host\n  sendBeacon: redirect to a non-local host',
     );
   });
