@@ -27,9 +27,9 @@ const REDIRECT_STATUSES: ReadonlySet<number> = new Set([301, 302, 303, 307, 308]
  * The only request headers a followed redirect carries to another origin
  * (v1.38.0), an ALLOW-list by exact name: content negotiation, the user
  * agent, caching, ranges and the five HTTP conditional headers. Everything
- * else stays behind: the visitor's credentials (Authorization, Cookie,
- * Proxy-Authorization), the route's Host override and any custom header, a
- * custom `If-…` header (`If-Api-Key`) included. Before v1.38.0 the runtime
+ * else stays behind: the route's Host override and any custom header, a
+ * custom `If-…` header (`If-Api-Key`) included (the visitor's credentials
+ * reach no target at all, filterProxyHeaders). Before v1.38.0 the runtime
  * followed redirects itself and, with the
  * `retain_authorization_on_cross_origin_redirect` flag, sent every header on.
  */
@@ -283,12 +283,33 @@ export function proxyDestination(route: KVRouteConfig, requestUrl: URL): URL | n
  *   hop (at most {@link MAX_PROXY_REDIRECTS}, v1.38.0)
  * - Timeout handling (default 30s, for the whole redirect chain)
  * - Graceful error handling for network failures
+ *
+ * Visitor and target are kept apart: Bifrost sends none of the visitor's cookies,
+ * sign-in or address headers (filterProxyHeaders), passes on none of the answer's
+ * headers known to act on the whole host (HOST_WIDE_ANSWER_HEADERS), refuses the
+ * script of a service worker (isServiceWorkerScript) and allows it no scope in use
+ * (NO_SERVICE_WORKER_SCOPE). What Cloudflare's network adds to the request is not
+ * decided here. So a site that needs a sign-in, or a cookie from its server,
+ * cannot be served through a proxy route. A site behind a service
+ * binding is not proxied and keeps both (src/utils/safe-service-fetch.ts).
+ *
+ * Not prevented: a script in the page runs on the route's own host. It can set
+ * a cookie with `document.cookie`, for the parent domain too, and read what the
+ * host keeps in the browser. Only a host of its own would stop that, so proxy
+ * only sites you trust.
  */
 export async function handleProxy(
   c: Context<AppEnv>,
   route: KVRouteConfig,
   options: { timeoutMs?: number } = {},
 ): Promise<Response> {
+  // Before anything is looked at or fetched
+  if (isServiceWorkerScript(c.req.raw.headers)) {
+    return c.json({ error: 'A proxied site cannot use a service worker here' }, 403, {
+      'Cache-Control': 'no-store',
+    });
+  }
+
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 
   // Validate target URL for SSRF protection
@@ -329,8 +350,7 @@ export async function handleProxy(
 
     // Redirects are followed here, not by the runtime (v1.38.0), so every hop
     // passes the shared outbound host policy before it is fetched: an allowed
-    // upstream could otherwise redirect the Worker to a private address, and
-    // the visitor's credentials no longer follow a redirect to another origin.
+    // upstream could otherwise redirect the Worker to a private address.
     let url = fullTargetUrl;
     let method = c.req.method;
     let body: ReadableStream | null = ['GET', 'HEAD'].includes(method) ? null : c.req.raw.body;
@@ -422,6 +442,9 @@ export async function handleProxy(
 
     // Build response with optional cache control override
     const responseHeaders = new Headers(response.headers);
+    for (const name of HOST_WIDE_ANSWER_HEADERS) responseHeaders.delete(name);
+    responseHeaders.set('Service-Worker-Allowed', NO_SERVICE_WORKER_SCOPE);
+    responseHeaders.append('Vary', 'Service-Worker');
 
     if (route.cacheControl) {
       responseHeaders.set('Cache-Control', route.cacheControl);
@@ -467,26 +490,88 @@ export async function handleProxy(
 }
 
 /**
- * Filter headers that shouldn't be forwarded to origin
+ * Whether the browser asks for the script of a service worker. Such a worker answers every
+ * address below the folder of its script, long after the link is gone, and the folder of
+ * `/name` is the whole host. By the specification a browser sends `Service-Worker: script`
+ * with each such request, and a page cannot change that. A browser may also take the script
+ * from its cache without asking: that is what NO_SERVICE_WORKER_SCOPE is meant for.
+ */
+const isServiceWorkerScript = (headers: Headers): boolean =>
+  headers.get('service-worker')?.trim().toLowerCase() === 'script' ||
+  headers.get('sec-fetch-dest')?.trim().toLowerCase() === 'serviceworker';
+
+/**
+ * What every proxied answer says in `Service-Worker-Allowed`: a path that Bifrost uses for
+ * nothing (nor does it reserve it: do not store a route there). Meant for a script that a
+ * page fetched before and registers from the browser's cache: a browser that keeps to this
+ * header refuses it any wider scope. No browser was tried (TODO.md).
+ * `Vary: Service-Worker` keeps the two kinds of request apart in caches.
+ */
+const NO_SERVICE_WORKER_SCOPE = '/.no-service-worker/';
+
+/**
+ * The headers of a target's answer that the visitor does not get: they act beyond this
+ * one answer, on the whole host or its parent domain, which are not the target's. What
+ * concerns the one answer passes, such as its content policy, caching and CORS.
+ */
+const HOST_WIDE_ANSWER_HEADERS = [
+  // A cookie for the parent domain would be sent to every site under it
+  'set-cookie',
+  'set-cookie2',
+  // Deletes the visitor's cookies for the parent domain too, and the host's storage
+  'clear-site-data',
+  // Send reports of visits to the host, and by choice its subdomains, to the target
+  'nel',
+  'report-to',
+  // Rules for reaching the host: the Worker sets its own HSTS; the target's servers and
+  // keys are not the host's
+  'strict-transport-security',
+  'public-key-pins',
+  'alt-svc',
+  // Ask the browser to send more about the visitor's device to every address of the host
+  'accept-ch',
+  'critical-ch',
+  // Says for the whole host whether the visitor is signed in
+  'set-login',
+  // Keeps the answer to unpack later ones with, for addresses the target names
+  'use-as-dictionary',
+  // Binds a sign-in session to the visitor's device, for the whole site
+  'secure-session-registration',
+] as const;
+
+/** The visitor's credentials and address, under the names proxies use for them. */
+const VISITOR_HEADERS: ReadonlySet<string> = new Set([
+  'authorization',
+  'proxy-authorization',
+  'cookie',
+  'forwarded',
+  'true-client-ip',
+  'client-ip',
+  'x-client-ip',
+  'x-cluster-client-ip',
+  'x-real-ip',
+]);
+
+/**
+ * `cf-`: all that Cloudflare adds, now or later: the address, the place, and the token of
+ * Cloudflare Access. `x-forwarded-`: the address, host and scheme of the first request.
+ */
+const VISITOR_HEADER_PREFIXES = ['cf-', 'x-forwarded-'] as const;
+
+/**
+ * The visitor's headers as Bifrost sends them to the target, on every hop: without the
+ * visitor's credentials and address, and without this deployment's own headers
+ * (src/utils/internal-headers.ts).
  */
 function filterProxyHeaders(headers: Headers, adminKey: string | undefined): Headers {
-  // This deployment's own headers, and an Authorization carrying the admin
-  // key, never go to an upstream, on any hop
   const filtered = withoutInternalHeaders(headers, adminKey);
-
-  // Remove Cloudflare-specific headers
-  const headersToRemove = [
-    'cf-connecting-ip',
-    'cf-ipcountry',
-    'cf-ray',
-    'cf-visitor',
-    'x-forwarded-proto',
-    'x-real-ip',
-  ];
-
-  for (const header of headersToRemove) {
-    filtered.delete(header);
+  for (const name of Array.from(filtered.keys())) {
+    if (
+      VISITOR_HEADERS.has(name) ||
+      VISITOR_HEADER_PREFIXES.some(prefix => name.startsWith(prefix))
+    ) {
+      filtered.delete(name);
+    }
   }
-
   return filtered;
 }

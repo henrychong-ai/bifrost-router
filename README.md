@@ -64,6 +64,7 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
 - **Domain-Restricted Admin API** — Admin API only accessible from designated domain
 - **Timing-Safe Auth** — API key comparison resistant to timing attacks
 - **SSRF Protection** — Blocks proxy requests to private/internal IPs
+- **Proxied sites kept apart** — The Worker sends a proxy target none of the visitor's cookies, sign-in or address headers, drops the cookies it sets, and refuses its service workers
 - **Path Traversal Protection** — R2 keys sanitized to prevent directory traversal
 - **Rate Limiting** — Via Cloudflare WAF (Worker middleware available if needed). **Recommended if you serve large public R2 objects:** add a WAF rate-limit rule scoped to your R2-serving paths and keyed on client IP. Range and conditional requests bypass the edge cache by design, and one that ends as a full 200 counts as a download, so the download count is no measure of people. Never key such a rule on a caller-controlled header.
 - **Service-Binding Fetch Resilience** — Worker-to-Worker service-binding calls are wrapped in `try/catch` via the `safeServiceFetch` helper, so URL-parse errors and binding failures become 503s + warn logs instead of `scriptThrewException` worker errors
@@ -642,6 +643,10 @@ curl -X POST 'https://bifrost.yourdomain.com/api/routes?domain=yourdomain.com' \
     "cacheControl": "public, max-age=60"
   }'
 ```
+
+The Worker sends a proxied site none of the visitor's cookies, sign-in or address
+headers, and drops the cookies its server sends, so a site that needs a sign-in does not work behind a
+proxy route. Its scripts do run on your host: proxy only sites you trust.
 
 ### Migrate a Route
 

@@ -334,7 +334,7 @@ A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts th
 | Type | Handler | Description |
 |------|---------|-------------|
 | `redirect` | `handleRedirect` | URL redirect to `https:`, `http:`, `mailto:` or `tel:` (301/302/307/308; a stored status code outside those answers 302, `redirectStatus`, v1.38.0) |
-| `proxy` | `handleProxy` | Reverse proxy to external URL |
+| `proxy` | `handleProxy` | Reverse proxy to external URL; Bifrost sends none of the visitor's cookies, sign-in or address headers |
 | `r2` | `handleR2` | Serve from R2 bucket |
 
 ### Route Config Schema
@@ -489,7 +489,7 @@ The route guard, stored destination copies, and legacy analytics share the bound
 
 ## Internal headers never leave (v1.39.0)
 
-One rule (`src/utils/internal-headers.ts`) for every path that forwards a request (the proxy handler on every hop, the first included; the service-binding fallback in `safeServiceFetch`; an own-host link preview): `X-Admin-Key`, any `X-Bifrost-*` header and `Tailscale-User-*` are never sent on, nor an `Authorization` header that carries the admin key itself (`Bearer <key>` or the bare key, read exactly as the admin API's authentication reads it, `adminKeyFromAuthorization`; compared in constant time and never logged). A visitor's own `Authorization` is kept. Tests: `test/internal-headers.test.ts`, `test/handlers/proxy.test.ts`.
+One rule (`src/utils/internal-headers.ts`) for every path that forwards a request (the proxy handler on every hop, the first included; the service-binding fallback in `safeServiceFetch`; an own-host link preview): `X-Admin-Key`, any `X-Bifrost-*` header and `Tailscale-User-*` are never sent on, nor an `Authorization` header that carries the admin key itself (`Bearer <key>` or the bare key, read exactly as the admin API's authentication reads it, `adminKeyFromAuthorization`; compared in constant time and never logged). A visitor's own `Authorization` reaches a service binding, and no proxy target ([Outbound host policy](#outbound-host-policy-v1372), "keeps the visitor and the target apart"). Tests: `test/internal-headers.test.ts`, `test/handlers/proxy.test.ts`.
 
 **One rule for the Worker, the dev proxy and nginx (v1.40.0).** `isInternalHeader`, `INTERNAL_HEADER_NAMES`, `INTERNAL_HEADER_PREFIXES` and `KNOWN_INTERNAL_HEADERS` (the internal headers the deployment itself uses) live in `@bifrost/shared` (`shared/src/internal-headers.ts`); the Worker (`src/utils/internal-headers.ts`) and the dashboard's dev proxy (`admin/dev-api-proxy.ts`) import it, and the dev proxy drops every client header it names; the Worker never trusts incoming `X-Bifrost-*` headers. nginx cannot match a prefix, so its `/api` proxy clears the named internal headers (the admin key from the include, the Tailscale identity from the trusted maps, `X-Bifrost-Dashboard` with nothing); `scripts/check-dashboard-security.test.mjs` reads the shared rule and fails when the template misses a known header, sets an internal header the rule does not know, or reads one from the client outside the replacing maps, and when the dev proxy or the Worker keeps a copy of the prefixes. `pnpm run check:dashboard-container` checks that the Worker receives no `X-Bifrost-*` header.
 
@@ -566,10 +566,10 @@ a 307/308 that would have to resend a streamed body answers 502. On a hop to
 another origin only allow-listed request headers go on (`accept`,
 `accept-encoding`, `accept-language`, `cache-control`, `range`, `user-agent`
 and the five conditional headers by exact name, `if-match`, `if-none-match`,
-`if-modified-since`, `if-unmodified-since` and `if-range`): `Authorization`,
-`Cookie`, `Proxy-Authorization`, the route's `Host` override and every custom
-header, a custom `If-…` header such as `If-Api-Key` included, stay behind, for
-that hop and every later one. Same-origin hops keep the request headers. A
+`if-modified-since`, `if-unmodified-since` and `if-range`): the route's `Host`
+override and every custom header, a custom `If-…` header such as `If-Api-Key`
+included, stay behind, for that hop and every later one. Same-origin hops keep
+the request headers the first one had. A
 connection failure answers 502 `network_error` with the fixed message `Failed
 to connect to upstream server.`, never the runtime's error text (which can
 name an upstream host or address). This loop and its cap of 20 are the proxy's
@@ -577,6 +577,36 @@ own; link previews follow redirects in their own loop with a cap of 5
 (`MAX_REDIRECTS`), also when previewing a proxy route. `wrangler.toml` no
 longer sets `retain_authorization_on_cross_origin_redirect`. Preview hops are
 checked one by one and send no visitor headers.
+
+**A proxy route keeps the visitor and the target apart** (`src/handlers/proxy.ts`).
+- **Bifrost sends none of the visitor's cookies, sign-in or address headers,** on
+  any hop: no `Cookie`, `Authorization`,
+  `Proxy-Authorization`, `Forwarded`, `True-Client-IP`, `X-Real-IP` and the like,
+  and nothing named `CF-…` or `X-Forwarded-…` (`filterProxyHeaders`): they were
+  for the route's own host.
+- **It passes on none of the answer's headers known to act on the whole host or its
+  parent domain**
+  (`HOST_WIDE_ANSWER_HEADERS`): `Set-Cookie`, `Clear-Site-Data`, `NEL`,
+  `Report-To`, `Strict-Transport-Security` (the Worker sets its own, for its host
+  alone), `Alt-Svc`, `Accept-CH` and a few more. What concerns the one answer
+  passes: its content policy, caching, CORS, `Reporting-Endpoints`.
+- **It refuses the script of a service worker, and allows no scope in use:** such a
+  worker would answer every address below the folder of its script, which for
+  `/name` is the whole host, long after the route is gone. A request for such a script (`Service-Worker: script`) gets 403 and
+  reaches no target. A browser may also take the script from its cache, so every
+  proxied answer says `Service-Worker-Allowed: /.no-service-worker/`, a scope that
+  nothing uses, and `Vary: Service-Worker`.
+- ⚠️ **The tests hold what Bifrost sends, not what arrives.** Which headers
+  Cloudflare's network adds to the request, and what a browser does with that scope,
+  is for you to check before you rely on it (TODO.md).
+
+So a site that needs a sign-in, a cookie from its server, or a service worker does
+not work behind a proxy route. Nor does one with a password window of its own:
+`WWW-Authenticate` passes, so a browser may ask, but Bifrost does not send on what
+the visitor types (`Authorization`). A site behind a service binding is not proxied: it
+gets and sets cookies and sign-in as they are. ⚠️ **Not prevented:** a script in
+the page runs on the route's host. It can set a cookie with `document.cookie`, for
+the parent domain too. Proxy only sites you trust.
 
 **Browser-facing preview fields.** `og:image` and `og:url` are loaded by the
 operator's browser, not the Worker, so besides the policy they refuse a

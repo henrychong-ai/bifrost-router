@@ -694,14 +694,14 @@ describe('handleProxy redirects (v1.38.0)', () => {
     expect(response.status).toBe(200);
     const [first, sameOrigin, otherOrigin, afterwards] = sent;
     for (const request of [first, sameOrigin]) {
-      expect(request?.headers.get('authorization')).toBe('Bearer visitor-token');
-      expect(request?.headers.get('proxy-authorization')).toBe('Basic abc');
-      expect(request?.headers.get('cookie')).toBe('session=1');
+      expect(request?.headers.get('host')).toBe('upstream.example.com');
+    }
+    for (const request of sent) {
+      expect(request.headers.get('authorization')).toBeNull();
+      expect(request.headers.get('proxy-authorization')).toBeNull();
+      expect(request.headers.get('cookie')).toBeNull();
     }
     for (const request of [otherOrigin, afterwards]) {
-      expect(request?.headers.get('authorization')).toBeNull();
-      expect(request?.headers.get('proxy-authorization')).toBeNull();
-      expect(request?.headers.get('cookie')).toBeNull();
       expect(request?.headers.get('host')).toBeNull();
       expect(request?.headers.get('x-custom-secret')).toBeNull();
       expect(request?.headers.get('accept')).toBe('text/plain');
@@ -736,7 +736,7 @@ describe('handleProxy redirects (v1.38.0)', () => {
     ]);
     for (const request of sent) {
       expect(request.headers.get('host')).toBe('origin.example.com');
-      expect(request.headers.get('authorization')).toBe('Bearer visitor-token');
+      expect(request.headers.get('authorization')).toBeNull();
       expect(request.headers.get('x-custom')).toBe('kept');
     }
   });
@@ -821,7 +821,7 @@ describe('handleProxy redirects (v1.38.0)', () => {
         expect({ name, value: request.headers.get(name) }).toEqual({ name, value: null });
       }
       // Everything else a same-origin hop carries is untouched
-      expect(request.headers.get('authorization')).toBe('Bearer visitor-token');
+      expect(request.headers.get('authorization')).toBeNull();
       expect(request.headers.get('x-custom')).toBe('kept');
     }
     expect(isInternalHeader('X-ADMIN-KEY')).toBe(true);
@@ -830,8 +830,7 @@ describe('handleProxy redirects (v1.38.0)', () => {
   });
 
   // v1.39.0: the admin API also takes the key as `Authorization: Bearer
-  // <key>` (or the bare key), so that header is dropped when it carries the
-  // admin key itself; a visitor's own Authorization still goes upstream
+  // <key>` (or the bare key)
   it('never sends an Authorization header that carries the admin key, on any hop', async () => {
     for (const value of [`Bearer ${String(env.ADMIN_API_KEY)}`, String(env.ADMIN_API_KEY)]) {
       const { response, sent } = await proxyThrough(
@@ -842,13 +841,6 @@ describe('handleProxy redirects (v1.38.0)', () => {
       expect(sent).toHaveLength(2);
       for (const request of sent) expect(request.headers.get('authorization')).toBeNull();
     }
-    const { sent } = await proxyThrough(
-      [ok()],
-      new Request('https://links.example.com/svc', {
-        headers: { Authorization: `Bearer ${String(env.ADMIN_API_KEY)}x` },
-      }),
-    );
-    expect(sent[0]?.headers.get('authorization')).toBe(`Bearer ${String(env.ADMIN_API_KEY)}x`);
   });
 
   it('turns a POST into a GET without a body on 303, 301 and 302', async () => {
@@ -919,4 +911,148 @@ describe('handleProxy redirects (v1.38.0)', () => {
     expect(response.status).toBe(502);
     expect(await response.json()).toMatchObject({ type: 'upstream_error' });
   });
+});
+
+const visit = () => new Request('https://links.example.com/svc');
+
+/** An upstream's answer that sets two cookies. */
+const withCookies = (status: number, extra: Record<string, string>) => () => {
+  const headers = new Headers({ 'X-Other': 'kept', ...extra });
+  headers.append('Set-Cookie', 'a=1; Domain=example.com; Path=/');
+  headers.append('Set-Cookie', 'b=2');
+  return new Response('page', { status, headers });
+};
+
+describe('handleProxy keeps the visitor and the target apart', () => {
+  it('sends no target the credentials or the address of the visitor, on any hop', async () => {
+    const { sent } = await proxyThrough(
+      [redirectTo('/same'), ok()],
+      new Request('https://links.example.com/svc', {
+        headers: {
+          Accept: 'text/html',
+          'X-Custom': 'kept',
+          Authorization: 'Bearer visitor-token',
+          'Proxy-Authorization': 'Basic abc',
+          Cookie: 'session=1',
+          'CF-Connecting-IP': '203.0.113.7',
+          'CF-Connecting-IPv6': '2001:db8::7',
+          'CF-IPCity': 'Anytown',
+          'CF-Access-Client-Secret': 'secret',
+          'True-Client-IP': '203.0.113.7',
+          'Client-IP': '203.0.113.7',
+          'X-Client-IP': '203.0.113.7',
+          'X-Cluster-Client-IP': '203.0.113.7',
+          'X-Forwarded-For': '203.0.113.7, 198.51.100.2',
+          'X-Forwarded-Host': 'links.example.com',
+          'X-Real-IP': '203.0.113.7',
+          Forwarded: 'for=203.0.113.7',
+        },
+      }),
+    );
+    expect(sent.map(request => Object.fromEntries(request.headers))).toEqual([
+      { accept: 'text/html', 'x-custom': 'kept' },
+      { accept: 'text/html', 'x-custom': 'kept' },
+    ]);
+  });
+
+  it.each([
+    ['/app', '/app', { 'Service-Worker': 'script' }],
+    ['/app', '/app', { 'service-worker': ' Script ' }],
+    ['/*', '/any/worker.js', { 'Service-Worker': 'script' }],
+    ['/docs/*', '/docs/worker.js', { 'Sec-Fetch-Dest': 'serviceworker' }],
+  ] as const)(
+    'link %s: asks no target for the script of a service worker at %s',
+    async (link, path, headers) => {
+      const fetched = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('worker'));
+      const app = new Hono<AppEnv>();
+      app.all('*', c =>
+        handleProxy(c, {
+          path: link,
+          type: 'proxy',
+          target: 'https://upstream.example.com/base',
+          createdAt: 0,
+          updatedAt: 0,
+        }),
+      );
+      const ask = async (extra: Record<string, string>) =>
+        app.fetch(new Request(`https://links.example.com${path}`, { headers: extra }), env);
+      const refused = await ask(headers);
+      expect(refused.status).toBe(403);
+      expect(refused.headers.get('Cache-Control')).toBe('no-store');
+      expect(fetched).not.toHaveBeenCalled();
+      // The page and its ordinary scripts are served
+      expect((await ask({ 'Sec-Fetch-Dest': 'script' })).status).toBe(200);
+      expect(fetched).toHaveBeenCalledOnce();
+      fetched.mockRestore();
+    },
+  );
+
+  it('gives the visitor no cookie of a target, neither of its answer nor of a redirect', async () => {
+    const { response } = await proxyThrough(
+      [withCookies(302, { location: '/same' }), withCookies(200, {})],
+      visit(),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe('page');
+    expect(response.headers.getSetCookie()).toEqual([]);
+    expect(response.headers.get('X-Other')).toBe('kept');
+  });
+
+  it('drops what a target says about the whole host and keeps what concerns the answer', async () => {
+    const hostWide = {
+      'Clear-Site-Data': '"cookies", "storage"',
+      'Set-Cookie2': 'a=1; Domain=example.com',
+      NEL: '{"report_to":"x","max_age":86400,"include_subdomains":true}',
+      'Report-To':
+        '{"group":"x","max_age":86400,"endpoints":[{"url":"https://upstream.example.com"}]}',
+      'Strict-Transport-Security': 'max-age=1; includeSubDomains',
+      'Public-Key-Pins': 'pin-sha256="x"; max-age=86400; includeSubDomains',
+      'Alt-Svc': 'h3="upstream.example.com:443"; ma=86400',
+      'Accept-CH': 'Sec-CH-UA-Model, Sec-CH-UA-Full-Version-List',
+      'Critical-CH': 'Sec-CH-UA-Model',
+      'Set-Login': 'logged-in',
+      'Use-As-Dictionary': 'match="/*"',
+      'Secure-Session-Registration': '(ES256);path="/session";challenge="x"',
+    };
+    const page = {
+      'access-control-allow-origin': '*',
+      'cache-control': 'max-age=60',
+      'content-language': 'en',
+      'content-security-policy': "default-src 'self'",
+      'content-type': 'text/html',
+      etag: '"1"',
+      link: '</a.css>; rel=preload',
+      'reporting-endpoints': 'x="https://upstream.example.com/r"',
+    };
+    const { response } = await proxyThrough(
+      [() => new Response('page', { headers: { ...hostWide, ...page } })],
+      visit(),
+    );
+    expect(await response.text()).toBe('page');
+    expect(Object.fromEntries(response.headers)).toEqual({
+      ...page,
+      'service-worker-allowed': '/.no-service-worker/',
+      vary: 'Service-Worker',
+      'x-proxied-by': 'bifrost',
+    });
+  });
+
+  it.each([
+    ['a script that asks for the whole host', 200, { 'Service-Worker-Allowed': '/' }],
+    ['a script that asks for nothing', 200, {}],
+    ['an error', 500, { 'Service-Worker-Allowed': '/' }],
+    ['a 304 of the target', 304, { 'Service-Worker-Allowed': '/' }],
+  ])(
+    'says Service-Worker-Allowed for a scope that nothing uses, and Vary: Service-Worker: %s',
+    async (_name, status, own) => {
+      const headers = { 'Content-Type': 'text/javascript', Vary: 'Accept-Encoding', ...own };
+      const { response } = await proxyThrough(
+        [() => new Response(status === 304 ? null : 'worker', { status, headers })],
+        visit(),
+      );
+      expect(response.status).toBe(status);
+      expect(response.headers.get('Service-Worker-Allowed')).toBe('/.no-service-worker/');
+      expect(response.headers.get('Vary')).toBe('Accept-Encoding, Service-Worker');
+    },
+  );
 });

@@ -147,6 +147,38 @@ describe('the service-binding fallback', () => {
     expect(seen[1]?.headers.get('authorization')).toBe('Bearer site');
   });
 
+  // Unlike the target of a proxy route: this is the deployment's own site
+  it('a site behind a binding gets and sets cookies as they are', async () => {
+    const seen: Request[] = [];
+    const EXAMPLE_SITE = {
+      fetch: async (request: Request) => {
+        seen.push(request);
+        const headers = new Headers({
+          'Clear-Site-Data': '"cache"',
+          'Strict-Transport-Security': 'max-age=63072000; includeSubDomains; preload',
+        });
+        headers.append('Set-Cookie', 'a=1; Path=/; Secure');
+        headers.append('Set-Cookie', 'b=2; Path=/');
+        return new Response('site page', { headers });
+      },
+    };
+    const visitor = {
+      authorization: 'Bearer visitor-token',
+      cookie: 'theme=dark',
+      'x-forwarded-for': '203.0.113.7',
+    };
+    const response = await worker.fetch(
+      new Request('https://example.com/about', { headers: visitor }),
+      { ...env, EXAMPLE_SITE } as unknown as Bindings,
+      { waitUntil: () => undefined, passThroughOnException: () => undefined, props: {} } as never,
+    );
+    expect(seen.map(request => Object.fromEntries(request.headers))).toEqual([visitor]);
+    expect(response.headers.getSetCookie()).toEqual(['a=1; Path=/; Secure', 'b=2; Path=/']);
+    expect(response.headers.get('Clear-Site-Data')).toBe('"cache"');
+    // The Worker speaks for its own host alone, whatever the site says
+    expect(response.headers.get('Strict-Transport-Security')).toBe('max-age=31536000');
+  });
+
   it('an own-host preview hands the binding no internal header', async () => {
     const { seen, fetcher } = capturingBinding();
     const testEnv = { ...env, EXAMPLE_SITE: fetcher } as unknown as Bindings;

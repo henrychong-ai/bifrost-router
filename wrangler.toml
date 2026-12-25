@@ -4,8 +4,7 @@ compatibility_date = "2026-07-22"
 # Every flag the 2026-07-22 date crosses is on (v1.38.0). The one held back,
 # retain_authorization_on_cross_origin_redirect, is gone: the proxy handler now
 # follows upstream redirects itself, checks each hop against the outbound host
-# policy, and sends only allow-listed request headers to another origin
-# (src/handlers/proxy.ts).
+# policy, and hands no target the visitor's credentials (src/handlers/proxy.ts).
 workers_dev = false     # Disabled - using Custom Domain only
 preview_urls = false    # Disabled - not using CI/CD preview deployments
 
