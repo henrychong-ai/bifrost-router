@@ -1158,6 +1158,8 @@ export const AuditActionSchema = z.enum([
   'r2_replace',
   'r2_cache_purge',
   'r2_comment_update',
+  // A backup read through the Storage page, the API or MCP
+  'r2_download',
   'feedback_create',
   'feedback_triage',
   'feedback_delete',

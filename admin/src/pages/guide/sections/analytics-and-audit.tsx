@@ -46,7 +46,8 @@ export function AnalyticsAndAuditSection() {
         upload, share, and permission-relevant event, with the actor, source (dashboard, storage
         event, or Cloudflare), and full details. Click any row for the detail view — it deep-links
         straight to the affected route or file. When something looks wrong, start here:{' '}
-        <FactChip>who changed it, and when?</FactChip>
+        <FactChip>who changed it, and when?</FactChip> It also says who read a backup through
+        Storage, the API or an AI agent (<strong>r2_download</strong>).
       </p>
       <Tip>
         Ask the AI side the same question: the MCP tool <FactChip>list_audit_logs</FactChip> lists

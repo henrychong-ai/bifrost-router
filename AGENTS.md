@@ -1820,6 +1820,18 @@ configure Cloudflare API Shield.
 **To update:** Edit schema → validate → deploy the Worker → upload through your configured pipeline or manually
 **Fallback:** Upload via Cloudflare Dashboard → Security → API Shield
 
+## Who read a backup
+
+A backup holds every route and QR code, so each answer of
+`GET /api/storage/:bucket/objects/:key` that sends bytes of a file in a read-only
+bucket (`READ_ONLY_BUCKETS`: `bifrost-backups`) leaves an `r2_download` audit row with
+the actor, the size, and the `range` of a slice (`recordBackupDownload`,
+`src/routes/storage.ts`). MCP `get_object` reads through the same route. The other
+buckets leave no row: the dashboard reads their files by itself, to show and to
+picture them, a film in dozens of slices. A read made outside Bifrost (the Cloudflare
+dashboard, Wrangler, the S3 API) is not seen here. The row is best effort: a database
+that does not answer loses it, never the download.
+
 ## Slack notices (optional, off by default)
 
 `src/utils/slack-message.ts` is the one sender (`slackTarget`, `postSlackMessage`)

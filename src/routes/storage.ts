@@ -55,7 +55,7 @@ import {
 } from './automatic-pictures';
 import { checkPreviewImageNotInUse } from './route-preview-image';
 import {
-  auditWrite,
+  auditFile,
   createOnly,
   getActorInfo,
   newHeaderError,
@@ -502,6 +502,30 @@ async function serveMediaAddress(c: Context<AppEnv>, grant: MediaGrant): Promise
 }
 
 /**
+ * Record who read a backup: an `r2_download` audit row for each answer that sends
+ * bytes of a file in a read-only bucket, whole or a slice. A backup holds every route
+ * and QR code. The files of the other buckets leave no row: the dashboard reads them by
+ * itself, to show and to picture them, and most are served at a public address. A
+ * script and an MCP tool read through this route too. A HEAD, a 416 and a refusal send
+ * no bytes and leave no row. The row can neither fail nor delay the download.
+ */
+function recordBackupDownload(c: Context<AppEnv>, response: Response): void {
+  const bucket = c.req.param('bucket') ?? '';
+  if (!isReadOnlyBucket(bucket) || c.req.method === 'HEAD') return;
+  if (response.status !== 200 && response.status !== 206) return;
+  const key = validateR2Key(c.req.param('key') ?? '').sanitizedKey;
+  // `bytes 0-3/10`, only on a slice, whose Content-Length is the slice's
+  const [, range, whole] =
+    response.headers.get('Content-Range')?.match(/^bytes (\d+-\d+)\/(\d+)$/) ?? [];
+  auditFile(c, 'r2_download', `${bucket}/${key}`, {
+    bucket,
+    key,
+    size: Number(whole ?? response.headers.get('Content-Length')),
+    ...(range && { range }),
+  });
+}
+
+/**
  * GET (and HEAD) /:bucket/objects/:key{.+} - Download an object
  *
  * Streams the object, whole or one byte range (v1.49.0): a single `Range: bytes=` gives 206 with
@@ -509,16 +533,27 @@ async function serveMediaAddress(c: Context<AppEnv>, grant: MediaGrant): Promise
  * validator no longer matches gives the whole object. Anything else in
  * `Range` is ignored, and a HEAD is answered from the metadata, whole. A
  * request with a verified signed media address (`mediaGrant`, set by the
- * admin chain) is served by `serveMediaAddress` instead.
+ * admin chain) is served by `serveMediaAddress` instead. A read of a backup is
+ * recorded (`recordBackupDownload`).
  */
 storageRoutes.get('/:bucket/objects/:key{[\\s\\S]+}', async c => {
   const grant = c.get('mediaGrant');
   // Awaited here, not handed back: a refusal before its first read is an
   // already-rejected promise, which workerd reports as unhandled while it is
   // only being adopted by this handler's promise
-  if (grant) return await serveMediaAddress(c, grant);
-  const bucketName = c.req.param('bucket');
-  const key = c.req.param('key');
+  const response = await (grant
+    ? serveMediaAddress(c, grant)
+    : serveDownload(c, c.req.param('bucket'), c.req.param('key')));
+  recordBackupDownload(c, response);
+  return response;
+});
+
+/** A download with the admin key: the object, whole or one range. */
+async function serveDownload(
+  c: Context<AppEnv>,
+  bucketName: string,
+  key: string,
+): Promise<Response> {
   const bucket = getBucket(c.env, bucketName);
   if (!bucket) {
     throw new HTTPException(404, { message: `Bucket not found: ${bucketName}` });
@@ -570,7 +605,7 @@ storageRoutes.get('/:bucket/objects/:key{[\\s\\S]+}', async c => {
     return whole();
   }
   return partialOrWhole(read.body, downloadHeaders(read, range.length), read.size, range);
-});
+}
 
 const MediaAddressBodySchema = z.looseObject({ key: z.string().min(1) });
 
@@ -797,7 +832,7 @@ storageRoutes.post('/:bucket/upload', knownRequest(), async c => {
   // about the new bytes: a replacement then keeps the stored type
   const contentType = file.type || (replaced?.httpMetadata?.contentType ?? '');
   const recordUpload = (outcome: Record<string, unknown>) =>
-    auditWrite(
+    auditFile(
       c,
       existing ? 'r2_replace' : 'r2_upload',
       `${bucketName}/${validation.sanitizedKey}`,
@@ -1008,7 +1043,7 @@ storageRoutes.delete(
       await deleteFileCommentAsRead(c.env.DB, bucketName, validation.sanitizedKey, note);
     }
 
-    auditWrite(c, 'r2_delete', `${bucketName}/${validation.sanitizedKey}`, {
+    auditFile(c, 'r2_delete', `${bucketName}/${validation.sanitizedKey}`, {
       bucket: bucketName,
       key: validation.sanitizedKey,
       size: existing.size,
@@ -1282,7 +1317,7 @@ storageRoutes.put(
     // and newer content is not replaced by the older bytes
     /** Record the change, and purge the served URLs: their headers changed. */
     const recordUpdate = (outcome: Record<string, unknown>) => {
-      auditWrite(c, 'r2_metadata_update', `${bucketName}/${validation.sanitizedKey}`, {
+      auditFile(c, 'r2_metadata_update', `${bucketName}/${validation.sanitizedKey}`, {
         bucket: bucketName,
         key: validation.sanitizedKey,
         contentType,
@@ -1393,7 +1428,7 @@ storageRoutes.put('/:bucket/comment/:key{[\\s\\S]+}', knownRequest(), jsonWriteL
   }
   const updatedBy = getActorInfo(c).login;
   const recordNote = (after: string | null, outcome: Record<string, unknown> = {}) =>
-    auditWrite(c, 'r2_comment_update', `${bucketName}/${validation.sanitizedKey}`, {
+    auditFile(c, 'r2_comment_update', `${bucketName}/${validation.sanitizedKey}`, {
       bucket: bucketName,
       key: validation.sanitizedKey,
       comment: { before: before?.comment ?? null, after },

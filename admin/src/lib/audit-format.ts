@@ -32,6 +32,7 @@ export const ACTION_COLORS: Record<AuditAction, string> = {
   r2_metadata_update: 'bg-blue-100 text-blue-800 border-blue-200',
   r2_cache_purge: 'bg-orange-100 text-orange-800 border-orange-200',
   r2_comment_update: 'bg-teal-100 text-teal-800 border-teal-200',
+  r2_download: 'bg-purple-100 text-purple-800 border-purple-200',
   feedback_create: 'bg-green-100 text-green-800 border-green-200',
   feedback_triage: 'bg-blue-100 text-blue-800 border-blue-200',
   feedback_delete: 'bg-red-100 text-red-800 border-red-200',

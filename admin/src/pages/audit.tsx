@@ -210,6 +210,9 @@ export function AuditPage() {
               <SelectItem value="r2_comment_update" className="font-inter">
                 R2 Comment
               </SelectItem>
+              <SelectItem value="r2_download" className="font-inter">
+                R2 Download (backup)
+              </SelectItem>
               <SelectItem value="feedback_create" className="font-inter">
                 Feedback Create
               </SelectItem>

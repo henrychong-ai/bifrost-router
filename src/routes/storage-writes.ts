@@ -272,8 +272,8 @@ export function writeUnconfirmed(
   );
 }
 
-/** Record a storage write in the audit log, after the answer; never the write's failure. */
-export function auditWrite(
+/** Record what was done to a file in the audit log, after the answer; never its failure. */
+export function auditFile(
   c: Context<AppEnv>,
   action: AuditAction,
   path: string,
@@ -627,7 +627,7 @@ async function relocate(
             size: head.size,
           }
         : { bucket: source.bucket, oldKey: source.key, newKey: destination.key };
-    auditWrite(
+    auditFile(
       c,
       write === 'move' ? 'r2_move' : 'r2_rename',
       `${destination.bucket}/${destination.key}`,
