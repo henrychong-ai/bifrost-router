@@ -12,7 +12,7 @@
 
 import type { Bindings } from '../types';
 import { errorName } from '../utils/error-name';
-import { postSlackMessage, slackTarget } from '../utils/slack-message';
+import { postSlackMessage, type SlackFailure, slackTarget } from '../utils/slack-message';
 import { checkBackupHealth } from './health';
 import type { BackupHealthResponse } from './health-schemas';
 import { isFixedBackupFailureText } from './integrity';
@@ -289,4 +289,20 @@ export async function notifyBackupOutcome(
 function warn(line: string): string {
   console.warn(line);
   return line;
+}
+
+/**
+ * One plain notice in the backup alerts' channel (`src/db/size-watch.ts`). Null while the
+ * channel is unset, else `sent` or the fixed word for why it was not delivered. Logs
+ * nothing, and never throws.
+ */
+export async function sendBackupChannelNotice(
+  env: Bindings,
+  text: string,
+): Promise<'sent' | 'config_invalid' | SlackFailure | null> {
+  const target = slackTarget(env, env.BACKUP_ALERT_SLACK_CHANNEL);
+  if (!target) return null;
+  if (target === 'invalid') return 'config_invalid';
+  const delivery = await postSlackMessage(target, { text }, { timeoutMs: ALERT_TIMEOUT_MS });
+  return delivery.ok ? 'sent' : delivery.reason;
 }

@@ -16,6 +16,7 @@ import {
   shouldRecordFileDownload,
   type UnifiedTrafficEventType,
 } from './db/analytics';
+import { reportDatabaseSize } from './db/size-watch';
 import { compareGalleries } from './gallery/compare';
 import { serveGallery } from './gallery/serve';
 import { CACHE_STATUS_HEADER, handleProxy, handleR2, handleRedirect } from './handlers';
@@ -663,6 +664,19 @@ async function runScheduledBackup(env: Bindings, scheduledTime: number): Promise
   throw new Error(`Backup failed: ${failure}`);
 }
 
+/**
+ * The daily cron's one job: the backup, then how large the database is, whatever
+ * became of the backup. The size only on the real cron, not on a run by hand. It never
+ * throws, so the outcome stays the backup's.
+ */
+async function runDailyJob(env: Bindings, event: ScheduledEvent): Promise<void> {
+  try {
+    await runScheduledBackup(env, event.scheduledTime);
+  } finally {
+    if (event.cron) await reportDatabaseSize(env);
+  }
+}
+
 export default {
   /**
    * HTTP request handler (Hono app)
@@ -675,7 +689,8 @@ export default {
    *  - "*\/30 * * * *" → Cloudflare account audit-log poller (Layer 2 of the
    *    external R2 audit capture; no-ops unless CF_AUDIT_POLL="on"), and the
    *    comparison of the link galleries' list with the routes (never fails)
-   *  - "0 20 * * *" → daily KV backup (8 PM UTC). An empty cron
+   *  - "0 20 * * *" → daily KV backup (8 PM UTC), then the size of the
+   *    database (`runDailyJob`). An empty cron
    *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup,
    *    preserving the pre-v1.28.0 manual-test behaviour.
    *  - anything else → loud warning, NO handler. Falling through to the backup
@@ -693,7 +708,7 @@ export default {
       const retentionDays = parseUnifiedTrafficRetentionDays(env.UNIFIED_TRAFFIC_RETENTION_DAYS);
       // Two waitUntil calls, not one Promise.all: a failed backup rejects its
       // own promise, and the prune stays tracked until it finishes.
-      ctx.waitUntil(runScheduledBackup(env, event.scheduledTime));
+      ctx.waitUntil(runDailyJob(env, event));
       if (
         cutoverAt !== null &&
         retentionDays !== null &&

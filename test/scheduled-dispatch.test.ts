@@ -1,5 +1,6 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SIZE_LOG_MESSAGE } from '../src/db/size-watch';
 import worker from '../src/index';
 import type { Bindings } from '../src/types';
 import { BACKUP_SLACK, SLACK_API, SLACK_TOKEN, slackOk } from './slack-fixture';
@@ -242,7 +243,10 @@ describe('scheduled backup alerting', () => {
 
     expect(backup?.status).toBe('rejected');
     expect(fetch).not.toHaveBeenCalled();
-    const lines = spies.flatMap(spy => spy.mock.calls.map(args => String(args[0])));
+    const lines = spies
+      .flatMap(spy => spy.mock.calls.map(args => String(args[0])))
+      // The size of the database, logged after every daily backup
+      .filter(line => !line.includes(SIZE_LOG_MESSAGE));
     expect(lines).toEqual(['[Scheduled] Backup failed: BACKUP_BUCKET not configured']);
   });
 
