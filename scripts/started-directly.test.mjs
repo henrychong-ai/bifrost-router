@@ -44,5 +44,5 @@ test('no script has a start guard of its own', () => {
     assert.doesNotMatch(text, /process\.argv\[1\]|import\.meta\.main/, name);
     if (text.includes('if (startedDirectly(import.meta.url))')) guarded.push(name);
   }
-  assert.equal(guarded.length, 9, guarded.join(', '));
+  assert.equal(guarded.length, 10, guarded.join(', '));
 });
