@@ -99,9 +99,17 @@ This repo is designed as a forkable template. Follow these steps to deploy your 
 git clone https://github.com/YOUR-USERNAME/bifrost-router.git
 cd bifrost-router
 pnpm install
+pnpm -C shared build   # the Worker, the dashboard and the MCP server use what this builds
 ```
 
-> **After every update of your checkout, run `pnpm install` once.** Until then no
+> **⚠️ Upgrading from before v1.60.0? Do not deploy yet.** First follow "Before you
+> deploy" in the [changelog of v1.60.0](CHANGELOG.md): run the check of your routes,
+> and set the new Slack settings if you use the notices. Some proxies, redirects and
+> wildcards stop working with it.
+>
+> **After every update of your checkout, run `pnpm install` once, then
+> `pnpm -C shared build`.** Then deploy the Worker, rebuild the dashboard, and
+> rebuild and reconnect the MCP server, in this order. Before `pnpm install` no
 > script starts (`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`), so nothing is built or
 > deployed with old packages. Without a terminal (a script, a server):
 > `CI=true pnpm install --frozen-lockfile`. If your fork added settings under
@@ -198,6 +206,8 @@ export const SUPPORTED_DOMAINS = [
   'bifrost.yourdomain.com',    // Admin API domain
 ] as const;
 ```
+
+This is one of several places. [AGENTS.md, "Adding a New Supported Domain"](AGENTS.md#adding-a-new-supported-domain) lists them all: without them the dashboard, the MCP tools or API Shield refuse the domain. Then run `pnpm -C shared build` again.
 
 Also update the R2 bucket arrays and `BUCKET_BINDINGS` map if you changed the bucket configuration.
 
@@ -309,9 +319,11 @@ wrangler secret put SLACK_BOT_TOKEN
 wrangler secret put BACKUP_ALERT_SLACK_CHANNEL
 wrangler secret put FEEDBACK_SLACK_CHANNEL
 
-# Deploy
+# Deploy (after `pnpm -C shared build`, see Step 1)
 pnpm run deploy
 ```
+
+[docs/secrets.md](docs/secrets.md) lists every secret: what it opens, how to change it, and what to do after a leak.
 
 ### Step 7: Verify
 
@@ -717,7 +729,7 @@ than sent). The admin API allows no CORS origin.
 | `DELETE` | `/api/routes?path=` | Delete route (`&recover=invalid`: delete an unreadable record by its exact key) |
 | `POST` | `/api/routes/migrate` | Migrate route to new path (optional update body, written in the same write) |
 | `POST` | `/api/routes/transfer` | Transfer route between domains. A 500 from a migrate or a transfer means that storage failed part-way: look at both places before trying again |
-| `POST` | `/api/routes/normalize-case` | One-time migration: convert all route paths to lowercase (run after upgrading to v1.22.0+ if you have pre-existing uppercase routes). A route deleted or changed while it runs is reported in `errors` (`ROUTE_NOT_FOUND`, `ROUTE_SOURCE_CHANGED`) and left alone. `warnings` names each converted wildcard that is too deep to be found |
+| `POST` | `/api/routes/normalize-case` | One-time migration: convert all route paths to lowercase (run after upgrading to v1.22.0+ if you have pre-existing uppercase routes). A route deleted or changed while it runs is reported in `errors` (`ROUTE_NOT_FOUND`, `ROUTE_SOURCE_CHANGED`) and left alone. Read `errors` before you move or edit one of these routes: one that is named there was refused and is unchanged, or the storage failed half-way, and then both keys can be there. Look at both. A converted route can go live, because its capital letters kept it from ever answering. `warnings` names each converted wildcard that is too deep to be found |
 | `GET` | `/api/routes/by-target` | Find routes that use an R2 object (`?bucket=&target=`, both required; `bucket` a storage bucket): each with `usage: file` (it serves the object) or `usage: preview-image`, and `previewImage: true` on every route that shows it as its link-preview image (v1.48.0). `unreadable` counts the stored routes that could not be read and may use it too |
 | `GET` | `/api/changelog` | The engineering changelog as Markdown (`text/markdown`, `private, max-age=300`) |
 | `POST` | `/api/routes/seed` | Bulk import routes |

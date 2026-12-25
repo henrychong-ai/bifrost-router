@@ -232,6 +232,8 @@ CLOUDFLARE_ACCOUNT_ID="your-cloudflare-account-id" \
 pnpm run deploy
 ```
 
+**Every secret in one list:** [docs/secrets.md](docs/secrets.md), names only: where each is set, what it opens, how to change it, and what to do after a leak. A new secret gets its row in the same commit.
+
 ### GitHub Actions
 
 | Trigger | Actions |
@@ -494,7 +496,7 @@ through a character. An absent value stays absent, an empty one empty.
 
 ## Credential redaction
 
-The route guard, stored destination copies, and legacy analytics share the bounded name-based policy in `src/utils/credential-redaction.ts`. See [the credential policy](docs/credential-redaction.md). The unified template stream still stores no query string or referrer. Server-side acknowledgements remain request-only; disabled and R2 targets keep their exemptions. Existing stored routes require a separate read-only inventory: a deployment upgraded from before v1.36.0 follows [After upgrading to v1.36.0 or later](docs/upgrade-operations.md) (the route-target sweep with `scripts/scan-route-credentials.mjs`, the scrub of older analytics rows, and the repair of legacy `?`/`#` route keys by their exact KV key, never through `DELETE /api/routes`, which normalises and would delete a different, live route).
+The route guard, stored destination copies, and legacy analytics share the bounded name-based policy in `src/utils/credential-redaction.ts`. See [the credential policy](docs/credential-redaction.md). The unified template stream still stores no query string or referrer. Server-side acknowledgements remain request-only; disabled and R2 targets keep their exemptions. Existing stored routes require a separate read-only inventory: a deployment upgraded from before v1.36.0 follows [After upgrading to v1.36.0 or later](docs/upgrade-operations.md) (the route-target sweep with `scripts/scan-route-credentials.mjs`, the scrub of older analytics rows, and the repair of legacy route keys that no write can name, by their exact KV key, never through the API: `DELETE /api/routes` refuses such a path since v1.41.2, and an edit or a move can act on another route).
 
 ## Internal headers never leave (v1.39.0)
 
@@ -601,10 +603,11 @@ checked one by one and send no visitor headers.
   passes: its content policy, caching, CORS, `Reporting-Endpoints`.
 - **It refuses the script of a service worker, and allows no scope in use:** such a
   worker would answer every address below the folder of its script, which for
-  `/name` is the whole host, long after the route is gone. A request for such a script (`Service-Worker: script`) gets 403 and
-  reaches no target. A browser may also take the script from its cache, so every
-  proxied answer says `Service-Worker-Allowed: /.no-service-worker/`, a scope that
-  nothing uses, and `Vary: Service-Worker`.
+  `/name` is the whole host, long after the route is gone. A request for such a
+  script (`Service-Worker: script`) gets 403 and reaches no target. A browser may
+  also take the script from its cache, so every proxied answer says
+  `Service-Worker-Allowed: /.no-service-worker/`, a scope that nothing uses, and
+  `Vary: Service-Worker`.
 - ⚠️ **The tests hold what Bifrost sends, not what arrives.** Which headers
   Cloudflare's network adds to the request, and what a browser does with that scope,
   is for you to check before you rely on it (TODO.md).
@@ -1317,6 +1320,7 @@ types) and shows the server's 400 message:
 | Wildcard route | 8 segments before `/*` (`MAX_WILDCARD_DEPTH`) | every new path: create, seed, the new path of a move, transfer, a QR code's linked route |
 | Redirect target | begins with `https:`, `http:`, `mailto:` or `tel:` (`redirectTargetUrl`) | create, seed, and an update or move that gives another target or type |
 | Request body | 64 KiB (`ROUTE_WRITE_MAX_BYTES`); QR writes 192 KiB (`QR_WRITE_MAX_BYTES`, the stored QR record bound) | route create, update, seed, migrate and transfer; QR create and update (`writeBodyLimit`, `src/utils/write-body-limit.ts`) |
+| Feedback report | about 15.3 MiB (`FEEDBACK_FORM_MAX_BYTES`): three screenshots, the capture, the context and the form | `POST /api/feedback` (`src/routes/feedback.ts`), counted while it arrives when no length is declared |
 | Storage request body | 16 KiB; the file settings 32 KiB | rename, move, note and media address; metadata update (`src/routes/storage.ts`). An upload's file has its own limit |
 
 The guarantee lives in the KV writers themselves: `serializeStoredRoute`
@@ -1369,13 +1373,14 @@ the one before the limit.
 `redirectTargetUrl` (`shared/src/redirect-target.ts`): a full address that begins
 with `https:`, `http:`, `mailto:` or `tel:`. A web address is written in full, with
 both slashes and the host: `https:example.com` is refused, though the URL parser
-would take it. Any other scheme can start a program on the visitor's device. The writes answer 400 with `REDIRECT_TARGET_MESSAGE`
-(`redirectTargetError`, `src/handlers/redirect.ts`), for a disabled route too; a
-seed asks it of the routes it would create. **A route stored before the rule opens
-nothing:** 404, no click, traffic type `not_found`, also in a link preview. It
-stays in the list, and can be edited, switched off, moved, transferred and deleted
-while its target stays as it is; it works again once it has an allowed one. The
-dashboard shows such a target as text, without a link (`TargetLink`,
+would take it. Any other scheme can start a program on the visitor's device. The
+writes answer 400 with `REDIRECT_TARGET_MESSAGE` (`redirectTargetError`,
+`src/handlers/redirect.ts`), for a disabled route too; a seed asks it of the routes
+it would create. **A stored redirect whose target the rule refuses opens nothing:**
+404, no click, traffic type `not_found`, also in a link preview. It stays in the
+list, and can be edited, switched off, moved, transferred and deleted while its
+target stays as it is; it works again once it has an allowed one. The dashboard
+shows such a target as text, without a link (`TargetLink`,
 `admin/src/components/target-link.tsx`), in the lists of past visits too. QR codes
 keep any scheme.
 

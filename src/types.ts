@@ -205,9 +205,10 @@ export type Bindings = {
   CF_AUDIT_POLL?: string;
 
   /**
-   * Dedicated least-privilege CF API token for the audit-log poller (secret):
-   * Account → Account Audit Logs: Read ONLY. Deliberately separate from
-   * CLOUDFLARE_API_TOKEN (cache-purge scope) for independent rotation.
+   * Dedicated CF API token for the audit-log poller (secret), a user token with
+   * Account → Account Settings: Read and nothing else: Cloudflare has no
+   * permission for the audit log alone (README "Layer 2"). Deliberately separate
+   * from CLOUDFLARE_API_TOKEN (cache-purge scope) for independent rotation.
    */
   CF_AUDIT_API_TOKEN?: string;
 

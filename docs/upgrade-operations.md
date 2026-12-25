@@ -70,25 +70,39 @@ may be in them. Rows written since are redacted at write time.
    which should be zero (or only rows your narrower condition left on
    purpose).
 
-## 3. Repair legacy route keys that hold `?` or `#`
+## 3. Repair legacy route keys that no write can name
 
-Since v1.36.0 a route path cannot contain `?` or `#`, but a record stored
-under such a key before then still exists and cannot be reached by any API
-call: `PUT /api/routes` and `POST /api/routes/migrate` refuse the path,
-`POST /api/routes/normalize-case` skips it, and **`DELETE /api/routes` is
-dangerous for it**: the delete normalises the path, so `DELETE
-?path=/promo?x` resolves to `/promo` and would delete a different, live
-route. Repair such a record by its EXACT KV key, outside the API.
+A write of the API names a route by its path, and the Worker brings that path
+into its normal form first: decoded once, single slashes, no slash at the end,
+lowercase. A record whose stored path is not in that form, written by an old
+version or outside the API, cannot be changed through it:
+
+| The stored path holds | What a write that names it does |
+|---|---|
+| `?`, `#`, a `%` that is no escape or still one after decoding, a control character | It is refused |
+| An escape such as `%61`, two slashes in a row, a slash at the end | ⚠️ An edit or a move changes ANOTHER route: `/p%61` the one at `/pa`, `/shop/` the one at `/shop` |
+
+`DELETE /api/routes` refuses all of them since v1.41.2 (400 or 409, nothing
+deleted); before, it deleted the other route. `POST /api/routes/normalize-case`
+does not repair them, it only changes capital letters. Repair such a record by
+its EXACT KV key, outside the API and the dashboard.
 
 `put` and `delete` need `--preview false`: the `ROUTES` binding has a preview
 namespace too, and without the flag Wrangler stops and asks which one you mean.
 
-1. Find the keys (route keys are `{domain}:{path}`), per supported domain:
+1. Find them. The script asks for the admin key, reads the list of routes, and
+   changes nothing (build the shared package first: `pnpm -C shared build`):
 
    ```bash
-   wrangler kv key list --binding ROUTES --remote --prefix "links.example.com:/" \
-     | grep -E '[?#]'
+   node scripts/check-routes-before-upgrade.mjs https://bifrost.example.com | grep '^repair'
    ```
+
+   It prints the domain and the stored path, `links.example.com/promo?x`. The KV
+   key has a colon between them: `links.example.com:/promo?x`. Everything visible
+   is printed as it is stored, a `%` too. Any other character, a backslash and a
+   quote are printed like a tab, as `\u0009`: such a key goes between `$'` and `'` in Bash
+   (4.2 or later) or zsh, `$'links.example.com:/p\u0009x'`. So `/p%09x` is a path
+   with a percent sign in it, and `/p\u0009x` one with a tab.
 
 2. Read the record at the EXACT old key and keep a copy (it is also your
    rollback):
@@ -97,10 +111,10 @@ namespace too, and without the flag Wrangler stops and asks which one you mean.
    wrangler kv key get --binding ROUTES --remote 'links.example.com:/promo?x' > old.json
    ```
 
-3. Choose the canonical destination path (here `/promo-x`: no `?` or `#`,
-   leading slash, as the API would store it) and make sure nothing lives
-   there yet. **Stop if the destination key exists:** writing it would
-   overwrite a live route.
+3. Choose the canonical destination path (here `/promo-x`: lowercase, a leading
+   slash, none at the end, no `?`, `#` or `%`, as the API would store it) and
+   make sure nothing lives there yet. **Stop if the destination key exists:**
+   writing it would overwrite a live route.
 
    ```bash
    wrangler kv key get --binding ROUTES --remote 'links.example.com:/promo-x'
@@ -111,8 +125,8 @@ namespace too, and without the flag Wrangler stops and asks which one you mean.
 
 4. Set the record's own `path` field to the destination. The record stores
    its path as well as its key; copying it unchanged would keep `/promo?x`
-   in every listing, and a later delete of that listed path would resolve to
-   `/promo`, an unrelated live route. Keep `createdAt` and every other field.
+   in every listing, a path that no write can name. Keep `createdAt` and every
+   other field.
 
    ```bash
    jq '.path = "/promo-x"' old.json > new.json
@@ -135,6 +149,5 @@ namespace too, and without the flag Wrangler stops and asks which one you mean.
 
    Then open the route in the dashboard at its new path and check it serves.
 
-Never use the API or the dashboard for any of these steps: their ordinary
-delete normalises the path (`/promo?x` resolves to `/promo`) and would remove
-a different, live route, and their edit and move refuse the old path.
+Do not use the API or the dashboard for any of these steps: they refuse the old
+path, or act on another route.
