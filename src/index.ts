@@ -633,7 +633,7 @@ app.onError((err, c) => {
  *
  * The backup alert runs next, before the outcome is logged or the invocation
  * failed: a failed run, or an unhealthy backup after a successful one, sends
- * one Slack alert when BACKUP_ALERT_SLACK_WEBHOOK is set (a silent no-op when
+ * one Slack alert when BACKUP_ALERT_SLACK_CHANNEL is set (a silent no-op when
  * it is not). It never throws, so it cannot change the outcome below.
  */
 async function runScheduledBackup(env: Bindings, scheduledTime: number): Promise<void> {

@@ -383,7 +383,7 @@ feedbackRoutes.post('/', knownRequest(), async c => {
 
   // The row is committed: nothing below may run the R2 clean-up above, so the
   // audit write and the optional Slack notice (dormant until
-  // FEEDBACK_SLACK_WEBHOOK_URL is set, v1.47.0) run after its try, and the
+  // FEEDBACK_SLACK_CHANNEL is set, v1.47.0) run after its try, and the
   // notice never throws
   auditFeedback(c, 'feedback_create', item, { type: item.type });
   scheduleFeedbackSlackNotice(c, item);

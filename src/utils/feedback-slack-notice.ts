@@ -1,15 +1,14 @@
 /**
  * Slack notice for a new feedback submission (v1.47.0). Optional and dormant:
- * it acts only when the Worker secret `FEEDBACK_SLACK_WEBHOOK_URL` is set.
- * Unset (or empty), a submission schedules nothing, sends nothing and logs
- * nothing; setting the secret is the per-environment switch, deleting it
- * turns the notice off again.
+ * it acts only when the Worker secret `FEEDBACK_SLACK_CHANNEL` is set, beside
+ * `SLACK_BOT_TOKEN`. Unset (or empty), a submission schedules nothing, sends
+ * nothing and logs nothing; setting the channel is the per-environment switch,
+ * deleting it turns the notice off again.
  *
  * The notice never delays or fails a submission: it is scheduled with
  * `waitUntil` without awaiting it (so it may start before the 201 is
- * returned), the request has a short timeout, and every failure is swallowed
- * and logged as one line with a fixed category, never the URL or an error's
- * text.
+ * returned), the request has a short timeout, and every failure is one log
+ * line with a fixed category, never the token, the channel or an error's text.
  *
  * Feedback text is untrusted, so the message carries only values the server
  * sets: the short id, the type and the priority label. Never the title,
@@ -21,26 +20,16 @@
 import { type FeedbackItem, formatFeedbackPriority } from '@bifrost/shared';
 import type { Context } from 'hono';
 import type { AppEnv, Bindings } from '../types';
-import { slackIncomingWebhook } from './slack-webhook';
+import { postSlackMessage, type SlackFailure, slackTarget } from './slack-message';
 
 /** Upper bound on the Slack request; the answer has already gone out. */
 export const FEEDBACK_SLACK_TIMEOUT_MS = 3000;
 
 /** The fixed category of a failed notice, the only detail its log line carries. */
-export type FeedbackSlackFailure = 'config_invalid' | 'timeout' | 'network' | 'http_status';
+export type FeedbackSlackFailure = 'config_invalid' | SlackFailure;
 
 type NoticeItem = Pick<FeedbackItem, 'shortId' | 'type' | 'priority'>;
-
-/**
- * The configured webhook text, trimmed, or `null` when none is set: unset,
- * empty, or not a string at all (a binding of another type), which is no
- * configuration either.
- */
-function configuredWebhook(value: unknown): string | null {
-  if (typeof value !== 'string') return null;
-  const trimmed = value.trim();
-  return trimmed === '' ? null : trimmed;
-}
+type NoticeSettings = Pick<Bindings, 'SLACK_BOT_TOKEN' | 'FEEDBACK_SLACK_CHANNEL'>;
 
 /** The one log line for a failed notice: a fixed message and category. */
 function logFailure(category: FeedbackSlackFailure): void {
@@ -49,7 +38,7 @@ function logFailure(category: FeedbackSlackFailure): void {
   );
 }
 
-/** The Slack message body: server-set values only (see the file header). */
+/** The Slack message: server-set values only (see the file header). */
 export function buildFeedbackSlackMessage(item: NoticeItem): {
   text: string;
   unfurl_links: false;
@@ -64,46 +53,34 @@ export function buildFeedbackSlackMessage(item: NoticeItem): {
 
 /**
  * Post the notice. Never throws or rejects: a failure becomes one log line.
- * Does nothing when the secret is unset or empty.
+ * Does nothing when the channel is unset or empty.
  */
 export async function sendFeedbackSlackNotice(
-  env: Pick<Bindings, 'FEEDBACK_SLACK_WEBHOOK_URL'>,
+  env: NoticeSettings,
   item: NoticeItem,
 ): Promise<void> {
-  const raw = configuredWebhook(env.FEEDBACK_SLACK_WEBHOOK_URL);
-  if (raw === null) return;
-  const url = slackIncomingWebhook(raw);
-  if (!url) {
+  const target = slackTarget(env, env.FEEDBACK_SLACK_CHANNEL);
+  if (!target) return;
+  if (target === 'invalid') {
     logFailure('config_invalid');
     return;
   }
-  try {
-    const response = await fetch(url, {
-      method: 'POST',
-      redirect: 'manual',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(buildFeedbackSlackMessage(item)),
-      signal: AbortSignal.timeout(FEEDBACK_SLACK_TIMEOUT_MS),
-    });
-    // Release the connection; the answer's content is never read
-    await response.body?.cancel().catch(() => undefined);
-    if (!response.ok) logFailure('http_status');
-  } catch (error) {
-    // The error can carry the URL: only its kind is logged
-    logFailure(error instanceof Error && error.name === 'TimeoutError' ? 'timeout' : 'network');
-  }
+  const delivery = await postSlackMessage(target, buildFeedbackSlackMessage(item), {
+    timeoutMs: FEEDBACK_SLACK_TIMEOUT_MS,
+  });
+  if (!delivery.ok) logFailure(delivery.reason);
 }
 
 /**
  * Schedule the notice with `waitUntil`, without awaiting it (it may start
- * before the answer is returned). An unset secret schedules nothing; a
+ * before the answer is returned). An unset channel schedules nothing; a
  * missing execution context (unit tests) skips it, as the audit write does.
  */
 export function scheduleFeedbackSlackNotice(c: Context<AppEnv>, item: NoticeItem): void {
   // Never throws, whatever the binding holds: the caller has already
   // committed the item, and a throw here would fail its answer
   try {
-    if (configuredWebhook(c.env.FEEDBACK_SLACK_WEBHOOK_URL) === null) return;
+    if (slackTarget(c.env, c.env.FEEDBACK_SLACK_CHANNEL) === null) return;
     c.executionCtx.waitUntil(sendFeedbackSlackNotice(c.env, item));
   } catch {
     // executionCtx not available (tests), or an unreadable binding: no notice

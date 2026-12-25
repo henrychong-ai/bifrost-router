@@ -2,6 +2,7 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Bindings } from '../src/types';
+import { BACKUP_SLACK, SLACK_API, SLACK_TOKEN, slackOk } from './slack-fixture';
 
 /**
  * The Worker's scheduled() entry point: the daily backup cron runs the KV
@@ -208,25 +209,28 @@ describe('scheduled backup cron', () => {
   });
 });
 
+/** The environment with the backup alerts switched on. */
+const configured = (extra: Partial<Bindings> = {}) =>
+  ({ ...env, ...BACKUP_SLACK, ...extra }) as unknown as Bindings;
+
 // The alert step runs inside the backup's waitUntil, after handleScheduled.
-// The test environment sets no BACKUP_ALERT_SLACK_WEBHOOK, so every test above
+// The test environment sets no BACKUP_ALERT_SLACK_CHANNEL, so every test above
 // also runs with alerting unconfigured.
 describe('scheduled backup alerting', () => {
-  /** A placeholder in the incoming-webhook shape; no such hook exists. */
-  const WEBHOOK = 'https://hooks.slack.com/services/T000/B000/fixture-only';
-  const configured = (extra: Partial<Bindings> = {}) =>
-    ({ ...env, BACKUP_ALERT_SLACK_WEBHOOK: WEBHOOK, ...extra }) as unknown as Bindings;
   const unbound = { BACKUP_BUCKET: undefined } as unknown as Partial<Bindings>;
 
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(new Response('ok')));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockImplementation(async () => slackOk()),
+    );
   });
   afterEach(() => {
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
-  it('sends nothing and logs nothing about alerting while the webhook is unset', async () => {
+  it('sends nothing and logs nothing about alerting while the channel is unset', async () => {
     const spies = (['log', 'warn', 'error', 'info', 'debug'] as const).map(level =>
       vi.spyOn(console, level).mockImplementation(() => {}),
     );
@@ -250,7 +254,7 @@ describe('scheduled backup alerting', () => {
 
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = vi.mocked(fetch).mock.calls[0] ?? [];
-    expect(url).toBe(WEBHOOK);
+    expect(url).toBe(SLACK_API);
     const payload = JSON.parse(String(init?.body));
     expect(payload.text).toMatch(/^Bifrost backup FAILED/);
     expect(payload.attachments[0].blocks[1].fields[1].text).toBe(
@@ -287,7 +291,7 @@ describe('scheduled backup alerting', () => {
     });
     vi.mocked(fetch).mockImplementation(async () => {
       await new Promise(resolve => setTimeout(resolve, 5));
-      return new Response('ok');
+      return slackOk();
     });
 
     const [backup] = await runCron('0 20 * * *', configured(unbound)).then(settled => {
@@ -300,7 +304,7 @@ describe('scheduled backup alerting', () => {
   });
 
   it('a failed delivery never changes the cron outcome', async () => {
-    vi.mocked(fetch).mockRejectedValue(new Error(`offline ${WEBHOOK}`));
+    vi.mocked(fetch).mockRejectedValue(new Error(`offline ${SLACK_TOKEN}`));
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -312,6 +316,9 @@ describe('scheduled backup alerting', () => {
     expect(((failed as PromiseRejectedResult).reason as Error).message).toBe(
       'Backup failed: BACKUP_BUCKET not configured',
     );
-    expect(warn.mock.calls).toEqual([['[Backup] Alert failed'], ['[Backup] Alert failed']]);
+    expect(warn.mock.calls).toEqual([
+      ['[Backup] Alert failed (network)'],
+      ['[Backup] Alert failed (network)'],
+    ]);
   });
 });

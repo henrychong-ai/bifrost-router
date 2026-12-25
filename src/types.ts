@@ -215,24 +215,28 @@ export type Bindings = {
   CF_ACCOUNT_ID?: string;
 
   /**
-   * Slack incoming-webhook URL for backup alerts (optional secret: `wrangler
-   * secret put BACKUP_ALERT_SLACK_WEBHOOK`). Unset, the nightly backup sends
-   * no alert, runs no extra health check and logs nothing about it. Only an
-   * https://hooks.slack.com/services/ URL is used; the Worker never writes the
-   * URL to its logs (Workers traces, when enabled, record it as the URL of the
-   * outbound request: README "Optional: Backup failure alerts").
+   * The bot token (`xoxb-…`, scope `chat:write`) that Slack notices are sent
+   * with (optional secret). Alone it switches nothing on: each notice has a
+   * channel of its own below. Sent in a header only, so it is in no address a
+   * trace records (src/utils/slack-message.ts).
    */
-  BACKUP_ALERT_SLACK_WEBHOOK?: string;
+  SLACK_BOT_TOKEN?: string;
 
   /**
-   * Slack incoming-webhook URL for a notice on each new feedback submission
-   * (optional secret, v1.47.0: `wrangler secret put
-   * FEEDBACK_SLACK_WEBHOOK_URL`). Unset or empty, nothing is sent and nothing
-   * logged. Only an https://hooks.slack.com/services/ URL is used, and the
-   * notice carries the short id, type and priority only; the Worker never
-   * writes the URL to its logs (README "Optional: Feedback Slack notice").
+   * Slack channel id for backup alerts and the notice of a large database
+   * (optional: `wrangler secret put BACKUP_ALERT_SLACK_CHANNEL`). Unset, the
+   * nightly backup sends no alert, runs no extra health check and logs nothing
+   * about it (README "Optional: Backup failure alerts").
    */
-  FEEDBACK_SLACK_WEBHOOK_URL?: string;
+  BACKUP_ALERT_SLACK_CHANNEL?: string;
+
+  /**
+   * Slack channel id for a notice on each new feedback submission (optional:
+   * `wrangler secret put FEEDBACK_SLACK_CHANNEL`). Unset or empty, nothing is
+   * sent and nothing logged. The notice carries the short id, type and priority
+   * only (README "Optional: Feedback Slack notice").
+   */
+  FEEDBACK_SLACK_CHANNEL?: string;
 
   // Service Bindings for Worker-to-Worker calls
   EXAMPLE_SITE?: Fetcher;

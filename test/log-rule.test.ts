@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { checkBackupHealth } from '../src/backup/health';
-import { notifyBackupOutcome } from '../src/backup/notifications';
+import { BACKUP_ALERT_LOG, notifyBackupOutcome } from '../src/backup/notifications';
 import { handleScheduled } from '../src/backup/scheduled';
 import { insertAuditLog, recordAuditLog } from '../src/db/analytics';
 import { handleR2 } from '../src/handlers/r2';
@@ -10,6 +10,7 @@ import { rateLimit, rateLimitStrict } from '../src/middleware/rate-limit';
 import { handleR2EventBatch, type R2EventMessage } from '../src/queue/r2-events';
 import type { AppEnv, Bindings, KVRouteConfig } from '../src/types';
 import { createAuditLogsTable } from './helpers';
+import { BACKUP_SLACK, SLACK_CHANNEL, SLACK_TOKEN } from './slack-fixture';
 
 /**
  * The Worker's log rule (v1.39.0, stricter since v1.47.0): a line never
@@ -312,32 +313,31 @@ describe('the backup jobs', () => {
     expect(leaks(MARKER)).toEqual([]);
   });
 
-  it('alert: never logs the webhook URL, an error message or a failure text', async () => {
-    const webhook = `https://hooks.slack.com/services/T000/B000/${MARKER}`;
+  it('alert: never logs the token, the channel, an error message or a failure text', async () => {
     const fetchMock = vi
       .fn<typeof fetch>()
-      .mockRejectedValue(new TypeError(`connect failed ${webhook}`));
+      .mockRejectedValue(new TypeError(`connect failed ${MARKER} ${SLACK_TOKEN}`));
     vi.stubGlobal('fetch', fetchMock);
     try {
-      const alertEnv = { ...env, BACKUP_ALERT_SLACK_WEBHOOK: webhook } as unknown as Bindings;
+      const alertEnv = { ...env, ...BACKUP_SLACK } as unknown as Bindings;
       // A failed run whose error is not a fixed text, then a health check that throws
       await notifyBackupOutcome(alertEnv, { success: false, error: MARKER, duration: 1 });
       await notifyBackupOutcome(alertEnv, { success: true, duration: 1 }, () =>
         Promise.reject(new RangeError(`health failed daily/${MARKER}`)),
       );
-      // A value that is not a Slack webhook is refused without being quoted
+      // A value that is not a channel id is refused without being quoted
       await notifyBackupOutcome(
-        { ...env, BACKUP_ALERT_SLACK_WEBHOOK: `https://${MARKER}.example.com/x` } as Bindings,
+        { ...env, ...BACKUP_SLACK, BACKUP_ALERT_SLACK_CHANNEL: `#${MARKER}` } as Bindings,
         { success: false, duration: 1 },
       );
       expect(fetchMock).toHaveBeenCalledTimes(2);
       expect(output).toEqual([
-        '[Backup] Alert failed',
+        '[Backup] Alert failed (network)',
         '[Backup] Health check after backup could not run: RangeError',
-        '[Backup] Alert failed',
-        '[Backup] Alert not sent: BACKUP_ALERT_SLACK_WEBHOOK is not a Slack webhook URL',
+        '[Backup] Alert failed (network)',
+        BACKUP_ALERT_LOG.invalidConfig,
       ]);
-      expect(leaks(MARKER, 'hooks.slack.com')).toEqual([]);
+      expect(leaks(MARKER, SLACK_TOKEN, SLACK_CHANNEL)).toEqual([]);
     } finally {
       vi.unstubAllGlobals();
     }

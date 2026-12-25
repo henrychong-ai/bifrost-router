@@ -3,18 +3,16 @@
  * the health check after a successful run is not healthy.
  *
  * Optional and dormant by default. It acts only when the Worker secret
- * `BACKUP_ALERT_SLACK_WEBHOOK` is set; unset, it is a silent no-op (no health
+ * `BACKUP_ALERT_SLACK_CHANNEL` is set; unset, it is a silent no-op (no health
  * check, no request, no log line), like the other optional features that ship
  * off. An alert carries counts and fixed texts only, never a key, a stored
- * value, the manifest's domain list or an error message, and the Worker never
- * writes the webhook URL to its logs. Workers traces, when enabled, still record
- * it as the URL of the outbound request (README "Optional: Backup failure
- * alerts").
+ * value, the manifest's domain list or an error message. How it is sent, and
+ * why with a bot token: `src/utils/slack-message.ts`.
  */
 
 import type { Bindings } from '../types';
 import { errorName } from '../utils/error-name';
-import { slackIncomingWebhook } from '../utils/slack-webhook';
+import { postSlackMessage, slackTarget } from '../utils/slack-message';
 import { checkBackupHealth } from './health';
 import type { BackupHealthResponse } from './health-schemas';
 import { isFixedBackupFailureText } from './integrity';
@@ -24,8 +22,6 @@ import type { BackupResult } from './types';
  * Slack notification configuration
  */
 interface SlackNotificationConfig {
-  /** Slack incoming-webhook URL, already checked by backupAlertWebhook */
-  webhookUrl: string;
   /** Environment label shown in the alert, when it is a known one */
   environment?: 'production' | 'development' | undefined;
 }
@@ -92,14 +88,15 @@ export const BACKUP_FAILURE_UNSPECIFIED =
 export const HEALTH_CHECK_UNAVAILABLE = 'Backup health check could not run after the backup';
 
 /**
- * What notifyBackupOutcome returns while the webhook is unset. It is never
+ * What notifyBackupOutcome returns while the channel is unset. It is never
  * logged: an unconfigured optional feature stays silent.
  */
 export const BACKUP_ALERT_NOT_CONFIGURED = 'Backup alert not configured';
 
-/** Every line the alerting step logs: fixed texts, never the webhook URL. */
+/** Every line the alerting step logs: fixed texts, never the token or the channel. */
 export const BACKUP_ALERT_LOG = {
-  invalidWebhook: '[Backup] Alert not sent: BACKUP_ALERT_SLACK_WEBHOOK is not a Slack webhook URL',
+  invalidConfig:
+    '[Backup] Alert not sent: BACKUP_ALERT_SLACK_CHANNEL is not a channel id, or SLACK_BOT_TOKEN is not a bot token',
   healthy: '[Backup] Health check after backup: healthy; no alert',
   sent: '[Backup] Alert sent',
   failed: '[Backup] Alert failed',
@@ -111,16 +108,8 @@ export function backupFailureReason(error: string | undefined): string {
   return isFixedBackupFailureText(error) ? error : BACKUP_FAILURE_UNSPECIFIED;
 }
 
-/**
- * The webhook, only if it is an https Slack incoming-webhook URL: host exactly
- * `hooks.slack.com`, no port, no credentials, a `/services/` path.
- */
-export function backupAlertWebhook(value: unknown): string | null {
-  return slackIncomingWebhook(value);
-}
-
 /** The environment label, only when it is one of the two known values. */
-function environmentLabel(value: unknown): SlackNotificationConfig['environment'] {
+export function environmentLabel(value: unknown): SlackNotificationConfig['environment'] {
   return value === 'production' || value === 'development' ? value : undefined;
 }
 
@@ -237,24 +226,6 @@ async function withHealthTimeout<T>(check: Promise<T>): Promise<T> {
   }
 }
 
-/**
- * POST one payload. Redirects are not followed (a redirect could carry the
- * request elsewhere; a 3xx counts as a failed delivery) and the call gives up
- * after ALERT_TIMEOUT_MS. The response body is discarded unread. A network
- * failure or timeout throws.
- */
-async function postSlack(webhookUrl: string, payload: SlackPayload): Promise<Response> {
-  const response = await fetch(webhookUrl, {
-    method: 'POST',
-    redirect: 'manual',
-    signal: AbortSignal.timeout(ALERT_TIMEOUT_MS),
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  await response.body?.cancel().catch(() => undefined);
-  return response;
-}
-
 type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
 
 /**
@@ -262,10 +233,10 @@ type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
  * `handleScheduled`; never throws, and returns the line it logged (or
  * BACKUP_ALERT_NOT_CONFIGURED, logged nowhere).
  *
- * Dormant until configured: with no `BACKUP_ALERT_SLACK_WEBHOOK` it does
+ * Dormant until configured: with no `BACKUP_ALERT_SLACK_CHANNEL` it does
  * nothing at all (no health check, no request, no log line). A value that is
- * not a Slack incoming-webhook URL logs one fixed line and sends nothing. When
- * set:
+ * no channel id, or one without a valid `SLACK_BOT_TOKEN`, logs one fixed line
+ * and sends nothing. When set:
  *  - a failed run sends ONE "FAILED" alert whose reason is a fixed failure
  *    text or a fixed placeholder (`backupFailureReason`);
  *  - a successful run is followed by the same health check as
@@ -275,21 +246,18 @@ type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
  *    sends nothing. A health check that throws, or takes longer than
  *    HEALTH_CHECK_TIMEOUT_MS, sends a critical alert with
  *    `HEALTH_CHECK_UNAVAILABLE` and logs the error class only.
- * A delivery failure logs a fixed line (with the HTTP status when there was a
- * response) and never changes the cron outcome.
+ * A delivery failure logs a fixed line with the HTTP status or a fixed word,
+ * and never changes the cron outcome.
  */
 export async function notifyBackupOutcome(
   env: Bindings,
   result: BackupResult,
   checkHealth: HealthCheck = checkBackupHealth,
 ): Promise<string> {
-  if (!env.BACKUP_ALERT_SLACK_WEBHOOK) return BACKUP_ALERT_NOT_CONFIGURED;
-  const webhookUrl = backupAlertWebhook(env.BACKUP_ALERT_SLACK_WEBHOOK);
-  if (!webhookUrl) return warn(BACKUP_ALERT_LOG.invalidWebhook);
-  const config: SlackNotificationConfig = {
-    webhookUrl,
-    environment: environmentLabel(env.ENVIRONMENT),
-  };
+  const target = slackTarget(env, env.BACKUP_ALERT_SLACK_CHANNEL);
+  if (!target) return BACKUP_ALERT_NOT_CONFIGURED;
+  if (target === 'invalid') return warn(BACKUP_ALERT_LOG.invalidConfig);
+  const config: SlackNotificationConfig = { environment: environmentLabel(env.ENVIRONMENT) };
 
   let payload: SlackPayload;
   if (!result.success || !env.BACKUP_BUCKET) {
@@ -309,12 +277,10 @@ export async function notifyBackupOutcome(
     payload = buildHealthPayload(health, config);
   }
 
-  try {
-    const response = await postSlack(config.webhookUrl, payload);
-    if (!response.ok) return warn(`${BACKUP_ALERT_LOG.failed} (HTTP ${response.status})`);
-  } catch {
-    // The error can carry the URL: never printed
-    return warn(BACKUP_ALERT_LOG.failed);
+  const delivery = await postSlackMessage(target, payload, { timeoutMs: ALERT_TIMEOUT_MS });
+  if (!delivery.ok) {
+    const why = delivery.reason === 'http_status' ? `HTTP ${delivery.status}` : delivery.reason;
+    return warn(`${BACKUP_ALERT_LOG.failed} (${why})`);
   }
   console.log(BACKUP_ALERT_LOG.sent);
   return BACKUP_ALERT_LOG.sent;

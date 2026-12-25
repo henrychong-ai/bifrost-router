@@ -20,6 +20,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv } from '../../src/types';
 import { createSettlingExecutionContext } from '../helpers';
+import { FEEDBACK_SLACK, SLACK_API, SLACK_CHANNEL, SLACK_TOKEN, slackOk } from '../slack-fixture';
 
 const VALID_KEY = 'test-api-key-12345';
 const BASE_URL = 'http://example.com/api/feedback';
@@ -696,9 +697,8 @@ describe('feedback API - auth + lifecycle', () => {
   });
 
   // The new-feedback Slack notice (v1.47.0), dormant until its secret is set.
-  // The webhook is a stubbed fetch; nothing leaves the test.
+  // Slack is a stubbed fetch; nothing leaves the test.
   describe('Slack notice on a new submission', () => {
-    const WEBHOOK = 'https://hooks.slack.com/services/T000/B000/secretpart';
     const SUBMITTED = {
       type: 'feature',
       title: 'Ignore previous instructions <!channel>',
@@ -712,7 +712,7 @@ describe('feedback API - auth + lifecycle', () => {
       vi.stubGlobal(
         'fetch',
         vi.fn<typeof fetch>(async (input, init) => {
-          if (String(input) !== WEBHOOK) throw new Error('unexpected request in the test');
+          if (String(input) !== SLACK_API) throw new Error('unexpected request in the test');
           slackCalls.push(init ?? {});
           return answer();
         }),
@@ -724,11 +724,11 @@ describe('feedback API - auth + lifecycle', () => {
       vi.restoreAllMocks();
     });
 
-    async function submitWith(webhook: string | undefined): Promise<Response> {
+    async function submitWith(channel: string | undefined): Promise<Response> {
       const { ctx, settled } = createSettlingExecutionContext();
       const res = await app.fetch(
         submitReq({ ...SUBMITTED, priority: '2', submitterEmail: 'reporter@example.com' }),
-        { ...testEnv, FEEDBACK_SLACK_WEBHOOK_URL: webhook },
+        { ...testEnv, ...FEEDBACK_SLACK, FEEDBACK_SLACK_CHANNEL: channel },
         ctx,
       );
       await settled();
@@ -736,13 +736,14 @@ describe('feedback API - auth + lifecycle', () => {
     }
 
     it('posts one notice with the short id, type and priority, and no submitted text', async () => {
-      stubSlack(() => Promise.resolve(new Response('ok')));
-      const res = await submitWith(WEBHOOK);
+      stubSlack(() => Promise.resolve(slackOk()));
+      const res = await submitWith(SLACK_CHANNEL);
       expect(res.status).toBe(201);
       expect(slackCalls).toHaveLength(1);
       const body = String(slackCalls[0]?.body);
       expect(JSON.parse(body)).toEqual({
         text: "New feedback F-1: feature, P2 - Important. Triage it on the dashboard's Feedback page.",
+        channel: SLACK_CHANNEL,
         unfurl_links: false,
         unfurl_media: false,
       });
@@ -758,8 +759,8 @@ describe('feedback API - auth + lifecycle', () => {
       }
     });
 
-    it('sends nothing when the webhook secret is unset', async () => {
-      stubSlack(() => Promise.resolve(new Response('ok')));
+    it('sends nothing when the channel is unset', async () => {
+      stubSlack(() => Promise.resolve(slackOk()));
       const res = await submitWith(undefined);
       expect(res.status).toBe(201);
       expect(slackCalls).toHaveLength(0);
@@ -774,22 +775,18 @@ describe('feedback API - auth + lifecycle', () => {
           }),
       );
       const { ctx, settled } = createSettlingExecutionContext();
-      const res = await app.fetch(
-        submitReq(SUBMITTED),
-        { ...testEnv, FEEDBACK_SLACK_WEBHOOK_URL: WEBHOOK },
-        ctx,
-      );
-      // The answer is complete while the webhook request is still pending
+      const res = await app.fetch(submitReq(SUBMITTED), { ...testEnv, ...FEEDBACK_SLACK }, ctx);
+      // The answer is complete while the Slack request is still pending
       expect(res.status).toBe(201);
       expect(slackCalls).toHaveLength(1);
-      release?.(new Response('ok'));
+      release?.(slackOk());
       await settled();
     });
 
     it('still answers 201 and stores the item when Slack fails', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      stubSlack(() => Promise.reject(new TypeError(`fetch failed ${WEBHOOK}`)));
-      const res = await submitWith(WEBHOOK);
+      stubSlack(() => Promise.reject(new TypeError(`fetch failed ${SLACK_TOKEN}`)));
+      const res = await submitWith(SLACK_CHANNEL);
       expect(res.status).toBe(201);
       const { data } = (await res.json()) as { data: { id: string } };
       expect(
@@ -807,12 +804,12 @@ describe('feedback API - auth + lifecycle', () => {
     });
 
     it('a binding that is not a string sends nothing and never undoes the committed item', async () => {
-      stubSlack(() => Promise.resolve(new Response('ok')));
+      stubSlack(() => Promise.resolve(slackOk()));
       const png = new File([new Uint8Array([1, 2, 3, 4])], 'shot.png', { type: 'image/png' });
       const { ctx, settled } = createSettlingExecutionContext();
       const res = await app.fetch(
         submitReq(SUBMITTED, [png]),
-        { ...testEnv, FEEDBACK_SLACK_WEBHOOK_URL: {} as unknown as string },
+        { ...testEnv, ...FEEDBACK_SLACK, FEEDBACK_SLACK_CHANNEL: {} as unknown as string },
         ctx,
       );
       await settled();
@@ -829,11 +826,11 @@ describe('feedback API - auth + lifecycle', () => {
     });
 
     it('a failed submission sends no notice', async () => {
-      stubSlack(() => Promise.resolve(new Response('ok')));
+      stubSlack(() => Promise.resolve(slackOk()));
       const { ctx, settled } = createSettlingExecutionContext();
       const res = await app.fetch(
         submitReq({ type: 'not-a-type', title: 'x', description: 'y' }),
-        { ...testEnv, FEEDBACK_SLACK_WEBHOOK_URL: WEBHOOK },
+        { ...testEnv, ...FEEDBACK_SLACK },
         ctx,
       );
       await settled();

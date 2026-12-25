@@ -303,13 +303,11 @@ wrangler secret put ADMIN_API_KEY
 # (requires Zone > Cache Purge permission)
 wrangler secret put CLOUDFLARE_API_TOKEN
 
-# Optional: Slack incoming-webhook URL for backup failure alerts
-# (see "Optional: Backup failure alerts" below; nothing is sent without it)
-wrangler secret put BACKUP_ALERT_SLACK_WEBHOOK
-
-# Optional: Slack incoming-webhook URL for a notice on each new feedback item
-# (see "Optional: Feedback Slack notice" below; nothing is sent without it)
-wrangler secret put FEEDBACK_SLACK_WEBHOOK_URL
+# Optional: Slack notices. One bot token, and a channel id for each notice you
+# want; a notice without a channel is off (see "Optional: Slack notices" below)
+wrangler secret put SLACK_BOT_TOKEN
+wrangler secret put BACKUP_ALERT_SLACK_CHANNEL
+wrangler secret put FEEDBACK_SLACK_CHANNEL
 
 # Deploy
 pnpm run deploy
@@ -538,27 +536,41 @@ External writes then appear on the audit page within ~2 minutes as **External (u
 
 Rollback for either layer: flip its flag to `"off"` and redeploy (~90s). Notification rules and queues can stay.
 
+### Optional: Slack notices
+
+> **Upgrading from before v1.60.0?** `BACKUP_ALERT_SLACK_WEBHOOK` and
+> `FEEDBACK_SLACK_WEBHOOK_URL` are no longer read, and no notice comes until the
+> settings below are set. Then delete the old secrets and the webhooks themselves.
+
+The Worker can post to Slack in three cases: a nightly backup that failed or is not healthy, a database that has grown large, and a new item on the dashboard's Feedback page. All ship off: without a channel nothing is sent.
+
+1. **Make a Slack app** (api.slack.com/apps) with the bot scope `chat:write` and token rotation off, and install it in your workspace. Its bot token begins with `xoxb-`.
+2. **Invite the app to each channel** it posts to (`/invite @your-app`). Copy the channel's id (`C…`) from the channel's details.
+3. **Set the token and the channels** you want, each at the prompt (add `--env dev` for a development Worker):
+
+   ```bash
+   wrangler secret put SLACK_BOT_TOKEN
+   wrangler secret put BACKUP_ALERT_SLACK_CHANNEL   # backups, and the size of the database
+   wrangler secret put FEEDBACK_SLACK_CHANNEL       # new feedback; it can be the same channel
+   ```
+
+They take effect without a redeploy. To turn a notice off, delete its channel (`wrangler secret delete …`).
+
+**Why a bot token and not an incoming webhook:** Workers traces, which the example `wrangler.toml` enables, record the address of every outgoing request, and the address of a webhook is its secret. Here the address is always the same, and the token travels in a header.
+
+A channel that is not an id, or a token that is not a bot token, logs one line and sends nothing. A failed delivery logs one line with the HTTP status or a fixed word such as `not_in_channel` or `timeout`, never the token, the channel or Slack's answer. A failed delivery never changes the outcome of a backup or a submission. The backup alert is sent before the outcome is logged, so a slow Slack delays that line by up to 10 seconds; a submission does not wait for its notice.
+
 ### Optional: Backup failure alerts
 
-The nightly KV backup can post to a Slack channel when a run fails, or when the health check it runs after a successful backup reports a warning or critical result. It ships off: without the secret below the backup sends nothing, runs no extra health check and logs nothing about alerting.
+With `BACKUP_ALERT_SLACK_CHANNEL` set, the nightly KV backup posts when a run fails, or when the health check it then runs after a successful backup reports a warning or critical result. The first alert can come with the next nightly run (8 PM UTC).
 
-1. Create a Slack incoming webhook for the channel (Slack app settings → Incoming Webhooks). Its URL has the shape `https://hooks.slack.com/services/T000/B000/xxxx`.
-2. `wrangler secret put BACKUP_ALERT_SLACK_WEBHOOK` (paste the URL; add `--env dev` for a development Worker that runs the backup cron).
-3. Nothing else: `wrangler secret put` takes effect without a redeploy, and the first alert can come with the next nightly run (8 PM UTC).
-
-Only an `https://hooks.slack.com/services/…` URL is accepted; anything else logs `Alert not sent: … is not a Slack webhook URL` and sends nothing. An alert carries the status, the reason or the health issues, the last backup's date, age and route count, and never a route key, a stored value or the webhook URL. The health check warns when the backup holds fewer than 100 routes (`minExpectedRoutes`), so a small deployment gets that warning every night once alerting is on. To turn alerting off, `wrangler secret delete BACKUP_ALERT_SLACK_WEBHOOK`.
-
-**The webhook URL and traces.** The Worker never writes the webhook URL to its own logs. Cloudflare documents that Workers traces, when enabled, record the full URL of every outbound request, this delivery included (the example `wrangler.toml` enables them, with `persist = true`), so anyone who can read the account's Workers Observability, or a configured trace export destination, can read the webhook URL. Restrict that access, turn traces off, or accept it.
+The alert of a failed run carries the status and the reason. That of a backup that is not healthy carries the status, the issues, and the last backup's date, age and route count. Neither carries a route key or a stored value. The health check warns when the backup holds fewer than 100 routes (`minExpectedRoutes`), so a small deployment gets that warning every night once alerting is on.
 
 ### Optional: Feedback Slack notice
 
-The Worker can post one Slack message for each new item submitted on the dashboard's Feedback page, so someone sees it without watching the queue. It ships off: without the secret below a submission sends nothing and logs nothing about the notice.
+With `FEEDBACK_SLACK_CHANNEL` set, the Worker posts one message for each new item submitted on the dashboard's Feedback page, so someone sees it without watching the queue.
 
-1. Create a Slack incoming webhook for the channel (Slack app settings → Incoming Webhooks). Its URL has the shape `https://hooks.slack.com/services/T000/B000/xxxx`.
-2. `wrangler secret put FEEDBACK_SLACK_WEBHOOK_URL` (paste the URL; add `--env dev` for a development Worker). It can be the same webhook as the backup alerts or another channel's.
-3. Nothing else: the next submission sends the first notice.
-
-The message reads `New feedback F-12: bug, P3 - Routine. Triage it on the dashboard's Feedback page.`: the item's short id, type and priority, and nothing a submitter wrote (title, description, steps, attachments, submitter) or that identifies a person, since feedback text is untrusted. It carries no link: the Worker does not know where your dashboard is served. The notice is scheduled without awaiting it, so it may start before the submission's answer is returned and never delays it, with a 3-second limit and no redirect followed, so a slow or failing Slack never delays or fails a submission. Only an `https://hooks.slack.com/services/…` URL is used; anything else logs `feedback-slack-notice-failed` with `category: config_invalid` and sends nothing. A failed delivery logs the same line with `timeout`, `network` or `http_status`, never the URL, an error's text or Slack's answer. To turn the notice off, `wrangler secret delete FEEDBACK_SLACK_WEBHOOK_URL`. Workers traces, when enabled, record the webhook URL as the URL of the outbound request, as for the backup alerts (above).
+The message reads `New feedback F-12: bug, P3 - Routine. Triage it on the dashboard's Feedback page.`: the item's short id, type and priority, and nothing a submitter wrote (title, description, steps, attachments, submitter) or that identifies a person, since feedback text is untrusted. It carries no link: the Worker does not know where your dashboard is served. The notice is scheduled without awaiting it, so it may start before the submission's answer is returned and never delays it, with a 3-second limit. A notice that is not sent logs `feedback-slack-notice-failed` with a `category`, such as `config_invalid`, `timeout`, `network` or `http_status`.
 
 ### Optional: Link previews for file routes
 
