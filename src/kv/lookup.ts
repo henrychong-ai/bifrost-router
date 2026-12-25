@@ -1,4 +1,4 @@
-import { normalizeRoutePath } from '@bifrost/shared';
+import { MAX_WILDCARD_DEPTH, normalizeRoutePath } from '@bifrost/shared';
 import type { KVRouteConfig } from '../types';
 import { routeKey } from './schema';
 import { logInvalidServedRoute, readStoredRoute } from './stored-route';
@@ -19,20 +19,20 @@ export function normalizePath(path: string): string {
 }
 
 /**
- * Generate wildcard candidates for a path
+ * The wildcard paths a normalised path is matched against, most specific first
  * Example: "/blog/post/123" → ["/blog/post/*", "/blog/*", "/*"]
+ *
+ * At most MAX_WILDCARD_DEPTH + 1, however long the path: the levels nearest the
+ * root, the only ones a wildcard can be stored at.
  */
 export function getWildcardCandidates(path: string): string[] {
-  const segments = path.split('/').filter(Boolean);
   const candidates: string[] = [];
-
-  // Build candidates from most specific to least specific
-  for (let i = segments.length - 1; i >= 0; i--) {
-    const prefixPart = segments.slice(0, i).join('/');
-    candidates.push(prefixPart ? `/${prefixPart}/*` : '/*');
+  let slash = path === '/' ? -1 : 0;
+  while (slash !== -1 && candidates.length <= MAX_WILDCARD_DEPTH) {
+    candidates.push(`${path.slice(0, slash)}/*`);
+    slash = path.indexOf('/', slash + 1);
   }
-
-  return candidates;
+  return candidates.toReversed();
 }
 
 /**
@@ -62,6 +62,9 @@ const atKeyPath = (route: KVRouteConfig, path: string): KVRouteConfig =>
  * 1. Exact match
  * 2. Longest wildcard prefix match
  * 3. Root wildcard (/*) if exists
+ *
+ * At most MAX_WILDCARD_DEPTH + 2 KV reads for any address: the exact key and
+ * the candidates of {@link getWildcardCandidates}.
  *
  * A disabled route is skipped. Each record is read as text and validated
  * (readStoredRoute; a key over KV's 512-byte limit reads as absent, since no

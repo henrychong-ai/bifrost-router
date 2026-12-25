@@ -405,6 +405,8 @@ export {
   normalizeR2Key,
   sanitizeR2Key,
 } from './r2-key.js'; // gitleaks:allow
+// What a redirect may lead to: one rule for the Worker and the dashboard
+export { REDIRECT_TARGET_MESSAGE, redirectTargetUrl } from './redirect-target.js';
 // Schemas - export selectively to avoid conflicts with types.ts
 export {
   ACKNOWLEDGE_CREDENTIAL_TARGET_DESCRIPTION,
@@ -455,6 +457,8 @@ export {
   type GetViewsInput,
   GetViewsInputSchema,
   galleryInputShape,
+  isStoredWildcardTooDeep,
+  isWildcardTooDeep,
   type ListAuditLogsInput,
   ListAuditLogsInputSchema,
   ListBucketsInputSchema,
@@ -467,6 +471,7 @@ export {
   MAX_ROUTE_KEY_BYTES,
   MAX_ROUTE_RECORD_BYTES,
   MAX_ROUTE_TARGET_LENGTH,
+  MAX_WILDCARD_DEPTH,
   MigrateRouteToolInputSchema,
   NewRoutePathSchema,
   normalizeRoutePath,
@@ -504,6 +509,7 @@ export {
   RedirectStatusCodeSchema,
   RequiredDomainSchema,
   ROUTE_PATH_MALFORMED_MESSAGE,
+  ROUTE_PATH_TOO_DEEP_MESSAGE,
   ROUTE_WRITE_MAX_BYTES,
   RouteCacheControlSchema,
   RouteHostHeaderSchema,

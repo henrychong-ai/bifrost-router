@@ -7,6 +7,8 @@ import {
   normalizeRoutePath,
   PREVIEW_VIDEO_DIMENSION_MAX,
   type PreviewMode,
+  REDIRECT_TARGET_MESSAGE,
+  redirectTargetUrl,
   sanitizeGalleryDescription,
   sanitizeGalleryTitle,
   sanitizePreviewDescription,
@@ -465,8 +467,8 @@ export function toUpdateRouteInput(patch: RouteEditPatch): UpdateRouteInput | nu
  * What is wrong with a route target for its type, or null (v1.38.0). Checked
  * whenever the target is new to the route: typed, or kept through a TYPE
  * change, so an r2 object key never becomes a redirect's target and a URL
- * never becomes an r2 key unchecked. A redirect needs an absolute URL (a
- * `mailto:` or `tel:` link included, as the router serves them), a proxy an
+ * never becomes an r2 key unchecked. A redirect needs an address the Worker
+ * would lead to (`redirectTargetUrl`: https, http, `mailto:` or `tel:`), a proxy an
  * absolute http(s) URL, an r2 route an object key the Worker would serve as
  * it is.
  */
@@ -485,6 +487,7 @@ export function routeTargetProblem(type: Route['type'], target: string): string 
   if (type === 'proxy' && url.protocol !== 'http:' && url.protocol !== 'https:') {
     return 'A proxy target must be an http or https URL.';
   }
+  if (type === 'redirect' && !redirectTargetUrl(target)) return REDIRECT_TARGET_MESSAGE;
   return null;
 }
 

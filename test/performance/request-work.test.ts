@@ -98,6 +98,17 @@ describe('the work of a routed request', () => {
     });
   });
 
+  it('an address of 16,000 characters: nine wildcards, not 8,000', async () => {
+    const levels = [8, 7, 6, 5, 4, 3, 2, 1, 0];
+    expect(await work('/a'.repeat(8_000))).toEqual({
+      status: 404,
+      // The exact key is too long to be stored, so it is not read
+      waits: [levels.map(count => read(`${'/a'.repeat(count)}/*`))],
+      background: [[TRAFFIC]],
+      parses: 0,
+    });
+  });
+
   it('disabled route: read and parsed, then the wildcards', async () => {
     await seedRoutes([route(DEEP_PATH, { enabled: false }), route('/*')]);
     expect(await work(DEEP_PATH)).toEqual({

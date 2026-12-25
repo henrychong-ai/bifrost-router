@@ -292,12 +292,11 @@ describe('own-domain link previews', () => {
     }
   });
 
-  it('answers 500, as the router does, for a redirect route whose target is not a URL', async () => {
-    await seedRoute(
-      route({ path: '/broken', type: 'redirect', target: 'not a url' }),
-      'links.example.com',
-    );
-    await expect(preview('https://links.example.com/broken')).rejects.toThrow(/^HTTP 500$/);
+  it('answers 404, as the router does, for a target no redirect may lead to', async () => {
+    for (const target of ['not a url', 'file:///a']) {
+      await seedRoute(route({ path: '/broken', type: 'redirect', target }), 'links.example.com');
+      await expect(preview('https://links.example.com/broken')).rejects.toThrow(/^HTTP 404$/);
+    }
     expect(fetchedUrls()).toEqual([]);
   });
 

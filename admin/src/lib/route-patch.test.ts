@@ -6,7 +6,7 @@
  * not dirty, clearing a field that showed a value sends '', and a type change
  * sends every field the new type uses.
  */
-import { MAX_ROUTE_TARGET_LENGTH } from '@bifrost/shared';
+import { MAX_ROUTE_TARGET_LENGTH, REDIRECT_TARGET_MESSAGE } from '@bifrost/shared';
 import { describe, expect, it } from 'vitest';
 import {
   formAllowsPreview,
@@ -195,6 +195,16 @@ describe('routeTargetProblem: the target checked for the type it will serve (v1.
       expect(routeTargetProblem('redirect', target)).toBeNull();
     }
     expect(routeTargetProblem('redirect', 'docs/a.pdf')).toMatch(/absolute target URL/);
+  });
+
+  it('a redirect to any other scheme is refused, as the Worker refuses it', () => {
+    for (const target of [
+      'ms-word:ofe|u|https://example.com/a.docx',
+      'data:,a',
+      'https:example.com',
+    ]) {
+      expect(routeTargetProblem('redirect', target)).toBe(REDIRECT_TARGET_MESSAGE);
+    }
   });
 
   it('a proxy needs an absolute http(s) URL', () => {

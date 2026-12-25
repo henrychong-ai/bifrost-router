@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { type FilterState, FilterToolbar } from '@/components/filters';
+import { TargetLink } from '@/components/target-link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -187,15 +188,14 @@ export function RedirectsPage() {
                           {click.slug}
                         </TableCell>
                         <TableCell className="max-w-[200px]">
-                          <a
-                            href={click.targetUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1 text-small text-blue-600 underline hover:text-blue-800 transition-colors"
+                          <TargetLink
+                            target={click.targetUrl}
+                            className="flex items-center gap-1 text-small"
+                            linkClassName="text-blue-600 underline hover:text-blue-800 transition-colors"
                           >
                             <span className="truncate">{click.targetUrl}</span>
                             <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                          </a>
+                          </TargetLink>
                         </TableCell>
                         <TableCell
                           className="font-mono text-small max-w-[150px] truncate text-charcoal-500"

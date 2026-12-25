@@ -9,6 +9,7 @@ import {
   linkNamingIssues,
   normalizeRoutePath,
   QRDesignSchema,
+  redirectTargetUrl,
   renderQrSvg,
 } from '@bifrost/shared';
 import { useQueryClient } from '@tanstack/react-query';
@@ -41,6 +42,7 @@ import { PaginationControls } from '@/components/pagination-controls';
 import { QrPreview } from '@/components/qr-preview';
 import { ReadFailure } from '@/components/read-failure';
 import { SaveWithPictureDialog } from '@/components/save-with-picture-dialog';
+import { TargetLink } from '@/components/target-link';
 import {
   AlertDialog,
   AlertDialogAction,
@@ -723,17 +725,16 @@ function RouteForm(props: RouteFormProps) {
       )}
       {(formData.type === 'redirect' || formData.type === 'proxy') && formData.target && (
         <div className="flex items-center gap-1.5">
-          <a
-            href={formData.target}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-blue-600"
+          <TargetLink
+            target={formData.target}
+            className="flex items-center gap-1.5 text-xs text-muted-foreground"
+            linkClassName="transition-colors hover:text-blue-600"
           >
             <ExternalLink className="h-3 w-3 shrink-0" />
             <span className="truncate font-mono">
               {formData.target.replace(/^https?:\/\//, '')}
             </span>
-          </a>
+          </TargetLink>
           <button
             type="button"
             onClick={() => void copyToClipboard(formData.target)}
@@ -2278,9 +2279,13 @@ export function RoutesPage() {
                               <QrCode className="mr-2 size-4" />
                               QR Code
                             </DropdownMenuItem>
-                            {route.type === 'redirect' && (
+                            {route.type === 'redirect' && redirectTargetUrl(route.target) && (
                               <DropdownMenuItem asChild className="font-inter">
-                                <a href={route.target} target="_blank" rel="noopener noreferrer">
+                                <a
+                                  href={redirectTargetUrl(route.target)?.href}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                >
                                   <ExternalLink className="h-4 w-4 mr-2" />
                                   Open Target
                                 </a>

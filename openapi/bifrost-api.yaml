@@ -256,7 +256,9 @@ paths:
         - name: newPath
           in: query
           required: true
-          description: New route path to migrate to
+          description: >-
+            New route path to migrate to. A wildcard has at most eight segments
+            before `/*`.
           schema:
             type: string
             pattern: ^/.*
@@ -334,7 +336,8 @@ paths:
                     Route path to transfer. It travels in this JSON body, so a
                     path holding an unpaired UTF-16 surrogate is refused (400);
                     its form with U+FFFD in place of the surrogate reaches the
-                    same stored key.
+                    same stored key. A wildcard with more than eight segments
+                    before `/*` is refused too: move it to a shorter path first.
                 fromDomain:
                   type: string
                   description: Source domain
@@ -398,6 +401,14 @@ paths:
                         type: integer
                       errors:
                         type: array
+                        items:
+                          type: string
+                      warnings:
+                        type: array
+                        description: >-
+                          Wildcards that were moved to lowercase and have more than
+                          eight segments before `/*`: no address below one finds it
+                          until it is moved to a shorter path
                         items:
                           type: string
         '401':
@@ -2320,6 +2331,7 @@ components:
             Route path. Besides the round-trip rules (`?`, `#`, a `%`
             surviving one decode, a control character), a new path holding an
             unpaired UTF-16 surrogate is refused (400): it has no UTF-8 form.
+            So is a wildcard with more than eight segments before `/*`.
         type:
           type: string
           enum: [redirect, proxy, r2]
@@ -2327,6 +2339,9 @@ components:
           type: string
           minLength: 1
           maxLength: 8192
+          description: >-
+            A redirect target begins with `https://`, `http://`, `mailto:` or
+            `tel:`; any other is refused (400).
         statusCode:
           type: integer
           enum: [301, 302, 307, 308]
@@ -2444,6 +2459,10 @@ components:
         target:
           type: string
           maxLength: 8192
+          description: >-
+            A redirect target begins with `https://`, `http://`, `mailto:` or
+            `tel:`; any other is refused (400), unless the redirect has it
+            already.
         statusCode:
           type: integer
           enum: [301, 302, 307, 308]

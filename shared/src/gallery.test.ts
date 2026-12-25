@@ -140,6 +140,13 @@ describe('which links a gallery lists', () => {
     ],
     ['a single-label host', '/a', { target: 'http://printer/' }, GALLERY_ERRORS.privateTarget],
     ['a target that is no address', '/a', { target: 'form.pdf' }, GALLERY_ERRORS.target],
+    [
+      'a web address not written in full',
+      '/a',
+      { target: 'https:example.com' },
+      GALLERY_ERRORS.target,
+    ],
+    ['a web address with one slash', '/a', { target: 'https:/example.com' }, GALLERY_ERRORS.target],
     ['a script target', '/a', { target: 'javascript:alert(1)' }, GALLERY_ERRORS.target],
   ];
   it.each(blocked)('never lists %s, and refuses the mark', (_name, path, overrides, message) => {

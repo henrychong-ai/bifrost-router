@@ -20,7 +20,8 @@ import { compareGalleries } from './gallery/compare';
 import { serveGallery } from './gallery/serve';
 import { CACHE_STATUS_HEADER, handleProxy, handleR2, handleRedirect } from './handlers';
 import { proxyDestination } from './handlers/proxy';
-import { lookupRoute, rawWildcardRemainder } from './kv/lookup';
+import { redirectDestination } from './handlers/redirect';
+import { lookupRoute } from './kv/lookup';
 import { privacySafeRequestLogger } from './middleware/request-logger';
 import { denySensitivePaths } from './middleware/sensitive-paths';
 import { handleR2EventBatch, type R2EventMessage } from './queue/r2-events';
@@ -428,10 +429,11 @@ app.all('*', async c => {
 
   const { route } = lookup;
 
-  // A path the route's own handler would refuse (a preservePath or proxy
-  // remainder that cannot be aligned or is refused) is a plain 404 here,
-  // before any click or proxy analytics is recorded (v1.37.2)
-  if (refusesRequestPath(route, url)) {
+  // What the route's own handler would refuse (a preservePath or proxy
+  // remainder that cannot be aligned or is refused, or a target no redirect may
+  // lead to) is a plain 404 here, before any click or proxy analytics is
+  // recorded (v1.37.2)
+  if (refusesRequest(route, url)) {
     c.set('unifiedEventType', 'not_found');
     return c.json({ error: 'Not Found', path }, 404);
   }
@@ -533,20 +535,14 @@ app.all('*', async c => {
 });
 
 /**
- * Whether the matched route's handler would refuse this request's path with
- * 404: a redirect whose `preservePath` remainder cannot be aligned with the
- * route's base, or a proxy whose remainder cannot be aligned or is refused
- * segment by segment. A proxy target that fails validation is left to the
- * handler, which answers 502.
+ * Whether the matched route's handler would refuse this request with 404: a
+ * redirect whose target is no address one may lead to, or whose `preservePath`
+ * remainder cannot be aligned with the route's base, or a proxy whose remainder
+ * cannot be aligned or is refused segment by segment. A proxy target that fails
+ * validation is left to the handler, which answers 502.
  */
-function refusesRequestPath(route: KVRouteConfig, url: URL): boolean {
-  if (route.type === 'redirect') {
-    return (
-      route.preservePath === true &&
-      route.path.endsWith('/*') &&
-      rawWildcardRemainder(url.pathname, route.path) === null
-    );
-  }
+function refusesRequest(route: KVRouteConfig, url: URL): boolean {
+  if (route.type === 'redirect') return redirectDestination(route, url) === null;
   if (route.type === 'proxy') {
     return validateProxyTarget(route.target).valid && proxyDestination(route, url) === null;
   }

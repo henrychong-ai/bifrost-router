@@ -333,7 +333,7 @@ A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts th
 
 | Type | Handler | Description |
 |------|---------|-------------|
-| `redirect` | `handleRedirect` | URL redirect (301/302/307/308; a stored status code outside those answers 302, `redirectStatus`, v1.38.0) |
+| `redirect` | `handleRedirect` | URL redirect to `https:`, `http:`, `mailto:` or `tel:` (301/302/307/308; a stored status code outside those answers 302, `redirectStatus`, v1.38.0) |
 | `proxy` | `handleProxy` | Reverse proxy to external URL |
 | `r2` | `handleR2` | Serve from R2 bucket |
 
@@ -341,7 +341,7 @@ A drift-detection test (`test/supported-domains-consistency.test.ts`) asserts th
 
 ```typescript
 interface KVRouteConfig {
-  path: string;            // "/github", "/blog/*"
+  path: string;            // "/github", "/blog/*"; at most 8 segments before "/*"
   type: RouteType;         // "redirect" | "proxy" | "r2"
   target: string;          // Target URL or R2 key; at most 8,192 characters on write (v1.37.2)
   // hostHeader ≤ 253 and cacheControl ≤ 256 characters, the whole record ≤ 64 KiB (see Route write limits)
@@ -389,7 +389,7 @@ interface KVRouteConfig {
 | `POST /api/routes/seed` | Bulk import routes. Answers `{ created, skipped, createdPaths }`. The credential-target acknowledgement is asked for the entries it will create only, checked once by `seedRoutes` after its existence reads and before any write (v1.47.0); the check and the writes are decided by the same single read per key, so (KV has no compare-and-set) a route created elsewhere after that read is still overwritten, a known limit. A refused unacknowledged seed has done its KV existence reads first, so a degraded KV can answer 500 where the refusal was a 400. Its audit row records what it changed: `{ created, skipped, paths }`, the stored paths written; `created: 0` when nothing was; `failed: true` with the routes written when a KV write fails part-way, after which the original `KVWriteError` is answered as before (`SeedWriteFailure`, `src/kv/routes.ts`); `credentialTargetAcknowledged` for the written routes only (`test/routes/route-seed-audit.test.ts`) |
 | `POST /api/routes/migrate` | Migrate route to new path; an optional update body is merged into the ONE write at the new key (v1.38.0) |
 | `POST /api/routes/transfer` | Transfer route between domains. Migrate and transfer answer only a refusal's own text (`RouteMoveRefusedError`, 400 or 409, thrown before anything is written); a KV failure is a 500, since the route may already be stored under both keys |
-| `POST /api/routes/normalize-case` | One-time migration: convert all route paths to lowercase. A lowercase key that already holds any value, an empty one included, is reported (`lowercase route already exists`) and skipped, never overwritten. Before it writes the lowercase key and deletes the old one, it confirms the old key still holds the record it listed (v1.39.0, as migrate and transfer do): a route deleted in between is reported `ROUTE_NOT_FOUND`, one replaced or made unreadable in between `ROUTE_SOURCE_CHANGED`, in `errors`, and nothing is written for either. A KV failure is reported there with the fixed text `NORMALIZE_CASE_STORAGE_FAILURE`, and the run goes on with the next route |
+| `POST /api/routes/normalize-case` | One-time migration: convert all route paths to lowercase. A lowercase key that already holds any value, an empty one included, is reported (`lowercase route already exists`) and skipped, never overwritten. Before it writes the lowercase key and deletes the old one, it confirms the old key still holds the record it listed (v1.39.0, as migrate and transfer do): a route deleted in between is reported `ROUTE_NOT_FOUND`, one replaced or made unreadable in between `ROUTE_SOURCE_CHANGED`, in `errors`, and nothing is written for either. A KV failure is reported there with the fixed text `NORMALIZE_CASE_STORAGE_FAILURE`, and the run goes on with the next route. A wildcard deeper than `MAX_WILDCARD_DEPTH` is converted too, because only a lowercase key can be edited, moved or deleted, and named in `warnings` (`NORMALIZE_CASE_TOO_DEEP`): no address below it finds it until it is moved to a shorter path |
 | `GET /api/routes/by-target` | Find routes that use an R2 object (`?bucket=&target=`, both required, `bucket` a storage bucket or 400): serving it (`usage: 'file'`) or showing it as their link-preview image (`usage: 'preview-image'`), `previewImage: true` on every route showing it as its image (also one that serves it), each named by its KV key's domain and path (v1.48.0). `unreadable` counts the stored routes that could not be read, any of which may use the object too: Storage's file dialog and Delete say so |
 | `GET /api/metadata/og?url=` | Open Graph preview of a URL: every hop passes the shared outbound host policy (`src/utils/host-policy.ts`), 1 MB body cap, at most 5 redirects (the cap is checked before the `Location` is read), all within one 5 s deadline for the whole preview (v1.40.0; each hop used to get its own 5 s, so five slow redirects took about 30 s); every unread body is cancelled, and a cancel that rejects never replaces the result. `og:image` and `og:url` must be http(s) on a host the policy allows. Meta tags and the title are parsed in one linear pass that reads every tag with HTML's attribute tokenizer states (a quote opens a value only after `=`; tag names end only at ASCII whitespace, `/` or `>`); a tag over 16 KiB is skipped whole to its real end. Comments are skipped as HTML ends them (`<!-->` and `<!--->` at once, otherwise at the first `-->` or `--!>`, or at the end of input), `script` (with its escaped states), `style`, `xmp`, `iframe`, `noembed`, `noframes` and `noscript` are raw text and `title` and `textarea` RCDATA, so no meta tag inside them or inside another tag's attribute is read. A `<title>` that is never closed gives no title, and an end tag at the very end of the input (no `>` or delimiter after the name) is text, as in HTML. A `<!DOCTYPE …>` ends at its first `>`, a quoted public or system identifier included, as in every HTML DOCTYPE state (checked against parse5). A hop on a supported domain or the admin host is resolved in process, never fetched (see [Own-domain link previews](#own-domain-link-previews-v1372)). A failure answers a fixed message per class, never an error's own text (`describeOpenGraphFailure`, v1.38.0): 403 `URL blocked for security reasons` with `Invalid URL format`, `Blocked scheme`, `Blocked hostname`, `Blocked private IP address` or `Blocked IPv6 address`; 413 `Response too large`; 502 `Failed to fetch URL` with `Too many redirects (max 5)`, `HTTP <status>`, `The page did not answer in time` or `The page could not be fetched` |
 | `GET /api/changelog` | The engineering changelog as Markdown (authenticated) |
@@ -1275,6 +1275,8 @@ types) and shows the server's 400 message:
 | `cacheControl` | 256 characters | `RouteCacheControlSchema`, same places |
 | Whole stored record | 64 KiB of UTF-8 (`MAX_ROUTE_RECORD_BYTES`) | every writer: create, update, seed, migrate, transfer, normalize-case |
 | Route key | 512 UTF-8 bytes (`MAX_ROUTE_KEY_BYTES`) | every writer, as above |
+| Wildcard route | 8 segments before `/*` (`MAX_WILDCARD_DEPTH`) | every new path: create, seed, the new path of a move, transfer, a QR code's linked route |
+| Redirect target | begins with `https:`, `http:`, `mailto:` or `tel:` (`redirectTargetUrl`) | create, seed, and an update or move that gives another target or type |
 | Request body | 64 KiB (`ROUTE_WRITE_MAX_BYTES`); QR writes 192 KiB (`QR_WRITE_MAX_BYTES`, the stored QR record bound) | route create, update, seed, migrate and transfer; QR create and update (`writeBodyLimit`, `src/utils/write-body-limit.ts`) |
 | Storage request body | 16 KiB; the file settings 32 KiB | rename, move, note and media address; metadata update (`src/routes/storage.ts`). An upload's file has its own limit |
 
@@ -1309,6 +1311,34 @@ is and can still be toggled or have other fields edited; only a record that
 the new `updatedAt` would take past 64 KiB cannot be updated. The path field itself has no cap; only its key is bounded. Route
 lookups (`getRoute`, `lookupRoute`) never ask KV for a key over the limit, so a
 very long request path is a 404 (or a shorter wildcard's match), not a 500.
+
+**One address costs at most ten KV reads.** `lookupRoute` reads the exact key,
+then together the wildcards of up to `MAX_WILDCARD_DEPTH` (8,
+`shared/src/schemas.ts`) segments before `/*`, and `/*` itself. A missing key is
+billed too, and an address can hold thousands of segments. A deeper wildcard is
+refused when it is written (`NewRoutePathSchema`, `ROUTE_PATH_TOO_DEEP_MESSAGE`),
+because no address below it would find it. One stored before the rule is found only
+by a request for its literal path. An address below it goes to the nearest wildcard
+within the limit, else it finds no route, and the service binding of the domain
+answers, if there is one, else 404. The route stays in the list, where it can be
+edited, switched off, moved to a shorter path, or deleted; one with capital letters
+after `normalize-case`. A transfer is refused until it has a shorter path. A route without `/*` can be as
+deep as its key allows. `test/kv/lookup-bounds.test.ts` compares the lookup with
+the one before the limit.
+
+**What a redirect may lead to** is one rule for the Worker and the dashboard,
+`redirectTargetUrl` (`shared/src/redirect-target.ts`): a full address that begins
+with `https:`, `http:`, `mailto:` or `tel:`. A web address is written in full, with
+both slashes and the host: `https:example.com` is refused, though the URL parser
+would take it. Any other scheme can start a program on the visitor's device. The writes answer 400 with `REDIRECT_TARGET_MESSAGE`
+(`redirectTargetError`, `src/handlers/redirect.ts`), for a disabled route too; a
+seed asks it of the routes it would create. **A route stored before the rule opens
+nothing:** 404, no click, traffic type `not_found`, also in a link preview. It
+stays in the list, and can be edited, switched off, moved, transferred and deleted
+while its target stays as it is; it works again once it has an allowed one. The
+dashboard shows such a target as text, without a link (`TargetLink`,
+`admin/src/components/target-link.tsx`), in the lists of past visits too. QR codes
+keep any scheme.
 
 ## Validate at the boundary (v1.38.0)
 
@@ -1610,8 +1640,8 @@ chosen (`unsupportedPatchFields`, `toUpdateRouteInput`). The target counts as
 changed only when its text, a UTM field or the TYPE changed, so an untouched
 stored target (with capitals in its UTM values) is never rewritten, and a
 target kept through a type change is checked for the new type
-(`routeTargetProblem`: a redirect needs an absolute URL, `mailto:` and `tel:`
-included, a proxy an http(s) URL, an r2 route an object key the Worker serves
+(`routeTargetProblem`: a redirect needs an address it may lead to, `mailto:` and
+`tel:` included, a proxy an http(s) URL, an r2 route an object key the Worker serves
 as it is, `isServableR2Key`, the Worker's own `sanitizeR2Key` rule from
 `shared/src/r2-key.ts`). A path change confirmed as a migration is ONE
 request (v1.38.0): `POST /api/routes/migrate` takes the rest of the patch as

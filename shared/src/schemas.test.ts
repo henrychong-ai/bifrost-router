@@ -25,14 +25,18 @@ import {
   GetRouteInputSchema,
   GetSlugStatsInputSchema,
   GetViewsInputSchema,
+  isStoredWildcardTooDeep,
+  isWildcardTooDeep,
   ListAuditLogsInputSchema,
   ListRoutesInputSchema,
+  MAX_WILDCARD_DEPTH,
   MigrateRouteToolInputSchema,
   mcpNumber,
   NewRoutePathSchema,
   R2UpdateCommentInputSchema,
   RedirectStatusCodeSchema,
   ROUTE_PATH_MALFORMED_MESSAGE,
+  ROUTE_PATH_TOO_DEEP_MESSAGE,
   RouteSchema,
   RoutesListQuerySchema,
   RouteTypeSchema,
@@ -589,6 +593,47 @@ describe('v1.35.0 required-domain schema matrix', () => {
     for (const domain of SUPPORTED_DOMAINS) {
       expect(schema.safeParse({ ...base, domain }).success).toBe(true);
     }
+  });
+});
+
+describe('isWildcardTooDeep', () => {
+  it('has the limit that the documents name', () => {
+    expect(MAX_WILDCARD_DEPTH).toBe(8);
+  });
+
+  it.each(['/*', '/a/*', `${'/a'.repeat(8)}/*`, `/${'/a'.repeat(8)}//*/`, '/a%2Fb/*'])(
+    'counts the segments before /* of the path as it is stored: %s is allowed',
+    path => {
+      expect(isWildcardTooDeep(path)).toBe(false);
+      expect(NewRoutePathSchema.safeParse(path).success).toBe(true);
+    },
+  );
+
+  it.each([`${'/a'.repeat(9)}/*`, `${'/a'.repeat(9)}/*/`, `${'/a'.repeat(8)}%2Fb/*`])(
+    'and %s is too deep, for a new path only',
+    path => {
+      expect(isWildcardTooDeep(path)).toBe(true);
+      expect(NewRoutePathSchema.safeParse(path).error?.issues[0]?.message).toBe(
+        ROUTE_PATH_TOO_DEEP_MESSAGE,
+      );
+      expect(ExistingRoutePathSchema.safeParse(path).success).toBe(true);
+    },
+  );
+
+  it.each(['/', '/a'.repeat(200), `${'/a'.repeat(20)}/b*`, `${'/a'.repeat(20)}/*/b`])(
+    'leaves a path that is no wildcard alone, however deep: %s',
+    path => {
+      expect(isWildcardTooDeep(path)).toBe(false);
+    },
+  );
+
+  // A stored path is read as it is: normalising it once more would cut it at `?` or `#`
+  it.each(['?', '#', '%'])('and a stored path is not normalised again: %s', mark => {
+    const deep = `${'/a'.repeat(8)}/b${mark}x/*`;
+    expect(isStoredWildcardTooDeep(deep)).toBe(true);
+    expect(isStoredWildcardTooDeep(`${'/a'.repeat(7)}/b${mark}x/*`)).toBe(false);
+    expect(isStoredWildcardTooDeep(`${'/A'.repeat(9)}/*`)).toBe(true);
+    expect(isStoredWildcardTooDeep('/a'.repeat(20))).toBe(false);
   });
 });
 

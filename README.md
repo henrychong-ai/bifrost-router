@@ -700,7 +700,7 @@ than sent). The admin API allows no CORS origin.
 | `DELETE` | `/api/routes?path=` | Delete route (`&recover=invalid`: delete an unreadable record by its exact key) |
 | `POST` | `/api/routes/migrate` | Migrate route to new path (optional update body, written in the same write) |
 | `POST` | `/api/routes/transfer` | Transfer route between domains. A 500 from a migrate or a transfer means that storage failed part-way: look at both places before trying again |
-| `POST` | `/api/routes/normalize-case` | One-time migration: convert all route paths to lowercase (run after upgrading to v1.22.0+ if you have pre-existing uppercase routes). A route deleted or changed while it runs is reported in `errors` (`ROUTE_NOT_FOUND`, `ROUTE_SOURCE_CHANGED`) and left alone |
+| `POST` | `/api/routes/normalize-case` | One-time migration: convert all route paths to lowercase (run after upgrading to v1.22.0+ if you have pre-existing uppercase routes). A route deleted or changed while it runs is reported in `errors` (`ROUTE_NOT_FOUND`, `ROUTE_SOURCE_CHANGED`) and left alone. `warnings` names each converted wildcard that is too deep to be found |
 | `GET` | `/api/routes/by-target` | Find routes that use an R2 object (`?bucket=&target=`, both required; `bucket` a storage bucket): each with `usage: file` (it serves the object) or `usage: preview-image`, and `previewImage: true` on every route that shows it as its link-preview image (v1.48.0). `unreadable` counts the stored routes that could not be read and may use it too |
 | `GET` | `/api/changelog` | The engineering changelog as Markdown (`text/markdown`, `private, max-age=300`) |
 | `POST` | `/api/routes/seed` | Bulk import routes |
@@ -790,9 +790,9 @@ development shadow stream enabled beyond short-lived testing.
 
 ```typescript
 {
-  path: string;           // Route path (e.g., "/blog", "/docs/*")
+  path: string;           // Route path (e.g., "/blog", "/docs/*"); a wildcard: at most 8 segments before "/*"
   type: "redirect" | "proxy" | "r2";
-  target: string;         // Target URL or R2 key
+  target: string;         // Target URL or R2 key; a redirect's begins with https://, http://, mailto: or tel:
   statusCode?: 301 | 302 | 307 | 308;  // Redirect status (default: 302)
   preserveQuery?: boolean; // Pass query params (default: true)
   preservePath?: boolean;  // Preserve path for wildcards (default: false)

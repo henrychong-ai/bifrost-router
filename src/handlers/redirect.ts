@@ -1,19 +1,36 @@
-import { isRedirectStatusCode } from '@bifrost/shared';
+import { isRedirectStatusCode, REDIRECT_TARGET_MESSAGE, redirectTargetUrl } from '@bifrost/shared';
 import type { Context } from 'hono';
 import { rawWildcardRemainder } from '../kv/lookup';
 import type { AppEnv, KVRouteConfig, RedirectStatusCode } from '../types';
 
 /**
+ * Why a write may not give a route this redirect target, or null. `before` is
+ * the stored route: the target it redirects to already is never refused, so a
+ * route from before the rule can still be edited, switched off and moved. It
+ * opens nothing ({@link redirectDestination}) until its target is an allowed one.
+ */
+export function redirectTargetError(
+  route: { type: string; target: string },
+  before?: { type: string; target: string },
+): string | null {
+  if (route.type !== 'redirect') return null;
+  if (before?.type === 'redirect' && before.target === route.target) return null;
+  return redirectTargetUrl(route.target) ? null : REDIRECT_TARGET_MESSAGE;
+}
+
+/**
  * The URL a redirect route sends a visitor of `incomingUrl` to: the target,
  * with the raw wildcard remainder appended when `preservePath` is set and the
  * incoming query merged in unless `preserveQuery` is false (a parameter the
- * target already has wins). Null when the request path cannot be aligned with
- * the route's base (the caller answers 404). Shared by the handler and the
- * in-process link preview (v1.37.2), so both send a visitor to the same place.
- * Throws when the stored target is not a URL.
+ * target already has wins). Null, and the caller answers 404, when the request
+ * path cannot be aligned with the route's base, or when the stored target is no
+ * address a redirect may lead to (`redirectTargetUrl`). Shared by the handler
+ * and the in-process link preview (v1.37.2), so both send a visitor to the same
+ * place.
  */
 export function redirectDestination(route: KVRouteConfig, incomingUrl: URL): URL | null {
-  const targetUrlObj = new URL(route.target);
+  const targetUrlObj = redirectTargetUrl(route.target);
+  if (!targetUrlObj) return null;
 
   // 1. Preserve path for wildcard routes (if enabled)
   if (route.preservePath && route.path.endsWith('/*')) {

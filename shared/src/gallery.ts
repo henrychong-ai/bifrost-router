@@ -14,6 +14,7 @@
 import { isGalleryDomain } from './gallery-config.js';
 import { isWildcardRoutePath, sanitizePreviewText } from './link-preview.js';
 import { isPrivateNetworkName } from './private-names.js';
+import { redirectTargetUrl } from './redirect-target.js';
 import { replaceLoneSurrogates, stripHiddenCharacters } from './text-scan.js';
 
 /** Longest gallery title, after sanitising. */
@@ -189,6 +190,10 @@ export function galleryBlock(
   if (isWildcardRoutePath(path)) return GALLERY_ERRORS.wildcard;
   if (unsafePath(path)) return GALLERY_ERRORS.path;
   if (route.type === 'r2') return null;
+  // A visitor would get a 404 there
+  if (route.type === 'redirect' && !redirectTargetUrl(route.target ?? '')) {
+    return GALLERY_ERRORS.target;
+  }
   return targetError(route.target, adminHosts);
 }
 

@@ -240,6 +240,32 @@ function pathHasControlCharacter(value: string): boolean {
   }
 }
 
+/**
+ * The most segments a wildcard route may have before its `/*`: `/a/b/*` has two.
+ * A request asks KV for one key per level, and a missing key is billed too, so
+ * this bounds what one address costs. `lookupRoute` looks no deeper, and
+ * {@link isWildcardTooDeep} refuses to store what it would not find.
+ */
+export const MAX_WILDCARD_DEPTH = 8;
+
+/**
+ * Whether a path as it is STORED (a listed one, a KV key's) is a wildcard no request is
+ * matched against. It is not normalised again: that is not idempotent, and a legacy
+ * `/a?x/*` would lose its end.
+ */
+export function isStoredWildcardTooDeep(storedPath: string): boolean {
+  // '/a/b/*' splits into '', 'a', 'b' and '*'
+  return storedPath.endsWith('/*') && storedPath.split('/').length - 2 > MAX_WILDCARD_DEPTH;
+}
+
+/** Whether a path as somebody SENT it would be stored as such a wildcard. */
+export function isWildcardTooDeep(path: string): boolean {
+  return isStoredWildcardTooDeep(normalizeRoutePath(path));
+}
+
+/** The refusal of a NEW wildcard path below the depth a request is matched at. */
+export const ROUTE_PATH_TOO_DEEP_MESSAGE = `Wildcard route path must have at most ${MAX_WILDCARD_DEPTH} segments before /*`;
+
 /** The refusal of a NEW route path holding an unpaired surrogate. */
 export const ROUTE_PATH_MALFORMED_MESSAGE =
   'Route path must be valid Unicode (it holds an unpaired surrogate character)';
@@ -273,12 +299,13 @@ export const ExistingRoutePathSchema = z
  * UTF-8 form, so the KV key, the short URL and a linked QR code would hold
  * U+FFFD instead, a path that does not match the stored route. Its
  * percent-encoded form is not valid UTF-8 and is judged raw by the rules
- * above.
+ * above. And no wildcard deeper than {@link MAX_WILDCARD_DEPTH}: no request
+ * would ever find it.
  */
 export const NewRoutePathSchema = ExistingRoutePathSchema.refine(
   value => !hasLoneSurrogate(value),
   { message: ROUTE_PATH_MALFORMED_MESSAGE },
-);
+).refine(value => !isWildcardTooDeep(value), { message: ROUTE_PATH_TOO_DEEP_MESSAGE });
 
 /**
  * Write-time size limits for a route record (v1.37.2). A route record is one
@@ -838,7 +865,8 @@ export const TransferRouteToolInputSchema = z.object({
   // A new path on the destination, and it travels in the request's JSON body,
   // where the lookup would use the raw key: well-formed Unicode too. The
   // U+FFFD form of such a path passes and reaches the key a stored one is
-  // held under, so no route becomes untransferable.
+  // held under, so that rule makes no route untransferable. A wildcard deeper
+  // than MAX_WILDCARD_DEPTH is refused: move it to a shorter path first.
   path: NewRoutePathSchema.describe('Route path (stays the same on the destination domain)'),
   from_domain: RequiredDomainSchema,
   to_domain: RequiredDomainSchema,

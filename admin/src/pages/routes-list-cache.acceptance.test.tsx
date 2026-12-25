@@ -237,8 +237,8 @@ async function clickRow(path: string) {
   await click(rowOf(path) ?? null);
 }
 
-/** Open the actions menu of the row showing `path` and choose `label`. */
-async function rowAction(path: string, label: string) {
+/** Open the actions menu of the row showing `path`, and give its entries. */
+async function openRowMenu(path: string) {
   const trigger = rowOf(path)?.querySelector<HTMLElement>('td:last-child button');
   expect(trigger).not.toBeNull();
   await act(async () =>
@@ -246,10 +246,13 @@ async function rowAction(path: string, label: string) {
       new PointerEvent('pointerdown', { bubbles: true, button: 0, pointerType: 'mouse' }),
     ),
   );
-  const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-    element => element.textContent?.trim() === label,
-  );
-  await click(item ?? null);
+  return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+}
+
+/** Open the actions menu of the row showing `path` and choose `label`. */
+async function rowAction(path: string, label: string) {
+  const items = await openRowMenu(path);
+  await click(items.find(element => element.textContent?.trim() === label) ?? null);
 }
 
 async function openEdit(path: string, client?: QueryClient) {
@@ -556,6 +559,44 @@ async function openFromNavigation(editRoute: Route) {
   root = createRoot(container);
   await render(undefined, { pathname: '/routes', state: { editRoute } });
 }
+
+// A route stored before the Worker's rule can hold any target: visitors get a 404 there
+describe('the target of a route is offered as a link', () => {
+  it.each([
+    ['redirect', 'https://example.com/a', true],
+    ['redirect', 'http://example.com/a', true],
+    // Leads to the address as it is read
+    ['redirect', 'HTTPS://Example.com:443/a', true],
+    ['redirect', 'mailto:someone@example.com', true],
+    ['redirect', 'tel:+15550100', true],
+    ['redirect', 'ms-word:ofe|u|https://example.com/a.docx', false],
+    ['redirect', 'file:///etc/hosts', false],
+    ['redirect', 'https:example.com/a', false],
+    ['redirect', 'https:/example.com/a', false],
+    ['redirect', 'example.com/a', false],
+    ['proxy', 'https://example.com/a', true],
+    ['proxy', 'ms-word:ofe|u|https://example.com/a.docx', false],
+  ] as const)('%s to %s: %s', async (routeType, target, offered) => {
+    state.routes = [route({ type: routeType, target })];
+    await render();
+    const items = await openRowMenu('/talk');
+    expect(items.map(item => item.textContent?.trim())).toContain('Copy Link');
+    const links = items
+      .filter(item => item.textContent?.trim() === 'Open Target')
+      .map(item => item.getAttribute('href'));
+    const href = offered ? new URL(target).href : target;
+    expect(links).toEqual(offered && routeType === 'redirect' ? [href] : []);
+
+    // The edit form: a link, or the same text without one
+    await click(items.find(item => item.textContent?.trim() === 'Edit') ?? null);
+    const dialog = document.querySelector('[role="dialog"]');
+    const hrefs = [...(dialog?.querySelectorAll('a[target="_blank"]') ?? [])].map(link =>
+      link.getAttribute('href'),
+    );
+    expect(hrefs.includes(href)).toBe(offered);
+    expect(dialog?.textContent).toContain(target.replace(/^https?:\/\//, ''));
+  });
+});
 
 // v1.41.1 review: an editor compares, at submit, the version it opened with
 // the store's entry for its route (equality only), however it was opened

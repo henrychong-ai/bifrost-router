@@ -8,6 +8,7 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FEEDBACK_UNREADABLE_MESSAGE } from '../../src/db/feedback';
 import worker from '../../src/index';
+import { lookupRoute } from '../../src/kv/lookup';
 import { NORMALIZE_CASE_STORAGE_FAILURE } from '../../src/routes/admin';
 import { FEEDBACK_SAVED_UNREAD_MESSAGE } from '../../src/routes/feedback';
 import type { Bindings } from '../../src/types';
@@ -162,11 +163,48 @@ describe('a move whose write fails', () => {
         migrated: 1,
         skipped: 0,
         errors: [`${DOMAIN}:/Broken: ${NORMALIZE_CASE_STORAGE_FAILURE}`],
+        warnings: [],
       },
     });
     expect(logged).toEqual([
       '{"level":"error","message":"normalize-case failed for a route","errorName":"Error"}',
     ]);
+  });
+});
+
+describe('normalize-case when the old key cannot be deleted', () => {
+  it('names the route in `errors`, though its lowercase copy is stored and can answer', async () => {
+    await put(DOMAIN, '/Promo');
+    const response = await call('POST', '/routes/normalize-case', undefined, {
+      ROUTES: overriding(env.ROUTES, {
+        delete: async () => {
+          throw new Error(PLATFORM_TEXT);
+        },
+      }),
+    });
+    expect(await response.json()).toEqual({
+      success: true,
+      data: {
+        migrated: 0,
+        skipped: 0,
+        errors: [`${DOMAIN}:/Promo: ${NORMALIZE_CASE_STORAGE_FAILURE}`],
+        warnings: [],
+      },
+    });
+    // Both keys are there, so an operator has to look at both
+    expect(await env.ROUTES.get(`${DOMAIN}:/Promo`)).not.toBeNull();
+    expect(await lookupRoute(env.ROUTES, DOMAIN, '/Promo')).toMatchObject({
+      status: 'ok',
+      route: { path: '/promo' },
+    });
+
+    // A second run reports the pair and changes neither
+    const again = await call('POST', '/routes/normalize-case');
+    expect(await again.json()).toMatchObject({
+      data: { migrated: 0, errors: [expect.stringContaining('lowercase route already exists')] },
+    });
+    expect(await env.ROUTES.get(`${DOMAIN}:/Promo`)).not.toBeNull();
+    expect(await env.ROUTES.get(`${DOMAIN}:/promo`)).not.toBeNull();
   });
 });
 

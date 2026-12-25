@@ -21,6 +21,7 @@ import { type ComponentType, useCallback, useEffect, useMemo, useState } from 'r
 import { Link, useSearchParams } from 'react-router';
 import { BackupHealthWidget } from '@/components/backup-health-widget';
 import { PicturesLeftWarning } from '@/components/pictures-left-warning';
+import { TargetLink } from '@/components/target-link';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import {
@@ -314,14 +315,13 @@ function RouteTable({
                     expanded ? 'max-w-none whitespace-normal' : 'max-w-80 whitespace-normal'
                   }
                 >
-                  <a
-                    href={item.targetUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-small break-all hover:underline"
+                  <TargetLink
+                    target={item.targetUrl}
+                    className="text-small break-all"
+                    linkClassName="hover:underline"
                   >
                     {item.targetUrl}
-                  </a>
+                  </TargetLink>
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
                   {item.count.toLocaleString()}

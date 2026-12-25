@@ -34,6 +34,7 @@ import {
   MAX_CACHE_CONTROL_LENGTH,
   MAX_HOST_HEADER_LENGTH,
   MAX_ROUTE_TARGET_LENGTH,
+  MAX_WILDCARD_DEPTH,
   PREVIEW_FIELD_DESCRIPTIONS,
   PREVIEW_MODE_DESCRIPTION,
   RECOVER_INVALID_DESCRIPTION,
@@ -86,6 +87,10 @@ export interface ToolDefinition {
   description: string;
   inputSchema: JsonSchemaObject;
 }
+
+/** Two rules that otherwise only the 400 would tell. */
+const WILDCARD_DEPTH_NOTE = `A wildcard has at most ${MAX_WILDCARD_DEPTH} segments before /*.`;
+const REDIRECT_TARGET_NOTE = 'A redirect target begins with https://, http://, mailto: or tel:.';
 
 /**
  * Domain property schemas — one per meaning (v1.35.0). There is no default
@@ -320,7 +325,7 @@ export const toolDefinitions: ToolDefinition[] = [
       properties: {
         path: {
           type: 'string',
-          description: 'Route path starting with / (e.g., "/github")',
+          description: `Route path starting with / (e.g., "/github"). ${WILDCARD_DEPTH_NOTE}`,
         },
         type: {
           type: 'string',
@@ -331,7 +336,7 @@ export const toolDefinitions: ToolDefinition[] = [
         target: {
           type: 'string',
           maxLength: MAX_ROUTE_TARGET_LENGTH,
-          description: 'Target URL (for redirect/proxy) or R2 object key (for r2)',
+          description: `Target URL (for redirect/proxy) or R2 object key (for r2). ${REDIRECT_TARGET_NOTE}`,
         },
         statusCode: {
           type: 'number',
@@ -390,7 +395,7 @@ export const toolDefinitions: ToolDefinition[] = [
         target: {
           type: 'string',
           maxLength: MAX_ROUTE_TARGET_LENGTH,
-          description: 'New target URL or R2 key',
+          description: `New target URL or R2 key. ${REDIRECT_TARGET_NOTE}`,
         },
         statusCode: {
           type: 'number',
@@ -483,7 +488,7 @@ export const toolDefinitions: ToolDefinition[] = [
         },
         newPath: {
           type: 'string',
-          description: 'New route path to migrate to (e.g., "/new-link")',
+          description: `New route path to migrate to (e.g., "/new-link"). ${WILDCARD_DEPTH_NOTE}`,
         },
         domain: routeDomainProperty,
       },
@@ -499,7 +504,7 @@ export const toolDefinitions: ToolDefinition[] = [
       properties: {
         path: {
           type: 'string',
-          description: 'Route path to transfer (e.g., "/github")',
+          description: `Route path to transfer (e.g., "/github"). ${WILDCARD_DEPTH_NOTE}`,
         },
         from_domain: sourceDomainProperty,
         to_domain: destinationDomainProperty,

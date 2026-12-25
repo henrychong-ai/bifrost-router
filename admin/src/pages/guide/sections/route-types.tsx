@@ -1,3 +1,4 @@
+import { MAX_WILDCARD_DEPTH } from '@bifrost/shared';
 import { FactChip, GuideSection, TypeBadge, Warn } from '../guide-primitives';
 import { GUIDE_SECTIONS } from '../guide-registry';
 
@@ -21,7 +22,9 @@ export function RouteTypesSection() {
             <strong>307/308</strong> (method-preserving variants). Query strings on the short link
             pass through to the target by default (<FactChip>preserveQuery</FactChip>); wildcard
             routes like <FactChip>/blog/*</FactChip> can also append the matched remainder to the
-            target with <FactChip>preservePath</FactChip>.
+            target with <FactChip>preservePath</FactChip>. The target begins with{' '}
+            <FactChip>https://</FactChip>, <FactChip>http://</FactChip>,{' '}
+            <FactChip>mailto:</FactChip> or <FactChip>tel:</FactChip>; nothing else is taken.
           </p>
         </div>
         <div className="rounded-lg bg-muted/50 p-3">
@@ -33,7 +36,9 @@ export function RouteTypesSection() {
             Fetches the target and serves its content under your Bifrost path — the visitor never
             leaves your domain. Supports a Host-header override (needed for CDN-hosted sites like
             Webflow) and custom <FactChip>Cache-Control</FactChip>. Requests time out after 30s and
-            private/internal targets are blocked.
+            private/internal targets are blocked. The target never gets the visitor's cookies or
+            sign-in, and cookies its server sends are dropped, so a site that needs a sign-in does
+            not work here. Its scripts do run on your Bifrost address: proxy only sites you trust.
           </p>
         </div>
         <div className="rounded-lg bg-muted/50 p-3">
@@ -42,14 +47,17 @@ export function RouteTypesSection() {
             <span className="font-medium text-blue-950">File serving (R2)</span>
           </div>
           <p className="text-charcoal-600">
-            Serves an object from one of the R2 storage buckets. Options:{' '}
-            <FactChip>forceDownload</FactChip> (download vs open in the browser), and{' '}
-            <FactChip>serveMode: prefix</FactChip> to serve a whole folder as a static site (pair an
-            exact route with a <FactChip>/site/*</FactChip> wildcard;{' '}
-            <FactChip>index.html</FactChip> is the default document).
+            Serves an object from one of the R2 storage buckets. The option{' '}
+            <FactChip>forceDownload</FactChip> makes the browser download it instead of opening it.
           </p>
         </div>
       </div>
+      <p>
+        A wildcard route may have at most {MAX_WILDCARD_DEPTH} parts before{' '}
+        <FactChip>{'/*'}</FactChip>: <FactChip>/a/b/*</FactChip> has two. Below that no visitor's
+        address would find it, so Bifrost refuses to save it. A route without a wildcard can be
+        deeper.
+      </p>
       <div className="space-y-1">
         <p className="font-medium text-blue-950">Lifecycle actions:</p>
         <ul className="space-y-1 text-charcoal-600">

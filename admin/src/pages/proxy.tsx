@@ -3,6 +3,7 @@ import { ChevronLeft, ChevronRight, ExternalLink } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import { type FilterState, FilterToolbar } from '@/components/filters';
+import { TargetLink } from '@/components/target-link';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
@@ -213,15 +214,14 @@ export function ProxyPage() {
                           {request.path}
                         </TableCell>
                         <TableCell className="max-w-[200px]">
-                          <a
-                            href={request.targetUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="flex items-center gap-1 text-small text-blue-600 underline hover:text-blue-800 transition-colors"
+                          <TargetLink
+                            target={request.targetUrl}
+                            className="flex items-center gap-1 text-small"
+                            linkClassName="text-blue-600 underline hover:text-blue-800 transition-colors"
                           >
                             <span className="truncate">{request.targetUrl}</span>
                             <ExternalLink className="h-3 w-3 flex-shrink-0" />
-                          </a>
+                          </TargetLink>
                         </TableCell>
                         <TableCell
                           className={`font-mono text-small whitespace-nowrap font-medium ${getStatusColor(request.responseStatus)}`}

@@ -167,13 +167,8 @@ async function resolveOwnHost(
   const { route } = lookup;
   switch (route.type) {
     case 'redirect': {
-      let destination: URL | null;
-      try {
-        destination = redirectDestination(route, requestUrl);
-      } catch {
-        // A stored target that is not a URL fails the visitor's request too
-        return statusOnly(500);
-      }
+      const destination = redirectDestination(route, requestUrl);
+      // A target no redirect may lead to is a 404 for the visitor too
       if (!destination) return statusOnly(404);
       // A tel:, mailto: or other non-web destination has no page to describe
       if (destination.protocol !== 'http:' && destination.protocol !== 'https:') return MINIMAL;

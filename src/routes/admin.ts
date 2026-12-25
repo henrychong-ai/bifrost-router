@@ -5,7 +5,9 @@ import {
   type InvalidRouteRow,
   isAutomaticPictureKey,
   isGalleryDomain,
+  isStoredWildcardTooDeep,
   isWildcardRoutePath,
+  MAX_WILDCARD_DEPTH,
   NewRoutePathSchema,
   previewRuleError,
   ROUTE_WRITE_MAX_BYTES,
@@ -31,6 +33,7 @@ import {
   listableEntry,
 } from '../gallery/store';
 import { CHANGELOG_MARKDOWN } from '../generated/changelog-text';
+import { redirectTargetError } from '../handlers/redirect';
 import { normalizePath } from '../kv/lookup';
 import { normalizeNewGallery, patchAppliesGalleryRules } from '../kv/route-gallery';
 import {
@@ -653,6 +656,8 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
   // (sanitised, empty values dropped), so the rules below check the record
   // that is written
   const input = normalizeNewGallery(normalizeNewPreview(result.data));
+  const targetError = redirectTargetError(input);
+  if (targetError) return c.json({ success: false, error: targetError }, 400);
   const ruleRefusal =
     previewRuleErrorAtStoredPath(input) ?? galleryRefusal(c, domain, input.path, input);
   if (ruleRefusal) return c.json({ success: false, error: ruleRefusal }, 400);
@@ -820,6 +825,9 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   // The preview rules apply when the patch touches the preview or the type:
   // stored preview data never refuses an unrelated edit
   const effectiveRoute = applyRoutePatch(beforeRoute, result.data);
+  // The stored target of a redirect is never refused, only another one
+  const targetError = redirectTargetError(effectiveRoute, beforeRoute);
+  if (targetError) return c.json({ success: false, error: targetError }, 400);
   if (patchAppliesPreviewRules(result.data)) {
     const previewRefusal = previewRuleErrorAtStoredPath(effectiveRoute);
     if (previewRefusal) return c.json({ success: false, error: previewRefusal }, 400);
@@ -1317,10 +1325,10 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   };
 
   // The checks on exactly the entries the seed will create (seedRoutes hands
-  // them over after its existence reads, before any write), in order: the
-  // link-preview rules (v1.48.0; a skipped entry never refuses the batch for
-  // its preview) and the gallery rules, room on the gallery page, the
-  // credential acknowledgement, then each preview image,
+  // them over after its existence reads, before any write), in order: what a
+  // redirect may lead to, the link-preview rules (v1.48.0; a skipped entry
+  // never refuses the batch for its preview) and the gallery rules, room on the
+  // gallery page, the credential acknowledgement, then each preview image,
   // measured once per distinct bucket and key, in parallel, its size shared
   // by every route naming it. Every refused rule or image is listed against
   // the route naming it; nothing is written. The answer is the records to
@@ -1328,6 +1336,7 @@ adminRoutes.post('/routes/seed', knownRequest(['domain']), routeWriteBodyLimit, 
   const checkWrites = async (toWrite: NewRouteRecord[]): Promise<NewRouteRecord[]> => {
     const ruleRefusals = toWrite.flatMap(route => {
       const refusal =
+        redirectTargetError(route) ??
         previewRuleErrorAtStoredPath(route) ??
         galleryRefusal(c, domain, route.path, route, { known: true });
       return refusal ? [seedEntryRefusal(route.path, refusal)] : [];
@@ -1650,6 +1659,9 @@ adminRoutes.post(
     // update checks them, and on every move to a wildcard path, where no
     // preview may be (a route with no preview passes)
     const moved = { ...applyRoutePatch(source, patch ?? {}), path: normalizePath(newPath) };
+    // As an update: the stored target of a redirect moves along, whatever it is
+    const targetError = redirectTargetError(moved, source);
+    if (targetError) return c.json({ success: false, error: targetError }, 400);
     // A picture of the file the link brings along goes where it can have no card;
     // one that this patch names is judged below
     const effectiveRoute =
@@ -1958,7 +1970,9 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
   // value can never resolve. Same schema as every other write path. Well-formed
   // Unicode too: the path arrives in the JSON body, so the lookup would use the
   // raw key. The U+FFFD form of such a path passes and reaches the key a stored
-  // one is held under, so no route becomes untransferable.
+  // one is held under, so that rule makes no route untransferable. A wildcard
+  // deeper than MAX_WILDCARD_DEPTH answers nothing and is refused: move it to a
+  // shorter path first.
   const transferPath = NewRoutePathSchema.safeParse(path);
   if (!transferPath.success) {
     return c.json({ success: false, error: transferPath.error.issues[0].message }, 400);
@@ -2102,6 +2116,9 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
 export const NORMALIZE_CASE_STORAGE_FAILURE =
   'storage failed while it was being moved, so it may exist under both paths: check both';
 
+/** What normalize-case says of a wildcard it moved that is too deep to be found. */
+export const NORMALIZE_CASE_TOO_DEEP = `moved, but no address below it finds it: move it to a path with at most ${MAX_WILDCARD_DEPTH} segments before /*`;
+
 /**
  * POST /api/routes/normalize-case - Normalize all route paths to lowercase
  *
@@ -2117,6 +2134,7 @@ adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), a
   let migrated = 0;
   let skipped = 0;
   const errors: string[] = [];
+  const warnings: string[] = [];
 
   for (const route of allRoutes) {
     const lowerPath = route.path.toLowerCase();
@@ -2179,6 +2197,10 @@ adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), a
       await c.env.ROUTES.put(newKey, serializeStoredRoute(newKey, migratedRoute));
       await c.env.ROUTES.delete(oldKey);
       migrated++;
+      // Moved all the same: only under its lowercase key can it be edited, moved or
+      // deleted. No address below a wildcard this deep finds it
+      if (isStoredWildcardTooDeep(lowerPath))
+        warnings.push(`${newKey}: ${NORMALIZE_CASE_TOO_DEEP}`);
     } catch (error) {
       // A refusal's own fixed text; for any other failure a fixed line, never
       // the platform's text, and the class in the log
@@ -2198,7 +2220,7 @@ adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), a
     }
   }
 
-  return c.json({ success: true, data: { migrated, skipped, errors } });
+  return c.json({ success: true, data: { migrated, skipped, errors, warnings } });
 });
 
 /** A stored record without its own `domain` field, which the key already names. */
