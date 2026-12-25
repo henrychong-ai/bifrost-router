@@ -379,6 +379,51 @@ describe('feedback API - auth + lifecycle', () => {
     expect(res.status).toBe(413);
   });
 
+  it('refuses a report that declares too much, before it is read (413)', async () => {
+    const whole = submitReq(BASE);
+    const headers = new Headers(whole.headers);
+    headers.set('Content-Length', String(17 * 1024 * 1024));
+    const pull = vi.fn<(controller: ReadableStreamDefaultController) => void>(controller =>
+      controller.close(),
+    );
+    // Without a buffer of its own, the stream is asked only by a reader
+    const body = new ReadableStream({ pull }, { highWaterMark: 0 });
+    const res = await fetchSettled(new Request(whole.url, { method: 'POST', headers, body }));
+    expect(res.status).toBe(413);
+    expect(pull).not.toHaveBeenCalled();
+  });
+
+  it('stops reading a report that declares no length at the ceiling (413)', async () => {
+    const chunk = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        if (sent > 64) controller.close();
+        else controller.enqueue(chunk);
+      },
+    });
+    const headers = new Headers(submitReq(BASE).headers);
+    headers.set('Content-Type', 'multipart/form-data; boundary=x');
+    headers.delete('Content-Length');
+    const res = await fetchSettled(
+      new Request(BASE_URL, { method: 'POST', headers, body: endless }),
+    );
+    expect(res.status).toBe(413);
+    // Three screenshots of 5 MB and the rest of the form, and not the 64 MB on offer
+    expect(sent).toBeLessThan(20);
+  });
+
+  it('takes a report that declares no length and is within the ceiling', async () => {
+    const whole = submitReq(BASE);
+    const headers = new Headers(whole.headers);
+    headers.delete('Content-Length');
+    const res = await fetchSettled(
+      new Request(whole.url, { method: 'POST', headers, body: whole.body }),
+    );
+    expect(res.status).toBe(201);
+  });
+
   // The Markdown export is read by administrators and by AI triage agents, so
   // submitted and triage text must never become Markdown structure there: each
   // single-line value is an inline code span, each multi-line value a fenced

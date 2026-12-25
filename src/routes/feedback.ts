@@ -57,6 +57,7 @@ import {
 } from '@bifrost/shared';
 import type { Context } from 'hono';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
 import { recordAuditLog } from '../db/analytics';
 import {
@@ -156,20 +157,27 @@ async function lookForReport(db: D1Database, id: string): Promise<FeedbackItem |
 // ---------------------------------------------------------------------------
 // POST /api/feedback — submit (multipart)
 // ---------------------------------------------------------------------------
-feedbackRoutes.post('/', knownRequest(), async c => {
-  const bucket = feedbackBucket(c);
 
-  // Reject an oversized body BEFORE buffering the multipart payload (≤ 3
-  // screenshots + capture + context + headroom). Bounds memory pressure.
-  const MAX_BODY_BYTES =
-    FEEDBACK_MAX_SCREENSHOTS * FEEDBACK_SCREENSHOT_MAX_BYTES +
-    FEEDBACK_CAPTURE_BUNDLE_MAX_BYTES +
-    FEEDBACK_CONTEXT_MAX_BYTES +
-    64 * 1024;
-  const contentLength = Number(c.req.header('content-length') ?? '0');
-  if (Number.isFinite(contentLength) && contentLength > MAX_BODY_BYTES) {
+/** The largest report: every screenshot, the capture, the context, and the rest of the form. */
+const FEEDBACK_FORM_MAX_BYTES =
+  FEEDBACK_MAX_SCREENSHOTS * FEEDBACK_SCREENSHOT_MAX_BYTES +
+  FEEDBACK_CAPTURE_BUNDLE_MAX_BYTES +
+  FEEDBACK_CONTEXT_MAX_BYTES +
+  64 * 1024;
+
+/**
+ * The ceiling of a report, before the form is read. A form that declares no length is
+ * counted while it is read, and reading stops at the ceiling.
+ */
+const feedbackFormBodyLimit = bodyLimit({
+  maxSize: FEEDBACK_FORM_MAX_BYTES,
+  onError: () => {
     throw new HTTPException(413, { message: 'feedback submission too large' });
-  }
+  },
+});
+
+feedbackRoutes.post('/', knownRequest(), feedbackFormBodyLimit, async c => {
+  const bucket = feedbackBucket(c);
 
   const body = await readKnownForm(c, {
     known: [
