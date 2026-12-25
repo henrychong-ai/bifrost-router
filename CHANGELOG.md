@@ -6,6 +6,68 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.60.0 (2026-12-25) — Stricter proxies, redirects and wildcards
+
+**Why:** the results of a security review. MINOR under the Versioning rule: **breaking changes** for proxy routes, redirects, wildcard routes and the Slack notices, see "Breaking". **No migration.** No new secret is needed, unless you use the Slack notices.
+
+**Before you deploy, look at your routes.** Update your checkout, build the shared package, and run the check. It asks for the admin key without showing it, reads the list of routes, and changes nothing:
+
+```bash
+pnpm install
+pnpm -C shared build
+node scripts/check-routes-before-upgrade.mjs https://bifrost.example.com
+```
+
+The address is that of your admin API. The check fails with a message when it cannot read the whole list. It names each route to look at, with one of these words:
+
+- `proxy`: does the site need a sign-in, or cookies from its server? Then it stops working behind a proxy route. Redirect to it instead.
+- `target`: this redirect will answer 404. Give it an allowed address.
+- `wildcard`: this one will no longer be found. Move it to a path with at most eight levels.
+- `unreadable`: the stored record cannot be read, as before. The Routes page can delete it.
+- `capitals`: a route stored with capital letters. It never answers and cannot be edited, moved or deleted, and this upgrade does not change that. An edit or a move that names it can change the route with the same path in lowercase. `POST /api/routes/normalize-case` repairs it.
+- `repair`: the stored path is not in the form that the API gives a path, for example because of a `?`, an escape such as `%61`, or a slash too many. ⚠️ An edit or a move that names it is refused or changes another route. Repair it by its key first ([docs/upgrade-operations.md](docs/upgrade-operations.md), part 3). Alone, the word means that this upgrade changes nothing for the route.
+
+**Before you run `normalize-case`,** look through all routes with capital letters: it converts every one, on all domains, and each can then go live. Remove one that must not go live by its exact key: `wrangler kv key delete --binding ROUTES --remote --preview false 'links.example.com:/Promo'`. **Afterwards read `errors` in its answer.** A route that is named there was refused and is unchanged, or the storage failed half-way, and then both keys can be there and the lowercase one can be live. Look at both keys of each before you change anything, and run the check again: a route that still has the word was not converted.
+
+A printed QR code that leads to one of these routes is affected with it.
+
+**Slack notices:** if you use them, make a Slack app and set the new secrets (README, "Optional: Slack notices") before you deploy. The old ones are ignored without a message, so **no notice comes until the new ones are set**. Afterwards delete the old secrets and the webhooks themselves.
+
+| Before | Now |
+|---|---|
+| `BACKUP_ALERT_SLACK_WEBHOOK` | `SLACK_BOT_TOKEN` and `BACKUP_ALERT_SLACK_CHANNEL` |
+| `FEEDBACK_SLACK_WEBHOOK_URL` | `SLACK_BOT_TOKEN` and `FEEDBACK_SLACK_CHANNEL` |
+
+**Then, in this order:** deploy the Worker, rebuild the dashboard, rebuild the stdio MCP server (`pnpm -C mcp build`) and reconnect it. The Worker needs the shared package you built above. If you use API Shield, upload the schema again.
+
+### Breaking
+
+- **The Worker sends a site behind a proxy route none of the visitor's cookies, sign-in or address headers.** It drops the cookies that the site's server sends, and refuses the script of a service worker (one that goes on running in the browser). It also drops headers that act on the whole host, such as those that ask the browser for more about the device. What concerns the page itself passes as before. A site that needs one of these, or that has a password window of its own, does not work, or not fully, behind a proxy route. The scripts in its pages still run on your host, so proxy only sites you trust. A site behind a service binding is not proxied and stays as it is.
+- **A redirect leads only to an address that begins with `https://`, `http://`, `mailto:` or `tel:`.** A web address is written in full, with both slashes and the host. Any other is refused with a 400 that says so. A route stored earlier with another one opens nothing. It stays in the list, can be edited, moved and deleted, and works again once it has an allowed address. Until then the dashboard shows its address as plain text, not as a link, and a link gallery does not list it. What a QR code holds itself may have any scheme, as before; a code that leads to a route follows the route.
+- **A wildcard route has at most eight levels before `/*`.** A deeper one is refused with a 400 that says so, and the addresses below one stored earlier no longer find it. `normalize-case` still converts such a route to lowercase, and names it in the new field `warnings`. A seed file that holds one is refused as a whole, also when the route is stored already, and so is a QR code that is saved for one. A route without a wildcard can be as deep as before.
+- **Slack notices are sent with a bot token in place of a webhook address,** with the settings above. They stay off until a channel is set.
+
+### Added
+
+- **The Audit page shows each download of a backup** through the Storage page, the API or an AI agent, with the recorded person, or `api-key`: a script, an AI agent, or a person at a dashboard that sends no identity (any but the Tailscale image). A read directly at Cloudflare leaves no row, and a database that does not answer loses the row, never the download. The new action is `r2_download`, with a filter of its own.
+- **The size of the database is in the log after each daily backup,** with a warning from 2 GB on, and a notice in the channel of the backup alerts, if one is set. On Cloudflare's free plan lower the two limits in `src/db/size-watch.ts`.
+- `docs/secrets.md` lists every secret by name: where it is set, what it opens, how to change it, and what to do after a leak.
+
+### Fixed
+
+- **Finding a route takes at most ten reads of the store,** whatever the address.
+- **Long texts that come with a visit,** such as the browser's name or the page before, are cut to a fixed length before they are stored. Ordinary ones are far shorter and stay as they are.
+- **A feedback report that is too large is refused while it arrives,** also when it does not say how large it is.
+- **A redirect whose stored target is no address answers 404** and counts no click. It answered 500.
+- A Slack notice that Slack refuses counts as failed, and the log names the reason, such as `not_in_channel`.
+
+### Operations
+
+- `scripts/check-routes-before-upgrade.mjs` lists the routes that this upgrade affects, by the Worker's own rules.
+- README says to build the shared package before the first deployment and after each update. The guide no longer names an option for serving a folder, which this router does not have.
+- The guide has the new rules for proxy routes, redirects and wildcards. The API description and the MCP tools name the allowed targets and the eight levels.
+- Dashboard start-up code: 622.2 KiB gzip (ceiling 672.0 KiB); on-demand files 2347.0 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.59.1 (2026-12-24) — Feedback keeps its screenshots, and two development leaks are closed
 
 **Why:** a feedback report could lose its screenshots, a development deployment told whoever asked what had gone wrong inside, and the dashboard's dev server could be made to send its admin key outside the API. PATCH under the Versioning rule: fixes only. The last two concern development only; production deployments and the dashboard images never had them. **No migration;** no new secret, variable or permission.
