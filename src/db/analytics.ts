@@ -11,6 +11,7 @@ import {
   proxyRequests,
   unifiedTrafficEvents,
 } from './schema';
+import { cutText, TEXT_LIMITS } from './text-limits';
 
 /**
  * Whether a served r2 response counts as a recordable download.
@@ -37,6 +38,30 @@ export function shouldRecordFileDownload(
   method: string,
 ): boolean {
   return route.type === 'r2' && method === 'GET' && status === 200;
+}
+
+/** An optional text, cut to `max`. An absent one is null and an empty one stays empty. */
+const storedText = (value: string | null | undefined, max: number): string | null =>
+  value == null ? null : cutText(value, max);
+
+/** A route's target without its credentials. */
+const storedTarget = (target: string): string =>
+  cutText(redactRouteTarget(target), TEXT_LIMITS.target);
+
+/** The columns the four per-feature tables share, which the visitor's request fills. */
+function requestColumns(data: Omit<PageViewData, 'domain' | 'path'>) {
+  return {
+    queryString: storedText(data.queryString, TEXT_LIMITS.queryString),
+    referrer: storedText(data.referrer, TEXT_LIMITS.referrer),
+    userAgent: storedText(data.userAgent, TEXT_LIMITS.userAgent),
+    country: storedText(data.country, TEXT_LIMITS.label),
+    city: storedText(data.city, TEXT_LIMITS.label),
+    colo: storedText(data.colo, TEXT_LIMITS.label),
+    continent: storedText(data.continent, TEXT_LIMITS.label),
+    httpProtocol: storedText(data.httpProtocol, TEXT_LIMITS.label),
+    timezone: storedText(data.timezone, TEXT_LIMITS.label),
+    ipAddress: storedText(data.ipAddress, TEXT_LIMITS.ipAddress),
+  };
 }
 
 /**
@@ -116,19 +141,10 @@ export async function recordClick(db: D1Database, data: LinkClickData): Promise<
     const drizzleDb = createDb(db);
 
     await drizzleDb.insert(linkClicks).values({
-      domain: data.domain,
-      slug: data.slug,
-      targetUrl: redactRouteTarget(data.targetUrl),
-      queryString: data.queryString ?? null,
-      referrer: data.referrer ?? null,
-      userAgent: data.userAgent ?? null,
-      country: data.country ?? null,
-      city: data.city ?? null,
-      colo: data.colo ?? null,
-      continent: data.continent ?? null,
-      httpProtocol: data.httpProtocol ?? null,
-      timezone: data.timezone ?? null,
-      ipAddress: data.ipAddress ?? null,
+      domain: cutText(data.domain, TEXT_LIMITS.domain),
+      slug: cutText(data.slug, TEXT_LIMITS.path),
+      targetUrl: storedTarget(data.targetUrl),
+      ...requestColumns(data),
     });
 
     console.log(
@@ -166,18 +182,9 @@ export async function recordPageView(db: D1Database, data: PageViewData): Promis
     const drizzleDb = createDb(db);
 
     await drizzleDb.insert(pageViews).values({
-      domain: data.domain,
-      path: data.path,
-      queryString: data.queryString ?? null,
-      referrer: data.referrer ?? null,
-      userAgent: data.userAgent ?? null,
-      country: data.country ?? null,
-      city: data.city ?? null,
-      colo: data.colo ?? null,
-      continent: data.continent ?? null,
-      httpProtocol: data.httpProtocol ?? null,
-      timezone: data.timezone ?? null,
-      ipAddress: data.ipAddress ?? null,
+      domain: cutText(data.domain, TEXT_LIMITS.domain),
+      path: cutText(data.path, TEXT_LIMITS.path),
+      ...requestColumns(data),
     });
 
     console.log(
@@ -258,22 +265,13 @@ export async function recordFileDownload(db: D1Database, data: FileDownloadData)
     const drizzleDb = createDb(db);
 
     await drizzleDb.insert(fileDownloads).values({
-      domain: data.domain,
-      path: data.path,
-      r2Key: data.r2Key,
-      contentType: data.contentType ?? null,
+      domain: cutText(data.domain, TEXT_LIMITS.domain),
+      path: cutText(data.path, TEXT_LIMITS.path),
+      r2Key: cutText(data.r2Key, TEXT_LIMITS.path),
+      contentType: storedText(data.contentType, TEXT_LIMITS.label),
       fileSize: data.fileSize ?? null,
       cacheStatus: data.cacheStatus ?? null,
-      queryString: data.queryString ?? null,
-      referrer: data.referrer ?? null,
-      userAgent: data.userAgent ?? null,
-      country: data.country ?? null,
-      city: data.city ?? null,
-      colo: data.colo ?? null,
-      continent: data.continent ?? null,
-      httpProtocol: data.httpProtocol ?? null,
-      timezone: data.timezone ?? null,
-      ipAddress: data.ipAddress ?? null,
+      ...requestColumns(data),
     });
 
     console.log(
@@ -349,22 +347,13 @@ export async function recordProxyRequest(db: D1Database, data: ProxyRequestData)
     const drizzleDb = createDb(db);
 
     await drizzleDb.insert(proxyRequests).values({
-      domain: data.domain,
-      path: data.path,
-      targetUrl: redactRouteTarget(data.targetUrl),
+      domain: cutText(data.domain, TEXT_LIMITS.domain),
+      path: cutText(data.path, TEXT_LIMITS.path),
+      targetUrl: storedTarget(data.targetUrl),
       responseStatus: data.responseStatus ?? null,
-      contentType: data.contentType ?? null,
+      contentType: storedText(data.contentType, TEXT_LIMITS.label),
       contentLength: data.contentLength ?? null,
-      queryString: data.queryString ?? null,
-      referrer: data.referrer ?? null,
-      userAgent: data.userAgent ?? null,
-      country: data.country ?? null,
-      city: data.city ?? null,
-      colo: data.colo ?? null,
-      continent: data.continent ?? null,
-      httpProtocol: data.httpProtocol ?? null,
-      timezone: data.timezone ?? null,
-      ipAddress: data.ipAddress ?? null,
+      ...requestColumns(data),
     });
 
     console.log(
@@ -417,8 +406,8 @@ export async function recordUnifiedTrafficEvent(
     await createDb(db)
       .insert(unifiedTrafficEvents)
       .values({
-        domain: data.domain,
-        path: data.path,
+        domain: cutText(data.domain, TEXT_LIMITS.domain),
+        path: cutText(data.path, TEXT_LIMITS.path),
         eventType: data.eventType,
         outcome: data.outcome,
         responseStatus: data.responseStatus,

@@ -13,6 +13,7 @@ import {
   recordFileDownload,
   recordPageView,
   recordProxyRequest,
+  recordUnifiedTrafficEvent,
 } from '../../src/db/analytics';
 
 /**
@@ -129,6 +130,49 @@ async function createTables(db: D1Database) {
     )
   `)
     .run();
+}
+
+/** Every text of a request, each made by `text`. */
+const requestTexts = (text: (label: string) => string) => ({
+  queryString: text('q'),
+  referrer: text('r'),
+  userAgent: text('u'),
+  country: text('c'),
+  city: text('t'),
+  colo: text('o'),
+  continent: text('n'),
+  httpProtocol: text('h'),
+  timezone: text('z'),
+  ipAddress: text('i'),
+});
+
+/** Record one row in each table and read the texts of the four back. */
+async function recordAll(text: (label: string) => string) {
+  const tables = ['link_clicks', 'page_views', 'file_downloads', 'proxy_requests'] as const;
+  for (const table of tables) await env.DB.prepare(`DELETE FROM ${table}`).run();
+  const request = { domain: text('d'), ...requestTexts(text) };
+  await recordClick(env.DB, { ...request, slug: text('s'), targetUrl: text('g') });
+  await recordPageView(env.DB, { ...request, path: text('p') });
+  await recordFileDownload(env.DB, {
+    ...request,
+    path: text('p'),
+    r2Key: text('k'),
+    contentType: text('y'),
+  });
+  await recordProxyRequest(env.DB, {
+    ...request,
+    path: text('p'),
+    targetUrl: text('g'),
+    contentType: text('y'),
+  });
+  const rows = await Promise.all(
+    tables.map(table => env.DB.prepare(`SELECT * FROM ${table}`).first<Record<string, unknown>>()),
+  );
+  return rows.map(row =>
+    Object.entries(row ?? {}).filter(
+      (entry): entry is [string, string] => typeof entry[1] === 'string',
+    ),
+  );
 }
 
 describe('recording functions', () => {
@@ -601,6 +645,97 @@ describe('recording functions', () => {
           action: 'create',
         }),
       ).resolves.toBeUndefined();
+    });
+  });
+
+  describe('no text above a limit in the per-feature tables', () => {
+    const REQUEST_LIMITS = {
+      query_string: 2048,
+      referrer: 1024,
+      user_agent: 512,
+      country: 255,
+      city: 255,
+      colo: 255,
+      continent: 255,
+      http_protocol: 255,
+      timezone: 255,
+      ip_address: 64,
+    };
+    const request = { domain: 253, ...REQUEST_LIMITS };
+    /**
+     * Every free-text column of the four tables, in the order of recordAll, with its
+     * limit. `cache_status` is none: it holds only HIT or MISS.
+     */
+    const LIMITS = [
+      { ...request, slug: 1024, target_url: 8192 },
+      { ...request, path: 1024 },
+      { ...request, path: 1024, r2_key: 1024, content_type: 255 },
+      { ...request, path: 1024, target_url: 8192, content_type: 255 },
+    ];
+
+    it('cuts every text column of a hostile request', async () => {
+      const lengths = (await recordAll(label => label.repeat(16_000))).map(row =>
+        Object.fromEntries(row.map(([column, text]) => [column, text.length])),
+      );
+      expect(lengths).toEqual(LIMITS);
+    });
+
+    it('never cuts through a character', async () => {
+      // One unit, then characters of two: an even limit falls inside one of them
+      const texts = (await recordAll(() => `x${'\u{1F600}'.repeat(8_000)}`)).flat();
+      expect(texts.filter(([, text]) => !text.isWellFormed() || text.includes('\uFFFD'))).toEqual(
+        [],
+      );
+      expect(
+        new Set(texts.filter(([name]) => name === 'user_agent').map(([, text]) => text)),
+      ).toEqual(new Set([`x${'\u{1F600}'.repeat(255)}`]));
+    });
+
+    it.each(['Zürich \u{1F600}', ''])('stores an ordinary value as it came: %j', async text => {
+      // Column by column: one that became null is missing here
+      const stored = (await recordAll(() => text)).map(row => Object.fromEntries(row));
+      expect(stored).toEqual(
+        LIMITS.map(columns => Object.fromEntries(Object.keys(columns).map(name => [name, text]))),
+      );
+    });
+
+    it('cuts the path and the host of a traffic event', async () => {
+      await env.DB.prepare(`
+        CREATE TABLE IF NOT EXISTS unified_traffic_events (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, domain TEXT NOT NULL, path TEXT NOT NULL,
+          event_type TEXT NOT NULL, outcome TEXT NOT NULL, response_status INTEGER NOT NULL,
+          response_bytes INTEGER, cache_status TEXT, country TEXT, traffic_class TEXT NOT NULL,
+          latency_ms INTEGER NOT NULL, created_at INTEGER NOT NULL DEFAULT (unixepoch())
+        )`).run();
+      await recordUnifiedTrafficEvent(env.DB, {
+        domain: 'd'.repeat(16_000),
+        path: `/${'p'.repeat(16_000)}`,
+        eventType: 'not_found',
+        outcome: 'client_error',
+        responseStatus: 404,
+        trafficClass: 'unknown',
+        latencyMs: 1,
+      });
+      expect(
+        await env.DB.prepare(
+          'SELECT length(domain) AS domain, length(path) AS path FROM unified_traffic_events',
+        ).first(),
+      ).toEqual({ domain: 253, path: 1024 });
+    });
+
+    it('stores values that just fit, and none as null', async () => {
+      const agent = 'a'.repeat(512);
+      await recordClick(env.DB, {
+        domain: 'limits.example',
+        slug: `/${'s'.repeat(1023)}`,
+        targetUrl: `https://example.com/${'t'.repeat(8192 - 20)}`,
+        userAgent: agent,
+      });
+      expect(
+        await env.DB.prepare(
+          "SELECT user_agent, length(slug) AS slug, length(target_url) AS target, referrer FROM link_clicks WHERE domain = 'limits.example'",
+        ).first(),
+      ).toEqual({ user_agent: agent, slug: 1024, target: 8192, referrer: null });
     });
   });
 });

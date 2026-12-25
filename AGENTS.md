@@ -483,6 +483,15 @@ Pruning is dispatched by the `0 20 * * *` cron. The public example leaves
 `env.dev.triggers.crons` empty, so a long-running development shadow deployment
 must opt into that schedule explicitly.
 
+### No text of a visitor above a limit
+
+A request can carry a 16 KB address and 128 KB of headers. So the recorders cut
+every text of a visit before it is stored (`TEXT_LIMITS`, `src/db/text-limits.ts`):
+query string 2,048 characters, referrer, paths and object keys 1,024, user agent
+512, host 253, short labels 255, IP address 64, target 8,192 (what a route may
+store); in `unified_traffic_events` the host and the path. `cutText` never cuts
+through a character. An absent value stays absent, an empty one empty.
+
 ## Credential redaction
 
 The route guard, stored destination copies, and legacy analytics share the bounded name-based policy in `src/utils/credential-redaction.ts`. See [the credential policy](docs/credential-redaction.md). The unified template stream still stores no query string or referrer. Server-side acknowledgements remain request-only; disabled and R2 targets keep their exemptions. Existing stored routes require a separate read-only inventory: a deployment upgraded from before v1.36.0 follows [After upgrading to v1.36.0 or later](docs/upgrade-operations.md) (the route-target sweep with `scripts/scan-route-credentials.mjs`, the scrub of older analytics rows, and the repair of legacy `?`/`#` route keys by their exact KV key, never through `DELETE /api/routes`, which normalises and would delete a different, live route).
