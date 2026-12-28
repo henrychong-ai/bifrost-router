@@ -105,6 +105,19 @@ describe('scheduled backup cron', () => {
     );
   });
 
+  it('says at error level that a record with a number too large was left out (v1.62.0)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await env.ROUTES.put('links.example.com:/large', '{"a":1e999}');
+    const [backup] = await runCron('0 20 * * *', env as unknown as Bindings);
+    await env.ROUTES.delete('links.example.com:/large');
+    expect(backup.status).toBe('fulfilled');
+    expect(error.mock.calls.map(args => String(args[0]))).toEqual([
+      '[Scheduled] Backup skipped 1 record(s): 0 not JSON, 0 over the record line limit, 1 with a number too large to keep',
+    ]);
+  });
+
   // v1.37.1: every log line carries fixed text only; a stored value that is
   // not JSON used to reach them through the parse error. v1.38.0: such a value
   // is skipped and counted, logged by its key only, and the backup succeeds

@@ -52,7 +52,7 @@ export const DRILL_ERRORS = {
   usage: 'Usage: pnpm run backup:drill <folder with the two files of one day> [--route-count N]',
   notFile: 'kv-routes.ndjson.gz is not a file',
   size: 'The archive is over the size limit',
-  notSmallFile: 'manifest.json is not a file of at most 64 KiB',
+  notSmallFile: 'manifest.json is not a file of at most 256 KiB',
   mismatch:
     'The two files do not belong together: one of them was not stored by the same run. Nothing was unpacked. Compare the times at which they were stored, and the checksum of the archive in R2, before you use it.',
 } as const;
@@ -185,7 +185,7 @@ export async function runRestoreDrill(
     },
   );
   // What else the archive names is in R2 only: that much is taken from the manifest
-  const archive = { ...manifest?.kv, routeCount: records, records, sha256 };
+  const archive = { ...manifest?.kv, date: manifest?.date, routeCount: records, records, sha256 };
   if (isOther || (manifest && !isManifestOf(manifest, archive))) {
     throw new DrillError(DRILL_ERRORS.mismatch);
   }

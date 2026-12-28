@@ -14,11 +14,15 @@ import { inTime } from './time-limit';
 import type { BackupManifest } from './types';
 
 /**
- * Largest manifest that is read. A real one is a few hundred bytes, or under 30 KiB with
- * every key it may name (MAX_REPORTED_SKIPPED_KEYS); a larger object is treated as missing
- * or invalid and not read, so a planted multi-MiB object cannot cost the check its memory.
+ * Largest manifest that is read. One of v1.62.0 or later is under MAX_WRITTEN_MANIFEST_BYTES;
+ * an earlier version could write up to about 160 KiB, with 50 keys full of characters that
+ * JSON escapes. A larger object is treated as missing or invalid and not read, so a planted
+ * multi-MiB object cannot cost the check its memory.
  */
-export const MAX_MANIFEST_BYTES = 64 * 1024;
+export const MAX_MANIFEST_BYTES = 256 * 1024;
+
+/** A manifest is written only when it is smaller than this. */
+export const MAX_WRITTEN_MANIFEST_BYTES = 64 * 1024;
 
 /** The manifest as it was found. */
 export type ManifestRead =
@@ -108,7 +112,10 @@ export interface ArchiveIdentity {
   skippedNotJson?: number | undefined;
   /** Its own `skippedOverLineLimit`, if any. */
   skippedOverLineLimit?: number | undefined;
-  /** Its own `skippedLargeNumber`, if any: every archive since v1.62.0 names it. */
+  /**
+   * Its own `skippedLargeNumber`, if any: every archive since v1.62.0 names it. NaN when
+   * what is there is no count, which then equals nothing.
+   */
   skippedLargeNumber?: number | undefined;
   /** The run that stored it, if it names one. */
   runId?: string | undefined;
@@ -123,7 +130,9 @@ export const describeArchive = (object: R2Object, records?: number): ArchiveIden
   routeCount: archiveCount(object, 'routeCount'),
   skippedNotJson: archiveCount(object, 'skippedNotJson'),
   skippedOverLineLimit: archiveCount(object, 'skippedOverLineLimit'),
-  skippedLargeNumber: archiveCount(object, 'skippedLargeNumber'),
+  skippedLargeNumber:
+    archiveCount(object, 'skippedLargeNumber') ??
+    (object.customMetadata?.['skippedLargeNumber'] === undefined ? undefined : NaN),
   runId: object.customMetadata?.['runId'],
   sha256: object.checksums?.toJSON().sha256,
   records,
@@ -146,11 +155,11 @@ export function isManifestOf(
   { date, kv }: Pick<BackupManifest, 'date' | 'kv'>,
   archive: ArchiveIdentity,
 ): boolean {
-  if ((archive.date ?? date) !== date) return false;
   if ((archive.records ?? kv.totalRoutes) !== kv.totalRoutes) return false;
   const mustNameAll =
     kv.skippedLargeNumber !== undefined || archive.skippedLargeNumber !== undefined;
   return [
+    [date, archive.date],
     [kv.totalRoutes, archive.routeCount],
     [kv.skippedNotJson, archive.skippedNotJson],
     [kv.skippedOverLineLimit, archive.skippedOverLineLimit],
@@ -182,9 +191,34 @@ export function nightFaults(
   records?: number,
 ): NightFault[] {
   const faults: NightFault[] = [];
-  if (isStoredEarly(date, archive.uploaded)) faults.push('early');
+  if (isStoredEarly(date, archive)) faults.push('early');
   if (manifest && !isManifestOf(manifest, describeArchive(archive, records))) faults.push('misfit');
   return faults;
+}
+
+/**
+ * The manifest as it is stored, as text, when the health check could read it back; null when
+ * it could not. The keys it names are cut until it is small enough: how many records were
+ * left out stays, and the log of the run names each.
+ */
+function encodeManifest(
+  manifest: BackupManifest,
+): { manifest: BackupManifest; text: string } | null {
+  const { skippedOverLineLimitKeys: all, ...kv } = manifest.kv;
+  for (let count = all?.length ?? 0; count >= 0; count -= 1) {
+    const cut = {
+      ...manifest,
+      kv: { ...kv, ...(all && { skippedOverLineLimitKeys: all.slice(0, count) }) },
+    };
+    const text = JSON.stringify(cut, null, 2);
+    if (new TextEncoder().encode(text).byteLength >= MAX_WRITTEN_MANIFEST_BYTES) continue;
+    try {
+      return { manifest: parseBackupManifest(cut, manifest.date), text };
+    } catch {
+      return null;
+    }
+  }
+  return null;
 }
 
 /**
@@ -210,23 +244,20 @@ export async function writeManifest(
   archive: ArchiveIdentity,
   storedAt = Date.now(),
 ): Promise<BackupManifest> {
-  const manifest: BackupManifest = {
+  const encoded = encodeManifest({
     version: BACKUP_MANIFEST_VERSION,
     timestamp: storedAt,
     date,
     kv,
-  };
+  });
   // It is made from the archive, so it is the archive that lacks something
-  if (!isManifestOf(manifest, archive)) {
+  if (!encoded || !isManifestOf(encoded.manifest, archive)) {
     throw new BackupIntegrityError(BACKUP_ERRORS.storedArchive);
   }
-  const stored = await createObject(
-    bucket,
-    backupManifestKey(date),
-    JSON.stringify(manifest, null, 2),
-    { customMetadata: { date, type: 'manifest' } },
-  );
-  if (stored) return manifest;
+  const stored = await createObject(bucket, backupManifestKey(date), encoded.text, {
+    customMetadata: { date, type: 'manifest' },
+  });
+  if (stored) return encoded.manifest;
 
   const { read } = await fetchManifest(bucket, date);
   if (read.status === 'unreadable') throw new BackupReadError(new Error('No manifest read'));

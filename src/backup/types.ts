@@ -81,6 +81,8 @@ export interface KVBackupResult {
   skippedLargeNumber: number;
   /** SHA-256 of the archive, in hex */
   sha256: string;
+  /** Whether R2 dates the archive before its night was due (`isStoredEarly`) */
+  isEarly: boolean;
   /** The run id, also in the archive's metadata (v1.40.0) */
   runId: string;
 }

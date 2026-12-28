@@ -66,7 +66,8 @@ function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolea
       file === 'manifest.json'
         ? (day.manifestSize ?? text.length)
         : (day.archiveSize ?? archive.byteLength);
-    return { key, size, uploaded: new Date(stored), etag: `${date}-${file}`, text };
+    const customMetadata = { dueAt: String(due(date)) };
+    return { key, size, uploaded: new Date(stored), etag: `${date}-${file}`, text, customMetadata };
   };
   return {
     list: async () => ({

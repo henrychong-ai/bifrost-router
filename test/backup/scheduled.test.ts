@@ -245,6 +245,7 @@ describe('handleScheduled', () => {
     expect(calls[0]?.options?.customMetadata).toEqual({
       date: todayDate(),
       type: 'kv-routes',
+      dueAt: String(Date.parse('2026-10-05T20:00:00Z')),
       routeCount: '1',
       runId: expect.any(String),
       skippedNotJson: '0',
@@ -262,7 +263,36 @@ describe('handleScheduled', () => {
   });
 
   // v1.40.0 review round 2: the whole store past the cap still FAILS the run
-  it('writes nothing to R2 when the in-memory verification fails', async () => {
+  it('writes nothing to R2 when the verification in memory fails', async () => {
+    await env.ROUTES.put('links.example.com:/a', '{"a":1}');
+    // Compression that loses the records: only reading them back can tell
+    const Real = CompressionStream;
+    class Losing extends TransformStream<Uint8Array, Uint8Array> {
+      constructor() {
+        const gzip = new Real('gzip');
+        const writer = gzip.writable.getWriter();
+        super({
+          transform: () => {},
+          flush: async controller => {
+            void writer.close();
+            for await (const chunk of gzip.readable) controller.enqueue(chunk);
+          },
+        });
+      }
+    }
+    vi.stubGlobal('CompressionStream', Losing);
+    const calls: RecordedCall[] = [];
+    const result = await handleScheduled({
+      ...env,
+      BACKUP_BUCKET: recordingBucket(calls),
+    } as unknown as Bindings);
+    vi.unstubAllGlobals();
+    expect(result).toMatchObject({ success: false, error: 'Backup record count does not match' });
+    expect(calls).toEqual([]);
+    expect(await bucketKeys()).toEqual([]);
+  });
+
+  it('writes nothing to R2 when the records pass the size limit', async () => {
     // Records that together take the serialised records past the 16 MiB cap,
     // each under the 1 MiB record line limit
     for (let i = 0; i < 17; i += 1) {

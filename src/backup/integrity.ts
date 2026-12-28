@@ -546,13 +546,19 @@ export interface ArchiveRun {
  * The archive's `customMetadata`, written in the same put as its bytes
  * (v1.40.0), so what the run skipped cannot disagree with the archive the way
  * a separately written manifest can, and a manifest can be made from the archive alone
- * (v1.62.0). Counts are decimal strings.
+ * (v1.62.0). Counts and `dueAt` (when the night was due, in ms) are decimal strings.
  */
 export function archiveMetadata(
-  run: Required<ArchiveRun> & { date: string; routeCount: number; skippedLargeNumber: number },
+  run: Required<ArchiveRun> & {
+    date: string;
+    dueAt: number;
+    routeCount: number;
+    skippedLargeNumber: number;
+  },
 ) {
   return {
     date: run.date,
+    dueAt: String(run.dueAt),
     type: 'kv-routes',
     routeCount: String(run.routeCount),
     runId: run.runId,

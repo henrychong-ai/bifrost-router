@@ -3,6 +3,7 @@ import { errorName } from '../utils/error-name';
 import { kvListingPage, nextCursor } from '../utils/list-cursor';
 import { gzipCompress } from './compress';
 import { backupArchiveKey, MAX_REPORTED_SKIPPED_KEYS } from './constants';
+import { dueAt, isStoredEarly } from './days';
 import {
   archiveMetadata,
   BACKUP_ERRORS,
@@ -47,6 +48,10 @@ export const BACKUP_SKIPPED_LARGE_NUMBER = 'Skipped a KV record with a number to
 const NOT_JSON: unique symbol = Symbol('not JSON');
 /** Nor this one, which holds a number too large to keep. */
 const LARGE_NUMBER: unique symbol = Symbol('a number too large');
+/** Nor this one, whose line is over MAX_RECORD_LINE_BYTES. */
+const OVER_LINE_LIMIT: unique symbol = Symbol('over the line limit');
+
+const encoder = new TextEncoder();
 
 /** The night already has an archive: this run stored nothing (v1.62.0). */
 export class ArchiveExistsError extends Error {
@@ -67,17 +72,30 @@ async function readTwice<T>(read: () => Promise<T>): Promise<T> {
   return inTime(read());
 }
 
+/** A record as the archive holds it, with the size of its line. */
+interface RecordLine {
+  line: string;
+  bytes: number;
+}
+
 /**
  * The archive's line for a stored text, `null` for a stored `null`, or why it can have none.
  * A value nested so deep that it cannot be written again (reading it goes without
  * recursion, writing it does not) is as good as not JSON. The error is dropped: it can
- * quote the value.
+ * quote the value. Numbers are looked at last, and only within the line limit: that needs
+ * memory for each part of the value, and one huge value must not end the run.
  */
-function lineOf(key: string, text: string): string | null | typeof NOT_JSON | typeof LARGE_NUMBER {
+function lineOf(
+  key: string,
+  text: string,
+): RecordLine | null | typeof NOT_JSON | typeof OVER_LINE_LIMIT | typeof LARGE_NUMBER {
   try {
     const value: unknown = JSON.parse(text);
     if (value === null) return null;
-    return hasOnlyFiniteNumbers(value) ? JSON.stringify({ key, value }) : LARGE_NUMBER;
+    const line = JSON.stringify({ key, value });
+    const bytes = encoder.encode(line).byteLength;
+    if (bytes > MAX_RECORD_LINE_BYTES) return OVER_LINE_LIMIT;
+    return hasOnlyFiniteNumbers(value) ? { line, bytes } : LARGE_NUMBER;
   } catch {
     return NOT_JSON;
   }
@@ -142,13 +160,12 @@ export async function backupKV(
   // One serialised NDJSON line per record, in listing order
   const lines: string[] = [];
   const seenKeys = new Set<string>();
-  const encoder = new TextEncoder();
+  // Keys of values that are not JSON: one that is listed twice is counted once
+  const notJsonKeys = new Set<string>();
   // Bytes of the NDJSON so far, exactly as `lines.join('\n')` builds it: n
   // records carry n - 1 newlines, so backupKV and verifyArchiveBytes (which
   // caps the inflated bytes) agree on the cap to the byte (v1.40.0)
   let ndjsonBytes = 0;
-  // Values that are not JSON, skipped (v1.38.0)
-  let skippedNotJson = 0;
   // Records over the line limit, skipped (v1.40.0), and the first of their keys
   let skippedOverLineLimit = 0;
   const skippedOverLineLimitKeys: string[] = [];
@@ -189,25 +206,26 @@ export async function backupKV(
             // record.
             const text = texts.get(name) ?? null;
             if (text === null) continue;
-            const line = lineOf(name, text);
-            if (line === NOT_JSON) {
+            const record = lineOf(name, text);
+            if (record === NOT_JSON) {
               // Skipped and counted (v1.38.0); the log names the key only
-              console.warn(`[Backup] ${BACKUP_SKIPPED_NOT_JSON}: ${name}`);
-              skippedNotJson += 1;
+              if (!notJsonKeys.has(name)) {
+                console.warn(`[Backup] ${BACKUP_SKIPPED_NOT_JSON}: ${name}`);
+              }
+              notJsonKeys.add(name);
               continue;
             }
             // A stored JSON `null` is skipped, as the 'json' read returned it
-            if (line === null) continue;
+            if (record === null) continue;
             if (seenKeys.has(name)) throw new BackupIntegrityError(BACKUP_ERRORS.duplicateKey);
             seenKeys.add(name);
-            if (line === LARGE_NUMBER) {
+            if (record === LARGE_NUMBER) {
               console.warn(`[Backup] ${BACKUP_SKIPPED_LARGE_NUMBER}: ${name}`);
               skippedLargeNumber += 1;
               continue;
             }
-            const lineBytes = encoder.encode(line).byteLength;
             // One record verification would refuse is skipped and named
-            if (lineBytes > MAX_RECORD_LINE_BYTES) {
+            if (record === OVER_LINE_LIMIT) {
               console.warn(`[Backup] ${BACKUP_SKIPPED_OVER_LINE_LIMIT}: ${name}`);
               skippedOverLineLimit += 1;
               if (skippedOverLineLimitKeys.length < MAX_REPORTED_SKIPPED_KEYS) {
@@ -216,10 +234,10 @@ export async function backupKV(
               continue;
             }
             const separatorBytes = lines.length > 0 ? 1 : 0;
-            ndjsonBytes += separatorBytes + lineBytes;
+            ndjsonBytes += separatorBytes + record.bytes;
             // The whole store past the cap fails the run, writing nothing
             if (ndjsonBytes > maxBytes) throw new BackupIntegrityError(BACKUP_ERRORS.sizeLimit);
-            lines.push(line);
+            lines.push(record.line);
           }
         }
 
@@ -235,6 +253,7 @@ export async function backupKV(
   // NDJSON and its gzip at once.
   onStep('archive');
   const recordCount = lines.length;
+  const skippedNotJson = notJsonKeys.size;
   let ndjson = lines.join('\n');
   lines.length = 0;
   const compressed = await gzipCompress(ndjson);
@@ -253,6 +272,7 @@ export async function backupKV(
     // Every count, so that a manifest can be made from the archive alone
     customMetadata: archiveMetadata({
       date,
+      dueAt: dueAt(date),
       routeCount: recordCount,
       runId,
       skippedNotJson,
@@ -272,6 +292,7 @@ export async function backupKV(
     skippedOverLineLimitKeys,
     skippedLargeNumber,
     sha256: Array.from(new Uint8Array(sha256), byte => byte.toString(16).padStart(2, '0')).join(''),
+    isEarly: isStoredEarly(date, stored),
     runId,
   };
 }

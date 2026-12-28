@@ -1,8 +1,8 @@
 /**
- * What the health check found in the archives of the latest night and the 7 before it.
- * Each stored object is verified once: while the archive of a night still has the recorded
- * ETag and the same `routeCount`, the recorded result stands and its content is not read
- * again.
+ * The archives of the latest night and the 7 before it that the health check read back and
+ * found sound. While the archive of a night still has the recorded ETag and the same
+ * `routeCount`, its content is not read again. One that is damaged is not recorded, and read
+ * again each time: a wrong record must not condemn a good night.
  *
  * One KV key in the routes namespace, outside every route and QR prefix, so
  * listings (`isRouteKey`) and the daily backup (which lists only
@@ -13,7 +13,7 @@
 
 import { z } from 'zod';
 import { readKvJson } from '../utils/boundary';
-import { MAX_BACKUP_BYTES, VERIFICATION_RULES } from './integrity';
+import { archiveCount, MAX_BACKUP_BYTES, VERIFICATION_RULES } from './integrity';
 import { inTime } from './time-limit';
 
 /** The KV key holding the record. */
@@ -25,13 +25,11 @@ const VerifiedArchiveSchema = z
     etag: z.string().min(1),
     /** The archive's own `routeCount`, which its records were counted against. */
     records: z.number().int().nonnegative(),
-    /** 0 when it is not sound. */
     inflatedBytes: z.number().int().nonnegative(),
-    isSound: z.boolean(),
   })
   // No scan finds more records than bytes, or more bytes than it reads
-  .refine(({ records, inflatedBytes, isSound }) =>
-    isSound ? records <= inflatedBytes && inflatedBytes <= MAX_BACKUP_BYTES : inflatedBytes === 0,
+  .refine(
+    ({ records, inflatedBytes }) => records <= inflatedBytes && inflatedBytes <= MAX_BACKUP_BYTES,
   );
 
 const VerifiedArchivesSchema = z.object({
@@ -72,6 +70,38 @@ export function kvVerifiedArchiveStore(kv: KVNamespace): VerifiedArchiveStore {
       } catch {
         console.error('[Backup] Health verification record could not be written');
       }
+    },
+  };
+}
+
+/** The archives known to be sound, for one health call. */
+export interface KnownArchives {
+  /** The record of this very object, if there is one. */
+  find(key: string, object: R2Object): VerifiedArchive | undefined;
+  /** The record under this key, of whatever object. */
+  get(key: string): VerifiedArchive | undefined;
+  /** Add one, and save it at once: a call that is ended early keeps what it found. */
+  add(entry: VerifiedArchive): Promise<void>;
+}
+
+/** What `store` knows of the archives `keys`; the others go with the next result. */
+export async function knownArchives(
+  store: VerifiedArchiveStore | undefined,
+  keys: readonly string[],
+): Promise<KnownArchives> {
+  const stored = store ? await store.read() : [];
+  const known = new Map(stored.filter(({ key }) => keys.includes(key)).map(e => [e.key, e]));
+  return {
+    find: (key, object) => {
+      const entry = known.get(key);
+      const isSame =
+        entry?.etag === object.etag && entry.records === archiveCount(object, 'routeCount');
+      return isSame ? entry : undefined;
+    },
+    get: key => known.get(key),
+    add: async entry => {
+      known.set(entry.key, entry);
+      await store?.write([...known.values()]);
     },
   };
 }

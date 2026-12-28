@@ -65,8 +65,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const isReadOrWrite = (call: string) => call !== 'head';
-
 /** What a run may end with here. R2 failed, and nothing else: no file is damaged, and no
  * manifest goes with another archive. */
 const MAY_FAIL_WITH: string[] = [BACKUP_FAILED_GENERIC, 'Backup archive could not be read'];
@@ -105,16 +103,16 @@ describe.each<[string, number, string, number, string?]>([
   ['one fault at any call', 1, '', 200],
   ['two faults at the writes', 2, '', 50],
   ['one fault, under a bucket lock', 1, 'daily/', 200],
-  ['one fault at a read or a write, of the archive too', 1, '', 50],
+  ['one fault at any call, a read of the archive too', 1, '', 200],
 ])('two runs of one night, with %s', (what, faults, locked, orders, failing) => {
-  const isRead = what.includes('archive too');
+  const isAll = what.includes('archive too');
   it('never replace a stored file, and leave a night the next run completes', async () => {
     const scene = {
       store: () => new Store(new Date(DUE), locked),
       // The later run finds fewer records: its archive must never be the one that
       // stays when the other one was first
       runs: [run(3, failing), run(2, failing)],
-      matters: faults > 1 ? (call: string) => call === 'put' : isRead ? isReadOrWrite : matters,
+      matters: faults > 1 ? (call: string) => call === 'put' : isAll ? () => true : matters,
       after: expectNextRunCompletes(inputs('{"a":1}', 3, 2)),
     };
     expect(await playAll(scene, faults)).toBeGreaterThan(orders);
@@ -126,8 +124,7 @@ it('two runs that found other values under as many names, with a fault at any ca
   const scene = {
     store: () => new Store(new Date(DUE)),
     runs: [run(3, '', '{"a":1}'), run(3, '', '{"a":2}')],
-    // The reads of the archive too
-    matters: isReadOrWrite,
+    // Every call counts here, the reads of the archive too
     after: expectNextRunCompletes([...inputs('{"a":1}', 3), ...inputs('{"a":2}', 3)]),
   };
   expect(await playAll(scene, 1)).toBeGreaterThan(200);

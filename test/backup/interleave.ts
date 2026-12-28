@@ -48,7 +48,7 @@ export class Store {
   /** How many names a page of a listing holds; R2 may give fewer than were asked for. */
   pageSize = 1000;
   constructor(
-    readonly time?: Date,
+    public time?: Date,
     readonly locked = '',
   ) {}
 

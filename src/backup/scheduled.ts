@@ -93,7 +93,10 @@ export async function handleScheduled(
       // health is CRITICAL (manifest missing) until another run of that night
       // makes the manifest from it.
       step = 'manifest';
-      manifest = await writeManifest(bucket, date, kvResult, {
+      // By the rule for a stored night, or the next look would refuse what this run says is good
+      if (kvResult.isEarly) throw new BackupIntegrityError(BACKUP_ERRORS.storedEarly);
+      const { isEarly: _isEarly, ...kv } = kvResult;
+      manifest = await writeManifest(bucket, date, kv, {
         ...kvResult,
         date,
         routeCount: kvResult.totalRoutes,

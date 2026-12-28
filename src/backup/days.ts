@@ -24,9 +24,35 @@ export const dueAt = (date: string): number =>
 export const CLOCK_ALLOWANCE_MS = 5 * 60 * 1000;
 
 /**
- * Whether an object was stored before its night was due. The nightly run stores
- * nothing so early: somebody else did, and the real backup then finds the name taken.
- * `uploaded` is R2's own time, which whoever writes a file cannot choose.
+ * When the night of a stored archive was due (ms), as its own metadata names it (`dueAt`,
+ * since v1.62.0): the hour of the backup can be moved, and a night is judged by the hour it
+ * was stored under. A time that is not of its day does not count, and today's hour is taken.
+ * Undefined for an archive that names none, of an earlier version: its hour is not known.
  */
-export const isStoredEarly = (date: string, uploaded: Date): boolean =>
-  uploaded.getTime() < dueAt(date) - CLOCK_ALLOWANCE_MS;
+export function ownDueAt(date: string, archive: R2Object): number | undefined {
+  const raw = archive.customMetadata?.['dueAt'];
+  if (raw === undefined) return undefined;
+  const due = /^\d{1,15}$/.test(raw) ? Number(raw) : NaN;
+  return due >= dayStart(date) && due < dayStart(date) + DAY_MS ? due : dueAt(date);
+}
+
+/**
+ * Whether an archive was stored before its night was due. The nightly run stores nothing so
+ * early: somebody else did, and the real backup then finds the name taken. `uploaded` is
+ * R2's own time, which whoever writes a file cannot choose. Where the hour is not known,
+ * only an archive from before the day itself is early.
+ */
+export const isStoredEarly = (date: string, archive: R2Object): boolean =>
+  archive.uploaded.getTime() < (ownDueAt(date, archive) ?? dayStart(date)) - CLOCK_ALLOWANCE_MS;
+
+/**
+ * When the first backup after the one of `due` is due, if the hour is that of `laterDue` by
+ * then. For the same hour that is a day later. When the hour was moved, up to a day more
+ * goes by, because the change can have come just before the old hour.
+ */
+export function nextDueAt(due: number, laterDue: number): number {
+  const earliest = due + DAY_MS;
+  const day = dayStart(dayOf(earliest));
+  const next = day + (laterDue - dayStart(dayOf(laterDue)));
+  return next < earliest ? next + DAY_MS : next;
+}

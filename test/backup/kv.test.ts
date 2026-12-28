@@ -440,6 +440,34 @@ describe('backupKV', () => {
     warn.mockRestore();
   });
 
+  // v1.62.0: the search for such a number needs memory for each part of a value
+  it('goes by the line limit first, and searches no value over it', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const values = vi.spyOn(Object, 'values');
+    await env.ROUTES.put('links.example.com:/huge', `[1e999${',0'.repeat(600_000)}]`);
+    const result = await backupKV(env.ROUTES, env.BACKUP_BUCKET, '20260115');
+    expect(result).toMatchObject({ skippedOverLineLimit: 1, skippedLargeNumber: 0 });
+    expect(values.mock.calls.filter(([value]) => (value as unknown[]).length > 1000)).toEqual([]);
+    values.mockRestore();
+    warn.mockRestore();
+  });
+
+  it('counts a key that is not JSON once when the listing returns it twice', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const key = 'links.example.com:/broken';
+    const kv = {
+      list: async ({ prefix }: KVNamespaceListOptions) => ({
+        keys: prefix === 'links.example.com:' ? [{ name: key }, { name: key }] : [],
+        list_complete: true,
+      }),
+      get: async (keys: string[]) => new Map(keys.map(name => [name, 'x'])),
+    } as unknown as KVNamespace;
+    const result = await backupKV(kv, env.BACKUP_BUCKET, '20260115');
+    expect(result.skippedNotJson).toBe(1);
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
   // v1.62.0: it can be read, but writing it again runs out of stack. With a name that is a
   // number, V8 goes through the value by calls to itself
   it('leaves out and counts a record nested too deep to be written', async () => {

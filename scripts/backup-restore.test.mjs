@@ -199,7 +199,7 @@ test('no valid manifest is needed when the count of the archive is given', async
     missing: file => rm(file),
     damaged: file => writeFile(file, `{"password":"${PLANTED}"`),
     folder: file => rm(file).then(() => mkdir(file)),
-    large: async file => writeFile(file, (await readFile(file, 'utf8')).padEnd(64 * 1024 + 1)),
+    large: async file => writeFile(file, (await readFile(file, 'utf8')).padEnd(256 * 1024 + 1)),
     pipe: file => rm(file).then(() => assert.equal(spawnSync('mkfifo', [file]).status, 0)),
   };
   for (const [what, change] of Object.entries(spoil)) {
