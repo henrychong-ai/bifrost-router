@@ -680,7 +680,7 @@ curl -X POST 'https://bifrost.yourdomain.com/api/routes?domain=yourdomain.com' \
 ```
 
 The Worker sends a proxied site none of the visitor's cookies, sign-in or address
-headers, and drops the cookies its server sends, so a site that needs a sign-in does not work behind a
+headers, only the site and never the page the visitor came from (`Referer`), and drops the cookies its server sends, so a site that needs a sign-in does not work behind a
 proxy route. Its scripts do run on your host: proxy only sites you trust.
 
 ### Migrate a Route

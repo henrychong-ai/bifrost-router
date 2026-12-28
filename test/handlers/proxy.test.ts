@@ -956,6 +956,27 @@ describe('handleProxy keeps the visitor and the target apart', () => {
   });
 
   it.each([
+    ['https://links.example.com/private/page?token=1#part', 'https://links.example.com/'],
+    ['https://user:secret@other.example.org:8443/a', 'https://other.example.org:8443/'],
+    ['http://other.example.org', 'http://other.example.org/'],
+    // An app, a relative address, and no address at all
+    ['android-app://com.example.reader/', undefined],
+    ['/private/page', undefined],
+    ['about:client', undefined],
+  ])('tells the target the site the visitor came from, never the page: %s', async (from, told) => {
+    const { sent } = await proxyThrough(
+      [redirectTo('/same'), redirectTo('https://cdn.example.net/file'), ok()],
+      new Request('https://links.example.com/svc', { headers: { Referer: from } }),
+    );
+    // Another origin gets nothing of it, as before
+    expect(sent.map(({ headers }) => headers.get('referer') ?? undefined)).toEqual([
+      told,
+      told,
+      undefined,
+    ]);
+  });
+
+  it.each([
     ['/app', '/app', { 'Service-Worker': 'script' }],
     ['/app', '/app', { 'service-worker': ' Script ' }],
     ['/*', '/any/worker.js', { 'Service-Worker': 'script' }],

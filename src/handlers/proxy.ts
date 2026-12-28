@@ -285,7 +285,8 @@ export function proxyDestination(route: KVRouteConfig, requestUrl: URL): URL | n
  * - Graceful error handling for network failures
  *
  * Visitor and target are kept apart: Bifrost sends none of the visitor's cookies,
- * sign-in or address headers (filterProxyHeaders), passes on none of the answer's
+ * sign-in or address headers and only the site of its `Referer`
+ * (filterProxyHeaders), passes on none of the answer's
  * headers known to act on the whole host (HOST_WIDE_ANSWER_HEADERS), refuses the
  * script of a service worker (isServiceWorkerScript) and allows it no scope in use
  * (NO_SERVICE_WORKER_SCOPE). What Cloudflare's network adds to the request is not
@@ -559,8 +560,22 @@ const VISITOR_HEADERS: ReadonlySet<string> = new Set([
 const VISITOR_HEADER_PREFIXES = ['cf-', 'x-forwarded-'] as const;
 
 /**
+ * The site a visitor came from, without the page: what `Referer` says to the target. The
+ * whole address names a page of the route's own host, or of another site behind it, with
+ * its query, and is not the target's to know. The site alone is what a browser sends to
+ * another site by default, so a target that looks at it to allow a host goes on working,
+ * which it would not without the header. Undefined for an address that is no web page.
+ */
+function refererSite(value: string): string | undefined {
+  if (!URL.canParse(value)) return undefined;
+  const { protocol, origin } = new URL(value);
+  return protocol === 'https:' || protocol === 'http:' ? `${origin}/` : undefined;
+}
+
+/**
  * The visitor's headers as Bifrost sends them to the target, on every hop: without the
- * visitor's credentials and address, and without this deployment's own headers
+ * visitor's credentials and address, without the page the visitor came from
+ * ({@link refererSite}), and without this deployment's own headers
  * (src/utils/internal-headers.ts).
  */
 function filterProxyHeaders(headers: Headers, adminKey: string | undefined): Headers {
@@ -572,6 +587,12 @@ function filterProxyHeaders(headers: Headers, adminKey: string | undefined): Hea
     ) {
       filtered.delete(name);
     }
+  }
+  const referer = filtered.get('referer');
+  if (referer !== null) {
+    const site = refererSite(referer);
+    if (site) filtered.set('referer', site);
+    else filtered.delete('referer');
   }
   return filtered;
 }

@@ -37,9 +37,9 @@ export function RouteTypesSection() {
             leaves your domain. Supports a Host-header override (needed for CDN-hosted sites like
             Webflow) and custom <FactChip>Cache-Control</FactChip>. Requests time out after 30s and
             private/internal targets are blocked. Bifrost sends the target none of the visitor's
-            cookies or sign-in, and cookies its server sends are dropped, so a site that needs a
-            sign-in does not work here. Its scripts do run on your Bifrost address: proxy only sites
-            you trust.
+            cookies or sign-in, and only the site, not the page, the visitor came from. Cookies its
+            server sends are dropped, so a site that needs a sign-in does not work here. Its scripts
+            do run on your Bifrost address: proxy only sites you trust.
           </p>
         </div>
         <div className="rounded-lg bg-muted/50 p-3">

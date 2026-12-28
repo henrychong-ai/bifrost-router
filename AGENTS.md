@@ -600,7 +600,11 @@ checked one by one and send no visitor headers.
   any hop: no `Cookie`, `Authorization`,
   `Proxy-Authorization`, `Forwarded`, `True-Client-IP`, `X-Real-IP` and the like,
   and nothing named `CF-…` or `X-Forwarded-…` (`filterProxyHeaders`): they were
-  for the route's own host.
+  for the route's own host. Of `Referer` it sends the site only
+  (`https://links.example.com/`), never the page with its path and query, and nothing
+  when that is no web address (`refererSite`). It is cut, not dropped: some targets
+  allow requests by that host, and the site is all a browser tells another site by
+  default.
 - **It passes on none of the answer's headers known to act on the whole host or its
   parent domain**
   (`HOST_WIDE_ANSWER_HEADERS`): `Set-Cookie`, `Clear-Site-Data`, `NEL`,
