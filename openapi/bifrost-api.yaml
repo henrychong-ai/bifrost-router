@@ -706,8 +706,9 @@ paths:
       summary: Check the key of the automatic cache purges
       description: >-
         Asks Cloudflare, in each zone of `CLOUDFLARE_ZONE_IDS`, to clear one
-        address that nothing serves. Clears no file and no link, and never shows
-        the key.
+        address that no file or link belongs to
+        (`/.well-known/bifrost-purge-check`); where a route `/*` answers it, that
+        one address is fetched again. Never shows the key.
       tags: [Storage]
       responses:
         '200':

@@ -244,11 +244,21 @@ export interface PurgeKeyCheck {
   zones?: string[];
 }
 
-/** An address that nothing serves, so clearing it changes nothing. */
+/**
+ * The address the check clears: no file or link belongs there. On a domain with a route
+ * `/*` that route can answer it, and then its next request is fetched again.
+ */
 const PURGE_CHECK_PATH = '/.well-known/bifrost-purge-check';
 const PURGE_CHECK_TIMEOUT_MS = 10_000;
 
-/** One zone's answer. An outage and a rate limit say nothing about the key. */
+/** Statuses that say nothing about the key: a timeout and a rate limit. */
+const NOT_ABOUT_THE_KEY: ReadonlySet<number> = new Set([408, 429]);
+
+/**
+ * One zone's answer. A refusal is one in Cloudflare's own shape, `success: false` with a
+ * coded error. Anything else that is no success, such as an outage or a page of a gateway,
+ * says nothing about the key.
+ */
 async function checkPurgeKeyForZone(
   cfApiToken: string,
   domain: string,
@@ -264,16 +274,18 @@ async function checkPurgeKeyForZone(
         signal: AbortSignal.timeout(PURGE_CHECK_TIMEOUT_MS),
       },
     );
-    if (!response.ok) {
+    if (response.status >= 500 || NOT_ABOUT_THE_KEY.has(response.status)) {
       await response.body?.cancel().catch(() => undefined);
-      const { status } = response;
-      return status >= 400 && status < 500 && status !== 408 && status !== 429
-        ? 'refused'
-        : 'unknown';
+      return 'unknown';
     }
     const read = await readResponseJson(response, guard(isRecord));
     if (read.status !== 'ok') return 'unknown';
-    return read.value['success'] === true ? 'ok' : 'refused';
+    const { success, errors } = read.value;
+    if (success === true) return response.ok ? 'ok' : 'unknown';
+    const isCoded =
+      Array.isArray(errors) &&
+      errors.some(error => isRecord(error) && Number.isSafeInteger(error['code']));
+    return success === false && isCoded ? 'refused' : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -283,7 +295,7 @@ async function checkPurgeKeyForZone(
  * Whether the automatic purges can work. They run after the answer to a write, so a key
  * that Cloudflare refuses shows only in the log and in the audit rows, while visitors go
  * on getting old files. Each zone is asked, because a key can lack a single one, to clear
- * one address that nothing serves.
+ * one address of its own ({@link PURGE_CHECK_PATH}).
  */
 export async function checkPurgeKey(
   env: Pick<Bindings, 'CLOUDFLARE_API_TOKEN' | 'ENVIRONMENT'>,

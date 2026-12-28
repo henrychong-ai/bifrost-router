@@ -93,8 +93,9 @@ export function useObjectMeta(bucket: string, key: string, options: ObjectMetaRe
 
 /**
  * Whether the automatic cache purges can work. Under a key of its own, so that a storage
- * write does not ask Cloudflare again. An older Worker, and one that does not answer, says
- * nothing: only a certain refusal warns.
+ * write does not ask Cloudflare again. An answer is kept for five minutes; a request that
+ * failed is sent again when the page is next opened. An older Worker, and one that does
+ * not answer, says nothing: only a certain refusal warns.
  */
 export function usePurgeCheck() {
   return useQuery({

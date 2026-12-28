@@ -763,7 +763,7 @@ than sent). The admin API allows no CORS origin.
 | `GET` | `/api/analytics/views` | View records (paginated) |
 | `GET` | `/api/analytics/clicks/:slug` | Stats for specific link (the slug without its leading `/`, as path segments; the root slug is `/api/analytics/clicks/`) |
 | `GET` | `/api/storage/buckets` | List all R2 buckets |
-| `GET` | `/api/storage/purge-check` | Whether Cloudflare takes the key of the cache purges, asked with an address that nothing serves |
+| `GET` | `/api/storage/purge-check` | Whether Cloudflare takes the key of the cache purges, asked with an address that no file or link belongs to |
 | `GET` | `/api/storage/pictures-left` | Pictures of files that could not be removed |
 | `GET` | `/api/storage/:bucket/objects` | List objects (`?prefix=`, `?cursor=`, `?limit=`, `?delimiter=`; `?offset=` selects offset mode, which adds `meta` and `capped`: a folder of more than 1,000 direct entries answers `capped: true` and `meta.totalIsExact: false`, its `meta.total` a floor) |
 | `GET` | `/api/storage/:bucket/meta/:key` | Get object metadata |
