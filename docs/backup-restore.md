@@ -182,10 +182,15 @@ delete an archive because its manifest is missing or wrong:** it can be used wit
 | `Daily backup for … is incomplete` | That run was cut short. If its archive is there, the drill can check it with `--route-count` |
 | `Daily backup for … is unusable` | One of the first three cases, for an earlier day |
 | `The latest backup holds … records, and that of … …` | It holds less than half of an earlier one. Look whether links were lost, before the older backups are removed |
-| `There is an unexpected folder for …, a day to come` | Somebody put it there. A file in it with the name of a backup file would block the backup of that night: remove that file. Under a bucket lock: lift the lock, delete only that file, and set the lock again. Then change the key it was written with |
+| `There is an unexpected folder for …, a day to come` | A file in it with the name of a backup file would block the backup of that night. Remove that file only when its day is later than tomorrow (UTC), or it was not stored at the time your backup runs: else it can be the backup itself. Under a bucket lock: lift the lock, delete only that file, and set the lock again. Then change the key it was written with |
 
 An earlier day stays in the list until seven later backups are stored. That is no new fault
 each time.
+
+**After you moved the hour of the backup** to an earlier one, look once whether the first night
+at the new hour was stored. No backup is due on the day of the move if the new hour had passed,
+so a first night that never ran can go unreported. And when an older Bifrost ran in between,
+one day can be named as missing although no backup was due.
 
 **What this cannot notice.** Since v1.62.0 a run writes the number of records it left out for
 a large number (`skippedLargeNumber`) into both files. If one of the two names it, both must

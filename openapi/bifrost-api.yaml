@@ -485,9 +485,12 @@ paths:
     get:
       summary: Check backup system health
       description: >-
-        Answers 200 whatever R2 or the stored archive does; an R2 failure or a
-        bad archive is a critical issue in the body. 503 when the BACKUP_BUCKET
-        binding is missing.
+        Answers 200 whatever R2 or the stored archive does, with what is wrong
+        in the body. Critical: a bad archive, two files that do not go
+        together, a listing of the backups that fails, and a latest manifest
+        that cannot be read, because nothing can be checked then. A warning:
+        an archive, or a file of an earlier backup, that R2 fails to hand
+        over. 503 when the BACKUP_BUCKET binding is missing.
       responses:
         '200':
           description: Health status (check `status` field for healthy/warning/critical)

@@ -588,7 +588,7 @@ A channel that is not an id, or a token that is not a bot token, logs one line a
 
 ### Backups: how long they are kept, and whether one can be used
 
-**Backups are kept until you delete them,** with links and QR codes that you have deleted since, and the Wi-Fi passwords in them. To limit that, set a lifecycle rule on the bucket, for example 90 days:
+**Backups are kept until you delete them,** with links and QR codes that you have deleted since, and the Wi-Fi passwords in them. To limit that, set a lifecycle rule on the bucket, for example 90 days. ⚠️ Cloudflare then also deletes the backups you have now that are older than that, for good:
 
 ```bash
 wrangler r2 bucket lifecycle add bifrost-backups expire-backups daily/ --expire-days 90
