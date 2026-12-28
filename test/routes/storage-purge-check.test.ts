@@ -97,12 +97,13 @@ describe('the check of the purge key', () => {
   });
 
   it.each<[string, () => Response]>([
-    ['401', () => refusal(401)],
-    ['403', () => refusal(403)],
-    ['400', () => refusal(400, 6003)],
-    ['a wrong zone id', () => refusal(404, 7003)],
-    ['success: false in a 200', () => refusal(200)],
-  ])('names the one zone that refuses with %s, and logs it', async (_what, answer) => {
+    ['a key without the permission', () => refusal(403)],
+    ['the same in a 200', () => refusal(200)],
+    ['a key it does not know', () => refusal(403, 9109)],
+    ['a key that is cut off', () => refusal(400, 6003)],
+    ['no key it can read', () => refusal(400, 9106)],
+    ['a zone id that is none', () => refusal(404, 7003)],
+  ])('names the one zone that refuses %s, and logs it', async (_what, answer) => {
     answers(answer);
     expect((await check()).data).toEqual({ status: 'refused', zones: ['example.net'] });
     expect(logged.map(line => JSON.parse(line) as unknown)).toEqual([
@@ -112,6 +113,8 @@ describe('the check of the purge key', () => {
 
   it.each<[string, () => Response | Promise<Response>]>([
     ['a rate limit', () => refusal(429, 971)],
+    ['a rate limit in a 200', () => refusal(200, 971)],
+    ['a code that nobody here knows', () => refusal(400, 1234)],
     ['a timeout', () => refusal(408)],
     ['an outage', () => refusal(503)],
     ['no answer', () => Promise.reject(new TypeError('network'))],
@@ -139,6 +142,10 @@ describe('the check of the purge key', () => {
     setZones({});
     expect((await check(none)).data).toEqual({ status: 'off' });
     expect((await check()).data).toEqual({ status: 'off' });
+    // An empty id is none: no purge is sent for it either
+    setZones({ 'example.com': '' });
+    expect((await check()).data).toEqual({ status: 'off' });
+    expect((await check(none)).data).toEqual({ status: 'off' });
     expect(cloudflare).not.toHaveBeenCalled();
   });
 

@@ -14,10 +14,10 @@ const answer = vi.fn<typeof fetch>();
 let root: Root;
 let container: HTMLDivElement;
 
-async function shown(): Promise<string | null> {
+async function shown(client = new QueryClient()): Promise<string | null> {
   await act(async () =>
     root.render(
-      <QueryClientProvider client={new QueryClient()}>
+      <QueryClientProvider client={client}>
         <PurgeKeyWarning />
       </QueryClientProvider>,
     ),
@@ -28,6 +28,11 @@ async function shown(): Promise<string | null> {
   });
   await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
   return container.textContent || null;
+}
+/** Asks again, and waits until the page has the outcome. */
+async function refetch(client: QueryClient) {
+  await act(async () => client.refetchQueries());
+  await act(async () => new Promise(resolve => setTimeout(resolve, 0)));
 }
 const says = (data: object) =>
   answer.mockImplementation(async () => Response.json({ success: true, data }));
@@ -61,6 +66,20 @@ describe('the warning about the purge key', () => {
   it('says that there is no key', async () => {
     says({ status: 'missing' });
     expect(await shown()).toContain("The Worker has no key to clear Cloudflare's cache.");
+  });
+
+  it('goes when the next request fails: what it said may no longer hold', async () => {
+    const client = new QueryClient();
+    says({ status: 'refused', zones: ['example.com'] });
+    expect(await shown(client)).toContain('for example.com');
+    answer.mockImplementation(async () => Response.json({ success: false }, { status: 503 }));
+    await refetch(client);
+    expect(answer).toHaveBeenCalledTimes(2);
+    expect(container.textContent).toBe('');
+    // And comes back with the next certain answer
+    says({ status: 'missing' });
+    await refetch(client);
+    expect(container.textContent).toContain('has no key');
   });
 
   it.each(['ok', 'off', 'unknown'])('says nothing for %s', async status => {

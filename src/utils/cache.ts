@@ -255,9 +255,28 @@ const PURGE_CHECK_TIMEOUT_MS = 10_000;
 const NOT_ABOUT_THE_KEY: ReadonlySet<number> = new Set([408, 429]);
 
 /**
- * One zone's answer. A refusal is one in Cloudflare's own shape, `success: false` with a
- * coded error. Anything else that is no success, such as an outage or a page of a gateway,
- * says nothing about the key.
+ * Cloudflare's codes that mean the key or the zone id. Cloudflare has no one list of them:
+ * each has its source here. A code that is not here is no refusal, so a new one can only
+ * leave the notice out, never show it wrongly.
+ */
+const REFUSAL_CODES: ReadonlySet<number> = new Set([
+  // "Authentication error": the token lacks the permission, or the zone is not among its
+  // zones (developers.cloudflare.com/d1/observability/debug-d1, "Error 10000")
+  10_000,
+  // No credentials that can be read (Wrangler's own AUTHENTICATION_ERROR_CODES)
+  9106,
+  // "Invalid access token", and "Invalid request headers" for one that is cut off (the
+  // hints of certbot's Cloudflare plugin, certbot_dns_cloudflare)
+  9109, 6003,
+  // "No route for the URI": the zone id is none (Cloudflare's API reference, the errors of
+  // /zones/{zone_id}/purge_cache)
+  7003,
+]);
+
+/**
+ * One zone's answer. A refusal is one in Cloudflare's own shape, `success: false` with one
+ * of {@link REFUSAL_CODES}. Anything else that is no success, such as an outage or a page
+ * of a gateway, says nothing about the key.
  */
 async function checkPurgeKeyForZone(
   cfApiToken: string,
@@ -282,10 +301,13 @@ async function checkPurgeKeyForZone(
     if (read.status !== 'ok') return 'unknown';
     const { success, errors } = read.value;
     if (success === true) return response.ok ? 'ok' : 'unknown';
-    const isCoded =
+    const isAboutTheKey =
       Array.isArray(errors) &&
-      errors.some(error => isRecord(error) && Number.isSafeInteger(error['code']));
-    return success === false && isCoded ? 'refused' : 'unknown';
+      errors.some(
+        error =>
+          isRecord(error) && typeof error['code'] === 'number' && REFUSAL_CODES.has(error['code']),
+      );
+    return success === false && isAboutTheKey ? 'refused' : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -300,8 +322,12 @@ async function checkPurgeKeyForZone(
 export async function checkPurgeKey(
   env: Pick<Bindings, 'CLOUDFLARE_API_TOKEN' | 'ENVIRONMENT'>,
 ): Promise<PurgeKeyCheck> {
-  // Without a zone id no purge is ever sent, whatever the key
-  const zones = new Map(Object.entries(CLOUDFLARE_ZONE_IDS).map(([domain, id]) => [id, domain]));
+  // Without a zone id no purge is ever sent, whatever the key; an empty one is none
+  const zones = new Map(
+    Object.entries(CLOUDFLARE_ZONE_IDS)
+      .filter(([, id]) => id)
+      .map(([domain, id]) => [id, domain]),
+  );
   const token = env.CLOUDFLARE_API_TOKEN;
   if (zones.size === 0) return { status: 'off' };
   if (!token) return { status: env.ENVIRONMENT === 'development' ? 'off' : 'missing' };

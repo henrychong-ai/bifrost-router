@@ -3,10 +3,12 @@ import { usePurgeCheck } from '@/hooks/use-storage';
 /**
  * Says when no automatic cache purge can work. They run after the answer to a write, so
  * nothing else on the page would show it. Only a certain refusal is said, never an outage
- * of Cloudflare.
+ * of Cloudflare, and only while the last request was answered: an older answer may no
+ * longer hold.
  */
 export function PurgeKeyWarning() {
-  const { data } = usePurgeCheck();
+  const { data, isError } = usePurgeCheck();
+  if (isError) return null;
   if (data?.status !== 'refused' && data?.status !== 'missing') return null;
   const zones = data.zones?.join(', ');
   return (
