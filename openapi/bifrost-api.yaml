@@ -1691,7 +1691,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
+              $ref: '#/components/schemas/CreateQrInput'
       responses:
         '413':
           description: >-
@@ -1775,9 +1775,7 @@ paths:
         content:
           application/json:
             schema:
-              type: object
-              description: The fields to change, at least one besides `type`
-              minProperties: 1
+              $ref: '#/components/schemas/UpdateQrInput'
       responses:
         '413':
           description: >-
@@ -2979,6 +2977,174 @@ components:
                     False when the folder holds more than 1,000 direct entries:
                     `total` is then a floor and `hasMore` covers only the first
                     1,000.
+
+    # The bodies of a QR code: the fields and their kinds. Lengths, colours and which
+    # payload goes with which type are left to the Worker, which answers with the reason:
+    # a logo is long, and a limit here would be checked at the edge first.
+    # test/openapi-qr.test.ts compares them with what the Worker takes
+    CreateQrInput:
+      type: object
+      required: [type, payload]
+      properties:
+        type:
+          type: string
+          enum: [url, text, vcard, wifi]
+        id:
+          type: string
+          description: A slug of 3 to 32 characters (a-z, 0-9, hyphen); made up when left out
+        description:
+          type: string
+          description: Up to 100 characters
+        tags:
+          type: array
+          description: Up to 10 tags of up to 30 characters
+          items:
+            type: string
+        payload:
+          $ref: '#/components/schemas/QrPayload'
+        design:
+          $ref: '#/components/schemas/QrDesign'
+        linkedRoute:
+          type: object
+          description: A route on the same domain that the code leads to; url codes only
+          required: [domain, path]
+          properties:
+            domain:
+              type: string
+            path:
+              type: string
+
+    UpdateQrInput:
+      type: object
+      description: The fields to change, at least one besides `type`
+      minProperties: 1
+      properties:
+        type:
+          type: string
+          enum: [url, text, vcard, wifi]
+          description: Only the type the code has; another one is refused
+        description:
+          type: string
+          description: Up to 100 characters
+        tags:
+          type: array
+          description: The whole new list
+          items:
+            type: string
+        payload:
+          $ref: '#/components/schemas/QrPayload'
+        design:
+          $ref: '#/components/schemas/QrDesign'
+        linkedRoute:
+          type: object
+          nullable: true
+          description: A route on the same domain; url codes only. `null` takes the link away
+          required: [domain, path]
+          properties:
+            domain:
+              type: string
+            path:
+              type: string
+
+    QrPayload:
+      type: object
+      description: >-
+        What the code holds, as a whole. A url code takes `url`; a text code
+        `text`; a wifi code `ssid`, `auth`, `password`, `hidden` and, with auth
+        WPA2-EAP, `eapMethod`, `phase2`, `identity` and `anonymousIdentity`; a
+        vcard code the names, `org`, `title`, `phones`, `email`, `url` (the
+        website) and `address`, and the older `name` and `phone`. A field of
+        another type of code is refused.
+      properties:
+        url:
+          type: string
+        text:
+          type: string
+        ssid:
+          type: string
+        auth:
+          type: string
+          enum: [WPA, WEP, nopass, WPA2-EAP]
+        password:
+          type: string
+        hidden:
+          type: boolean
+        eapMethod:
+          type: string
+          enum: [PEAP, TTLS, TLS, PWD]
+        phase2:
+          type: string
+          enum: [MSCHAPV2, GTC, PAP]
+        identity:
+          type: string
+        anonymousIdentity:
+          type: string
+        firstName:
+          type: string
+        surname:
+          type: string
+        displayName:
+          type: string
+        name:
+          type: string
+        org:
+          type: string
+        title:
+          type: string
+        phones:
+          type: array
+          items:
+            type: object
+            required: [number, type]
+            properties:
+              number:
+                type: string
+              type:
+                type: string
+                enum: [work, main, cell, fax]
+        phone:
+          type: string
+        email:
+          type: string
+        address:
+          type: object
+          properties:
+            street:
+              type: string
+            city:
+              type: string
+            region:
+              type: string
+            postcode:
+              type: string
+            country:
+              type: string
+
+    QrDesign:
+      type: object
+      description: The whole design; a field left out takes its default
+      properties:
+        fg:
+          type: string
+          description: Colour as `#rrggbb`
+        bg:
+          type: string
+          description: Colour as `#rrggbb`
+        size:
+          type: integer
+          description: 128 to 2048 pixels
+        margin:
+          type: integer
+          description: 0 to 16 modules
+        errorCorrection:
+          type: string
+          enum: [L, M, Q, H]
+        logoDataUri:
+          type: string
+          description: A PNG, JPEG or SVG as a base64 data address, up to 100 KB decoded
+        logoAspectRatio:
+          type: number
+          description: Width by height of the logo, 0.2 to 12
 
     TriageFeedbackInput:
       type: object

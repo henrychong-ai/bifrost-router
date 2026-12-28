@@ -1839,7 +1839,18 @@ configure Cloudflare API Shield.
 ones of the same name after, so an upload that fails changes nothing. Its log holds
 the request, the HTTP status and Cloudflare's numeric codes, never a text or an id
 from an answer. `API_SHIELD_OLD_SCHEMA_LEFT` names an earlier schema that could not be
-deleted; the next run deletes it.
+deleted; the next run deletes it. API Shield checks only operations that are saved in
+the zone, and an upload through the API saves none: add those of the schema there too.
+
+**A long body is refused at the edge, whatever the schema says about it.** In block mode
+API Shield refuses a body over the limit of the plan (1 KiB on Free, 8 KiB on Pro and
+Business, 128 KiB on Enterprise by default) of every operation that has a body schema.
+A QR code with a logo is up to 135 KB, and files, feedback reports and seeds are long
+too: give those operations another action than block, or leave them out of the zone's
+saved operations. The schema itself states no length for a QR code's fields, only their
+names and kinds (`CreateQrInput`, `UpdateQrInput`), so that the Worker answers with the
+reason. `test/openapi-qr.test.ts` compares them with what the Worker takes: a new field
+goes into both.
 
 ## Who read a backup
 
