@@ -602,7 +602,7 @@ wrangler r2 bucket lock add bifrost-backups keep-backups daily/ --retention-days
 
 The lock must not be longer than the rule, else the rule removes nothing until the lock ends. ⚠️ It also keeps deleted links and the Wi-Fi passwords of deleted QR codes that long. To lift it: `wrangler r2 bucket lock remove bifrost-backups --name keep-backups`.
 
-The nightly backup holds the routes and QR codes, but for a record that is not JSON, is longer than 1 MiB or has a number too large to keep; the backup health says when it left one out. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
+The nightly backup holds the routes and QR codes, but for a record that is not JSON, is longer than 1 MiB or has a number too large to keep; the backup health says when it left one out. That check reads at most two older backups each time it is asked, so after an upgrade it takes a few calls until it has read the last eight. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
 
 ### Optional: Backup failure alerts
 

@@ -49,12 +49,14 @@ you to notice a mistake: a link that somebody deleted by accident is only in the
 from before. Less than ten is too little, because the backup health reads the last eight
 backups.
 
-**The backup health stays right.** It looks at the newest backup and at the seven before it.
-A day that the rule removed lies further back and is not reported. If no backup runs for
-longer than the rule keeps them, none is left: the health is critical, as it was from 26
+**The backup health stays right.** It looks at the newest backup and at the seven stored
+before it, however old they are. A day that the rule removed is not among them, if the rule
+keeps ten days or more. If no backup runs for longer than the rule keeps them, none is left: the health is critical, as it was from 26
 hours after the last one on. Once a new backup has run, it is the only one, and the days
 without one are no longer named. ⚠️ Nothing here checks that the rule is there, or that it
-works: look at the oldest folder in the bucket now and then.
+works, **and nothing notices when older backups were deleted,** by hand or by a rule with too
+few days: with only the newest one left the health has no complaint. Look at the oldest
+folder in the bucket now and then.
 
 ### Optional: a lock, so that nobody changes a backup
 
@@ -119,11 +121,12 @@ folder. It prints one line, for example:
 
 - `records` is counted in the archive. `skipped` is what the manifest says: the records that
   the backup had to leave out that night.
-- `sha256Matches` is `true` when the manifest names the checksum of this archive: then both
-  files are of one run. It is `null` when the manifest names none, as those from before
-  v1.62.0. **An equal count alone does not prove that both files are of one run:** the
-  archive keeps the id of its run beside it in Cloudflare only (`runId` in its custom
-  metadata), and the manifest has it as `kv.runId`. Compare the two if it matters.
+- `sha256Matches` is `true` when the manifest names the checksum of this archive: then the
+  archive has exactly the bytes that the manifest describes. It is `null` when the manifest
+  names none, as those from before v1.62.0. **Neither that nor an equal count proves that
+  both files are of one run:** the archive keeps the id of its run beside it in Cloudflare
+  only (`runId` in its custom metadata), and the manifest has it as `kv.runId`. Compare the
+  two if it matters.
 - **`The two files do not belong together`** (exit code 2): one of them was not stored by the
   same run, and nothing was unpacked. The archive can still be good. Compare the times at
   which both were stored, and the checksum R2 names for the archive with that of your copy.
@@ -175,13 +178,14 @@ delete an archive because its manifest is missing or wrong:** it can be used wit
 | `The manifest already stored for this night does not go with its archive: nothing was replaced`, or in the health `The two files of the backup do not belong together, …` | The two files were stored by different runs. A Bifrost before v1.62.0 can have left them so. Check the archive with the drill and `--route-count` |
 | `The archive already stored for this night does not verify: nothing was replaced` | The line before it in the log says why: it is damaged. Without such a line it names no count, or another night, or less than a run writes: check it with the drill and `--route-count`. Else use the day before |
 | `The archive of this night was stored before it was due: nothing was replaced` | Somebody else, or a run by hand on an older Bifrost, stored it. Rely on the day before |
-| `The backup of this night is not due yet: nothing was stored` | Start the run after 20:00 UTC |
+| `The backup of this night is not due yet: nothing was stored` | Start the run after the time the backup is due (20:00 UTC, or your own hour), or at most 5 minutes before |
 | `Daily backup for … is incomplete` | That run was cut short. If its archive is there, the drill can check it with `--route-count` |
 | `Daily backup for … is unusable` | One of the first three cases, for an earlier day |
 | `The latest backup holds … records, and that of … …` | It holds less than half of an earlier one. Look whether links were lost, before the older backups are removed |
-| `There is an unexpected folder for …, a day to come` | Somebody put it there. A file in it with the name of a backup file would block the backup of that night: remove it |
+| `There is an unexpected folder for …, a day to come` | Somebody put it there. A file in it with the name of a backup file would block the backup of that night: remove that file. Under a bucket lock: lift the lock, delete only that file, and set the lock again. Then change the key it was written with |
 
-An earlier day stays in the list for a week. That is no new fault each time.
+An earlier day stays in the list until seven later backups are stored. That is no new fault
+each time.
 
 **What this cannot notice.** Since v1.62.0 a run writes the number of records it left out for
 a large number (`skippedLargeNumber`) into both files. If one of the two names it, both must
@@ -190,7 +194,8 @@ it, the two files count as those of an older version, and only what both name is
 files that leave the number out, stored by an older Bifrost or by somebody who can write to
 the bucket, are held to the milder rule, whatever their date. And nobody who can write to the
 bucket is kept from storing two files that fit each other. The lock does not change that: it
-protects what is there.
+protects what is there. An archive of an older Bifrost does not say when it was due, so it is
+called early only when it is from before its day, and never late.
 
 ## When you need something from a backup
 
