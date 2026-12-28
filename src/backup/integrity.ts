@@ -28,6 +28,7 @@
 
 import { Inflate, Z_SYNC_FLUSH } from 'pako';
 import { z } from 'zod';
+import { isRecord } from '../utils/boundary';
 import {
   BACKUP_BUCKET_NOT_CONFIGURED,
   BACKUP_LISTING_CURSOR_INVALID,
@@ -347,7 +348,7 @@ export function hasOnlyFiniteNumbers(value: unknown): boolean {
   while (open.length > 0) {
     const next = open.pop();
     if (typeof next === 'number' && !Number.isFinite(next)) return false;
-    if (typeof next === 'object' && next !== null) {
+    if (Array.isArray(next) || isRecord(next)) {
       for (const field of Object.values(next)) open.push(field);
     }
   }
