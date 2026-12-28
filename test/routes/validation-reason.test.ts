@@ -7,6 +7,7 @@ import {
   MAX_WILDCARD_DEPTH,
   ROUTE_PATH_TOO_DEEP_MESSAGE,
   readErrorEnvelope,
+  SUPPORTED_DOMAINS,
 } from '@bifrost/shared';
 import { Hono } from 'hono';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -14,7 +15,8 @@ import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv } from '../../src/types';
 import { clearAllRoutes, seedRoute } from '../helpers';
 
-const DOMAIN = 'links.example.com';
+/** A domain of this copy, whatever a fork calls its own. */
+const [DOMAIN] = SUPPORTED_DOMAINS;
 const DEEP = `${'/a'.repeat(MAX_WILDCARD_DEPTH + 1)}/*`;
 const TARGET = 'https://example.com/';
 const STAMP = 'expectedUpdatedAt must be the route updatedAt (a non-negative integer)';

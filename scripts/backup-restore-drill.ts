@@ -28,6 +28,7 @@ import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+import { isCalendarDay } from '../src/backup/days';
 import {
   BackupIntegrityError,
   MAX_BACKUP_BYTES,
@@ -115,6 +116,7 @@ export async function runRestoreDrill(
   // It has to name its own day's archive, as in the bucket
   const date = isRecord(stored) && typeof stored['date'] === 'string' ? stored['date'] : '';
   const { kv } = parseBackupManifest(stored, date);
+  if (!isCalendarDay(date)) throw new Error('The manifest names no day');
   const bytes = await readArchive(join(directory, 'kv-routes.ndjson.gz'));
   const object = {
     size: bytes.byteLength,

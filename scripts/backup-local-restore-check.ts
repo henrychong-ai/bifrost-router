@@ -36,7 +36,7 @@ import { isRecord } from '../src/utils/boundary';
 import { RECORDS_FILE } from './backup-restore-drill';
 import { startedDirectly } from './started-directly.mjs';
 
-const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const ROOT = fileURLToPath(new URL('..', import.meta.url).href);
 /** The host of the admin API in the local run; the backup need not know it. */
 const ADMIN_HOST = 'bifrost.example.com';
 
@@ -72,7 +72,11 @@ export function parseCheckArgs(args: readonly string[], env: NodeJS.ProcessEnv):
 /** The records that the drill unpacked, by key. */
 export function parseRecords(text: string): Map<string, unknown> {
   const records = new Map<string, unknown>();
-  for (const line of text.split('\n').filter(part => part.trim())) {
+  // A byte order mark at the start is no part of the first record, as in the archive's check
+  for (const line of text
+    .replace(/^\uFEFF/, '')
+    .split('\n')
+    .filter(part => part.trim())) {
     let record: unknown;
     try {
       record = JSON.parse(line);
@@ -98,7 +102,8 @@ interface Redirect {
 /**
  * A redirect that a visit to its own address must reach: enabled, no wildcard, with a
  * target that the Worker opens, not at a path that the Worker answers or refuses itself
- * (`/health`), and not under a key that is never looked up (`/Upper`).
+ * (`/health`), and not under a key that is never looked up (`/Upper`, or a domain with
+ * capital letters: a request has it in lower case).
  */
 export function findRedirect(records: Records): Redirect | undefined {
   for (const [key, route] of records) {
@@ -107,8 +112,14 @@ export function findRedirect(records: Records): Redirect | undefined {
     const [domain, path] = parseRouteKey(key);
     const url = `https://${domain}${path}`;
     if (path.includes('*') || !URL.canParse(url)) continue;
-    const { pathname, search } = new URL(url);
-    if (search || normalizePath(pathname) !== path || isSensitivePath(pathname)) continue;
+    const { hostname, pathname, search } = new URL(url);
+    if (
+      hostname !== domain ||
+      search ||
+      normalizePath(pathname) !== path ||
+      isSensitivePath(pathname)
+    )
+      continue;
     if (/^\/(?:health|api|api\/.*|\.well-known\/security\.txt)$/.test(path)) continue;
     const destination = redirectDestination(route, new URL(url));
     if (destination) return { url, status: redirectStatus(route), location: destination.href };

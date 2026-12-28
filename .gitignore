@@ -46,6 +46,6 @@ admin/tailscale/
 
 # Downloaded and unpacked backups: they hold Wi-Fi passwords and every link's target.
 # Keep them outside the checkout (docs/backup-restore.md); this is for a slip.
-kv-routes.ndjson.gz
-kv-records.ndjson
-backup-*/
+*.ndjson
+*.ndjson*.gz
+*backup-*/

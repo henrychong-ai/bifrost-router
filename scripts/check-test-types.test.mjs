@@ -5,7 +5,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { relative, resolve } from 'node:path';
 import { describe, test } from 'node:test';
 import { compiler } from './check-boundary-reads.mjs';
@@ -22,7 +22,10 @@ const read = project => {
 
 test('the step is the compiler itself, as strict as for the Worker', () => {
   const { scripts } = JSON.parse(text('package.json'));
-  assert.equal(scripts.typecheck, 'tsc --noEmit && tsc -p test/tsconfig.json');
+  assert.equal(
+    scripts.typecheck,
+    'tsc --noEmit && tsc -p test/tsconfig.json && tsc -p scripts/tsconfig.json',
+  );
   assert.ok(scripts.check.includes('pnpm run typecheck &&'));
   assert.equal(written('tsconfig.json').compilerOptions.strict, true);
   assert.equal(read('test/tsconfig.json').options.strict, true);
@@ -33,6 +36,18 @@ test('the step is the compiler itself, as strict as for the Worker', () => {
     'noEmit',
     'types',
   ]);
+});
+
+test('the TypeScript files in scripts/ are checked as well, as strictly', () => {
+  const { options, files } = read('scripts/tsconfig.json');
+  assert.equal(options.strict, true);
+  assert.deepEqual(Object.keys(written('scripts/tsconfig.json').compilerOptions).toSorted(), [
+    'allowJs',
+    'types',
+  ]);
+  const own = readdirSync(resolve(root, 'scripts')).filter(name => name.endsWith('.ts'));
+  assert.ok(own.length > 0);
+  for (const name of own) assert.ok(files.includes(`scripts/${name}`), name);
 });
 
 test('every file in test/ is in the project, and none turns the check off', () => {

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { after, test } from 'node:test';
 import { gzipSync } from 'node:zlib';
+import { SUPPORTED_DOMAINS } from '@bifrost/shared';
 import { tsImport } from 'tsx/esm/api';
 
 // TypeScript sources without extensions: Node alone does not resolve them
@@ -19,6 +20,11 @@ const local = await tsImport('./backup-local-restore-check.ts', import.meta.url)
 
 const root = await mkdtemp(join(tmpdir(), 'backup-restore-test-'));
 after(() => rm(root, { recursive: true, force: true }));
+
+/** A domain of this copy, whatever a fork calls its own; and one that it does not serve. */
+const [DOMAIN] = SUPPORTED_DOMAINS;
+const UNSERVED = `gone.${DOMAIN}`;
+assert.ok(!SUPPORTED_DOMAINS.includes(UNSERVED));
 
 const DAY = '20261005';
 const PLANTED = 'planted-secret';
@@ -33,7 +39,7 @@ const redirect = {
 };
 const code = {
   id: 'invented-code',
-  domain: 'links.example.com',
+  domain: DOMAIN,
   type: 'wifi',
   payload: { ssid: 'Invented', auth: 'WPA', password: PLANTED },
   design: {},
@@ -41,9 +47,9 @@ const code = {
   ...times,
 };
 const RECORDS = {
-  'links.example.com:/invented': redirect,
-  'links.example.com:/file': { ...redirect, path: '/file', type: 'r2', target: 'a.pdf' },
-  'qr:links.example.com:invented-code': code,
+  [`${DOMAIN}:/invented`]: redirect,
+  [`${DOMAIN}:/file`]: { ...redirect, path: '/file', type: 'r2', target: 'a.pdf' },
+  [`qr:${DOMAIN}:invented-code`]: code,
 };
 
 /** A folder with a downloaded backup of `records`, whose manifest counts `count`. */
@@ -59,7 +65,7 @@ async function download(name, records, { count, manifest = {} } = {}) {
       timestamp: 1,
       date: DAY,
       kv: {
-        domains: ['links.example.com'],
+        domains: [DOMAIN],
         totalRoutes: count ?? lines.length,
         file: `daily/${DAY}/kv-routes.ndjson.gz`,
       },
@@ -163,6 +169,19 @@ test('what is no backup is refused with a fixed text, and leaves nothing unpacke
   const cases = {
     'no folder': [join(root, 'not-there'), drill.DRILL_FAILED],
     'a manifest that is not JSON': [await download('bad-json', RECORDS), drill.DRILL_FAILED],
+    'a day that is none': [
+      await download('no-day', RECORDS, {
+        manifest: {
+          date: '20260230',
+          kv: {
+            domains: [DOMAIN],
+            totalRoutes: 3,
+            file: 'daily/20260230/kv-routes.ndjson.gz',
+          },
+        },
+      }),
+      drill.DRILL_FAILED,
+    ],
     "another day's manifest": [
       await download('other-day', RECORDS, { manifest: { date: '20261006' } }),
       drill.DRILL_FAILED,
@@ -210,7 +229,7 @@ test('the drill reads its arguments strictly', () => {
 });
 
 test('records that one request cannot judge are passed over, never counted as a proof', async () => {
-  const at = (path, record = {}, domain = 'links.example.com') => ({
+  const at = (path, record = {}, domain = DOMAIN) => ({
     [`${domain}:${path}`]: { ...redirect, path, ...record },
   });
   const passedOver = {
@@ -224,12 +243,13 @@ test('records that one request cannot judge are passed over, never counted as a 
     // Never looked up under this key, or more than one address
     ...at('/Invented'),
     ...at('/a?b'),
+    ...at('/capitals', {}, DOMAIN.toUpperCase()),
     ...at('/many/*'),
     ...at('/proxied', { type: 'proxy', target: 'https://example.com' }),
-    'links.example.com:/unreadable': { type: 'redirect' },
+    [`${DOMAIN}:/unreadable`]: { type: 'redirect' },
     // A domain that this checkout does not serve, and a record that cannot be read
-    'qr:gone.example.org:invented-code': { ...code, domain: 'gone.example.org' },
-    'qr:links.example.com:unreadable': { id: 'unreadable' },
+    [`qr:${UNSERVED}:invented-code`]: { ...code, domain: UNSERVED },
+    [`qr:${DOMAIN}:unreadable`]: { id: 'unreadable' },
   };
   const count = Object.keys(passedOver).length;
   const none = runTrial([await unpacked('nothing-to-try', passedOver)]);
@@ -242,7 +262,7 @@ test('records that one request cannot judge are passed over, never counted as a 
   assert.match(none.stderr, /^Not proven: /);
 
   // With one good record behind them; a backup without a QR code is no failure
-  const one = { ...passedOver, 'links.example.com:/invented': redirect };
+  const one = { ...passedOver, [`${DOMAIN}:/invented`]: redirect };
   const { status, stdout, stderr } = runTrial([await unpacked('one-to-try', one)]);
   assert.equal(status, 0, stderr);
   assert.deepEqual(JSON.parse(stdout), {
@@ -253,7 +273,7 @@ test('records that one request cannot judge are passed over, never counted as a 
 });
 
 test('a QR code with a name of the API is no sample: its address answers something else', async () => {
-  const reserved = { 'qr:links.example.com:from-route': { ...code, id: 'from-route' } };
+  const reserved = { [`qr:${DOMAIN}:from-route`]: { ...code, id: 'from-route' } };
   assert.equal(local.findQR(new Map(Object.entries(reserved))), undefined);
   const { status, stdout, stderr } = runTrial([
     await unpacked('reserved', { ...reserved, ...RECORDS }),
@@ -274,6 +294,18 @@ test('the trial takes no option, and refuses an environment that names an accoun
     );
   }
   assert.equal(local.parseCheckArgs([root], { PATH: 'x' }), root);
+});
+
+test('a byte order mark before the first record is dropped, as the check of the archive does', async () => {
+  const directory = await download('marked', RECORDS);
+  const lines = Object.entries(RECORDS).map(([key, value]) => JSON.stringify({ key, value }));
+  await writeFile(archive('marked'), gzipSync(`\uFEFF${lines.join('\n')}`));
+  const { destination, records } = await drill.runRestoreDrill({ directory }, root);
+  assert.equal(records, 3);
+  const unpackedRecords = local.parseRecords(
+    await readFile(join(destination, 'kv-records.ndjson'), 'utf8'),
+  );
+  assert.deepEqual([...unpackedRecords.keys()], Object.keys(RECORDS));
 });
 
 test('a file that the drill did not write gives a fixed text', async () => {

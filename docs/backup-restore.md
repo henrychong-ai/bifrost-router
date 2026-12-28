@@ -12,15 +12,19 @@ can do is at the end of this page.
 ## What a backup holds
 
 Every night (20:00 UTC) the Worker stores two files in the bucket `bifrost-backups`,
-under `daily/YYYYMMDD/`: `kv-routes.ndjson.gz` with every route and QR code, one record
-a line, and `manifest.json`, which describes it.
+under `daily/YYYYMMDD/`: `kv-routes.ndjson.gz` with the routes and QR codes, one record a
+line, and `manifest.json`, which describes it.
+
+- **It can leave a record out:** one that is not JSON, or is longer than 1 MiB as a line.
+  The manifest counts them, and the backup health says so.
 
 - **Not in it:** the files of your storage buckets, and the database (visits, audit
   log, feedback). Cloudflare can take the database back to any minute of the last 30
   days, or 7 on the free plan (D1 Time Travel).
 - **It is confidential.** It holds the target of each link, the Wi-Fi passwords and
-  contact cards of QR codes, and what you have deleted since. Whoever downloads one through
-  Bifrost is named in the audit log (`r2_download`).
+  contact cards of QR codes, and what you have deleted since. A download through Bifrost
+  leaves a row in the audit log (`r2_download`). It names a person only when the caller
+  says who it is, as the dashboard's Tailscale image does; else it says `api-key`.
 
 ## How long backups are kept
 
@@ -90,9 +94,11 @@ folder. It prints one line, for example:
 - **`Backup record count does not match`** can mean that only the manifest is out of
   date. The archive has its own count: open the file in Cloudflare's dashboard, look for
   `routeCount` in its custom metadata, and give it: `--route-count 120`.
-- **Any other failure: check the download first.** Are both files there, under their own
-  names, of the same day, and as large as in the bucket? Download them again. If it fails
-  again, this backup cannot be used: take another day.
+- **Any other failure says nothing about the backup yet.** Look at your side first: are
+  both files there, under their own names, of the same day, and as large as in the bucket?
+  Can the temporary folder be written, and is the disk not full? Download both again. If
+  a complete download fails again on a computer where another day passes, this backup
+  cannot be used.
 
 ⚠️ The unpacked records are plain text. The command prints the line that deletes them.
 After a run that you interrupted, look for `bifrost-restore-*` in your temporary folder.
