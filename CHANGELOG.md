@@ -6,6 +6,46 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.61.0 (2026-12-28) — Backups you can try, and refusals that say why
+
+**Why:** nobody could tell whether a backup can be used before it was needed, and several failures said too little: a refused link, a purge key that Cloudflare no longer takes, a page of files that cannot be read. MINOR under the Versioning rule: a new endpoint, a new notice and two commands. **No breaking change, no migration;** no new secret, variable or permission.
+
+**After upgrading:**
+
+1. Run `pnpm install` and `pnpm -C shared build`, deploy the Worker, then rebuild the dashboard. The MCP server needs no rebuild.
+2. If you use API Shield, upload the schema again, with `node scripts/upload-api-shield.mjs`.
+3. If you made a `ci-cd.yml` from the example, compare it with the new one. Yours still deploys any branch by a manual run, and any tag that begins with `v`. Move its secrets into an environment as well, because in the repository every pushed branch can read them, and deploy the image by its digest (README, "Optional: CI/CD").
+
+**What you may notice:**
+
+- **A site behind a proxy route sees less of where a visitor came from:** the site (`https://links.example.com/`), no longer the page with its path and query. A target that reads the page from `Referer` gets only the site. One that allows requests by the host works as before.
+- **The Storage page can show a new notice** if you set zone ids for the cache purge, but no key, or one that Cloudflare refuses.
+- **In the new deployment example a tag such as `vnext` starts no run any more,** and one such as `v1draft` runs the checks and deploys nothing. Only a complete version (`v1.2.3`) is deployed.
+- **If you added steps to your `ci.yml`,** `pnpm run test:gates` fails until the deployment example has them too.
+- **TypeScript files of your own in `scripts/`** are type-checked by `pnpm run typecheck` now, and so by CI.
+
+### Added
+
+- **A downloaded backup can be checked and tried on your own computer.** `pnpm run backup:drill` checks the two files of one day and unpacks the records. `pnpm run backup:try` starts the Worker of your checkout with them and asks it for one redirect and one QR code. The first says which figures it only takes from the manifest. Neither changes anything in your deployment. [docs/backup-restore.md](docs/backup-restore.md) has the steps. ⚠️ No command writes a backup back into the live store, and there is no tested procedure for it.
+- **The Storage page says when Cloudflare refuses the key of the cache purges,** and for which domains. Until now only the log and the audit entries did, while visitors went on getting the old files. The page asks when it is opened and keeps an answer for five minutes (`GET /api/storage/purge-check`). It has Cloudflare clear one address that no file or link belongs to. An outage of Cloudflare, or an answer that is not a clear refusal, shows nothing.
+- **How long backups are kept is documented.** They are kept until you delete them, with links and QR codes that you have deleted since, and the Wi-Fi passwords in them. README has the command for a lifecycle rule that limits this. The backup health answers as before with one.
+
+### Fixed
+
+- **A refused link says why.** Creating, changing, moving or transferring one answered only `Validation failed`, for example for a wildcard with too many levels. The answer now has the first reason in `message`, with the field's name where the text lacks it, which the dashboard and the MCP tools show; `details` is unchanged.
+- **Storage keeps its paging when a page cannot be read,** so you can go back from it.
+- **A proxied site is not told which page led to it,** only which site, see above.
+- **An upload of the API schema cannot leave the domain without one.** `scripts/upload-api-shield.mjs` deleted the old schema first, so a failure left none. It now deletes the earlier ones only after Cloudflare says that the new one is stored and enabled, and says what is known when something fails. One that cannot be deleted is named with `API_SHIELD_OLD_SCHEMA_LEFT`; the next run tries again. It uploads the schema without its texts, about 40 KiB in place of 112, because on Cloudflare's Free plan the old and the new one together may have 200 KiB. Its output has the HTTP status and Cloudflare's numeric codes, no longer Cloudflare's texts and ids.
+
+### Operations
+
+- **The deployment example runs the same checks as CI,** with the same version of the secret scanner, and deploys only a complete version tag, or `main` by a manual run. One job decides that for all deployments. A deployment that runs is never cancelled by a later one; one that waits can be replaced by a newer one. A test compares the example with `ci.yml`. README starts with an environment for the secrets that only `main` and version tags reach. It also says who should be able to make those, and to pin the actions. The last job gets the digest of the image that its own run built, because anybody who can push a branch can replace `latest`.
+- The API description names the fields of a QR code, and a test compares them with what the Worker takes. It states no lengths, so none of them is a reason for API Shield to refuse a long logo. API Shield's own limit for a whole request still can; AGENTS.md says for which requests, and what to do.
+- A private fork that takes the two sanitisation steps out of `ci.yml`, as README tells it to, passes `pnpm run test:gates` now.
+- `TODO.md` was checked item by item against this version.
+- `.gitignore` and `.dockerignore` name downloaded and unpacked backups. Keep them outside the checkout all the same.
+- Dashboard start-up code: 621.6 KiB gzip (ceiling 672.0 KiB); on-demand files 2342.9 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.60.0 (2026-12-25) — Stricter proxies, redirects and wildcards
 
 **Why:** the results of a security review. MINOR under the Versioning rule: **breaking changes** for proxy routes, redirects, wildcard routes and the Slack notices, see "Breaking". **No migration.** No new secret is needed, unless you use the Slack notices.
