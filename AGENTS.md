@@ -1839,19 +1839,29 @@ configure Cloudflare API Shield.
 **To update:** Edit schema → validate → deploy the Worker → upload through your configured pipeline or manually
 **Fallback:** Upload via Cloudflare Dashboard → Security → API Shield
 
-`scripts/upload-api-shield.mjs` stores the new schema first and deletes the earlier
-ones of the same name after, so an upload that fails changes nothing. Its log holds
-the request, the HTTP status and Cloudflare's numeric codes, never a text or an id
-from an answer. `API_SHIELD_OLD_SCHEMA_LEFT` names an earlier schema that could not be
-deleted; the next run deletes it. API Shield checks only operations that are saved in
-the zone, and an upload through the API saves none: add those of the schema there too.
+`scripts/upload-api-shield.mjs` stores the new schema first, sees that Cloudflare says
+it is enabled, and only then deletes the earlier ones of the same name. When anything
+before that fails, no schema is deleted, and the script says what is known: that nothing
+was changed, or that the new one may be there as well. Its log holds the request, the
+HTTP status and Cloudflare's numeric codes, never a text or an id from an answer.
+`API_SHIELD_OLD_SCHEMA_LEFT` names an earlier schema that could not be deleted; the next
+run deletes it. API Shield checks only operations that are saved in the zone, and an
+upload through the API saves none: add those of the schema there too.
+
+**What is uploaded is not the file itself** but `schemaToUpload` of it
+(`scripts/api-shield-schema.mjs`): compact JSON without descriptions, summaries and
+examples, about 40 KiB for 112. Every path, parameter, field and rule is in it. The old
+and the new schema are enabled side by side for a moment, and on the Free plan all
+enabled schemas together may have 200 KiB; `scripts/api-shield-schema.test.mjs` holds
+twice the upload below that. An upload by hand in the dashboard takes the whole file:
+on that plan delete the old schema first.
 
 **A long body is refused at the edge, whatever the schema says about it.** In block mode
 API Shield refuses a body over the limit of the plan (1 KiB on Free, 8 KiB on Pro and
 Business, 128 KiB on Enterprise by default) of every operation that has a body schema.
 A QR code with a logo is up to 135 KB, and files, feedback reports and seeds are long
-too: give those operations another action than block, or leave them out of the zone's
-saved operations. The schema itself states no length for a QR code's fields, only their
+too: leave those operations out of the zone's saved operations, or give them another
+action than block. The schema itself states no length for a QR code's fields, only their
 names and kinds (`CreateQrInput`, `UpdateQrInput`), so that the Worker answers with the
 reason. `test/openapi-qr.test.ts` compares them with what the Worker takes: a new field
 goes into both.
