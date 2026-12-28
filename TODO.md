@@ -6,7 +6,7 @@ this file in the same change that opens or closes an item; the
 line against the list in AGENTS.md → Public repository before you commit it. A
 limit that nothing here can lift (KV has no compare-and-set, R2 no conditional
 delete) is described in AGENTS.md or beside the code, not listed here. Every item
-was checked against the code of v1.59.0.
+was checked against the code of v1.61.0.
 
 ## P1 — correctness and operations
 
@@ -35,7 +35,9 @@ None open.
 - **The image maker takes a stored object for its own by the length.** On a 409 `STORE_OBJECT_EXISTS` at the hashed key, `PreviewImageMaker` compares byte lengths only. Compare the ETag (an MD5 for a single-part upload), or read the object back and hash it.
 - **The route form reads an unbound bucket as a missing file.** The details endpoint answers 404 for both, so the live card says that the file was not found. Give the unbound bucket a code.
 - **A picture of a file can outlive the file or the save.** Three ways are left: the file is deleted or replaced directly in Cloudflare; the page is closed between storing the picture and writing the link, or nobody knows whether the link was written; storage carries out a delete more than five seconds after it gave no answer (`IN_DOUBT_PAUSE_MS`). The picture then stays at its public address under `previews/auto/`, although no card shows it. A daily comparison of that folder with the files and the links would find all three.
-- **Nobody is told that Cloudflare refuses the purge key.** A `CLOUDFLARE_API_TOKEN` that has expired or lacks the Cache Purge permission shows only in the Worker's log, as failed addresses in the audit log, in the answer of Purge Cache and beside a removed picture, so changed files go on being served from the cache until they expire. An idea: an admin endpoint that asks Cloudflare whether the key is accepted, purges nothing and never shows the key, and a notice on the Storage page when it is refused.
+- **Only Storage keeps its paging when a page cannot be read.** On Routes, QR codes, the audit log and the four lists of visits the controls go with the failed answer, so there is no way back from a later page but the browser's reload. Keep them, as Storage does (`admin/src/pages/storage.tsx`).
+- **No tool writes a backup back.** `pnpm run backup:drill` and `backup:try` show that one can be used, and stop there (`docs/backup-restore.md`). A write into the live store needs its own design first: a listing that is incomplete, records that change meanwhile, and an undo.
+- **The schema upload leaves the operations to the operator.** `scripts/upload-api-shield.mjs` stores the schema, but API Shield checks an operation only once it is saved in the zone, and in block mode it refuses a body over the plan's limit, such as a QR code with a logo. Let the script add the missing operations, and give those with long bodies another action.
 - **Cached sub-paths of a wildcard file route are never purged.** Each sub-path is its own cache entry and purge-by-URL does not expand `*`, so they expire by TTL only (`purgeRouteUrlIfR2` in `src/routes/admin.ts`, `purgeR2CacheForObject` in `src/utils/cache.ts`). Cloudflare offers purge by prefix on every plan, rate-limited. First check live whether it evicts entries the Worker wrote with the Cache API; the documentation does not say.
 
 ## P3 — tidy-ups
@@ -65,7 +67,7 @@ None open.
 - **The QR editor remembers one uncertain route.** `uncertainRoute` keeps the last one only: after `/a`, then `/b`, a retry at `/a` fails with "Route already exists". Keep a set.
 - **The hints of other domains' routes go when entries expire.** Their prefetches (`usePrefetchAllDomainRoutes`) have no observer, so expiry removes them, and the duplicate-target note lacks those domains until the page is mounted again. Observe them.
 - **A total is one too high after a delete on another page,** until the list is read again: `project` counts only the rows it hid on the page shown.
-- **The store shows live and frozen views side by side.** `isPending`, `project` and `projectRows` read the state now, `getSnapshot()` and `getAdmissionSnapshot()` what a render subscribed to. A caller that reads a live one while rendering could mix two versions. Offer the live ones to event handlers only.
+- **The store shows live and frozen views side by side.** `getAdmissionSnapshot()` gives what a render subscribed to. `getSnapshot()` gives a new object after each change, but its `project` and `projectRows` read the entries as they are now, as the store's own and `isPending` do. A caller that reads one while rendering could mix two versions. Freeze the entries in the snapshot, and offer the live reads to event handlers only.
 - **One `withAdmission` helper for the five route mutations.** Each factory in `admin/src/hooks/use-routes.ts` repeats the same acquire, failure and release.
 - **Two stores with a time limit per entry.** `route-pending.ts` and `qr-pending.ts` each have their own timer, snapshot and expiry. Build both on one.
 - **A readable route whose stored path does not round-trip cannot be edited or deleted through the API** (`/p?x`, or `/Promo` while `/promo` exists). A write normalises the path to another key or refuses it, and the recovery delete takes only an unreadable record. It needs the KV console, or `normalize-case` for a capitalised path. An exact-key mode for ordinary writes would do.
@@ -73,7 +75,7 @@ None open.
 ### QR codes and contact cards
 
 - **A code deleted right after it was made can be listed again for about a minute.** The create's D1 row is written after the answer, so it can land after a delete whose own read was stale. Await it, with a limit, as the delete does (`src/db/qr-recent.ts`).
-- **An old contact card near the size limit has no image.** One stored in the old form and close to 1,024 bytes can pass the QR limit once it is written as vCard 3.0: the image endpoint answers 500, and the editor says "Too long to save". Answer with a reason. Saving the card with shorter fields helps.
+- **An old contact card near the size limit can have no image.** One stored in the old form and close to 1,024 bytes can pass 1,273 bytes once it is written as vCard 3.0, which is all that a code with error correction H holds, and a logo sets H: the image endpoint answers 500, and the editor says "Too long to save". Answer with a reason. Saving the card with shorter fields helps.
 - **Email and phone are written unescaped,** and the write rules allow `;`, `,` and `\` in them. U+0085, U+2028 and U+2029 pass every contact field, those two included.
 - **A stored card with a `mailto:` or `tel:` website gets `https://` before it.** New ones are refused; one stored before that is encoded as `https://mailto:…`.
 - **A line break in a contact field is lost on edit.** The dashboard's single-line input joins the parts of a value written through the API.

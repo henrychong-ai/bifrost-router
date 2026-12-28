@@ -40,7 +40,9 @@ export function FilesAndStorageSection() {
         automatically purges the CDN cache so the new version shows immediately; there is also a
         manual <strong>Purge Cache</strong> action if a stale copy ever lingers. If the purge warns
         that the route lookup failed, the file's own URLs were purged but a short link to it may
-        still show the old version for a while: purge again.
+        still show the old version for a while: purge again. When Cloudflare refuses the key for
+        this, the page says so at the top, and changed files show late until your administrator sets
+        it again.
       </p>
       <p>
         <strong>Offline:</strong> a change you ask for while your computer has no connection is not
