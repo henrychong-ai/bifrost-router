@@ -1825,6 +1825,12 @@ configure Cloudflare API Shield.
 **To update:** Edit schema → validate → deploy the Worker → upload through your configured pipeline or manually
 **Fallback:** Upload via Cloudflare Dashboard → Security → API Shield
 
+`scripts/upload-api-shield.mjs` stores the new schema first and deletes the earlier
+ones of the same name after, so an upload that fails changes nothing. Its log holds
+the request, the HTTP status and Cloudflare's numeric codes, never a text or an id
+from an answer. `API_SHIELD_OLD_SCHEMA_LEFT` names an earlier schema that could not be
+deleted; the next run deletes it.
+
 ## Who read a backup
 
 A backup holds every route and QR code, so each answer of
@@ -1933,7 +1939,7 @@ If the domain is missing from this list, the binding was never created.
 | `shared/src/gallery.ts` | Link galleries: limits, texts, and whether a link may be listed |
 | `src/gallery/` | The public page, its list in D1, the check at the page and the half-hourly comparison |
 | `src/routes/gallery.ts`, `src/routes/route-gallery.ts` | The gallery endpoints; the gallery's part in a route write |
-| `scripts/upload-api-shield.mjs` | Auto-upload schema to API Shield (called by CI/CD) |
+| `scripts/upload-api-shield.mjs` | Upload the schema to API Shield (a commented step of the CI/CD example calls it) |
 
 ## MCP Server
 
