@@ -701,6 +701,43 @@ paths:
         '503':
           description: It could not be read; retry.
 
+  /api/storage/purge-check:
+    get:
+      summary: Check the key of the automatic cache purges
+      description: >-
+        Asks Cloudflare, in each zone of `CLOUDFLARE_ZONE_IDS`, to clear one
+        address that nothing serves. Clears no file and no link, and never shows
+        the key.
+      tags: [Storage]
+      responses:
+        '200':
+          description: How the key stands
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                  data:
+                    type: object
+                    required: [status]
+                    properties:
+                      status:
+                        type: string
+                        enum: [ok, refused, missing, unknown, 'off']
+                        description: >-
+                          `refused`: Cloudflare turned it down, because of the key
+                          or of the zone id. `missing`: there is none. `unknown`:
+                          Cloudflare gave no usable answer. `off`: no zone id is
+                          set, or a development Worker without a key
+                      zones:
+                        type: array
+                        items:
+                          type: string
+                        description: The domains that `refused` or `unknown` is about
+
   /api/storage/{bucket}/objects:
     get:
       summary: List objects in bucket

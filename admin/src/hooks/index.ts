@@ -65,6 +65,7 @@ export {
   useObjectMeta,
   usePicturesLeft,
   usePurgeCache,
+  usePurgeCheck,
   useRenameObject,
   useRoutesByTarget,
   useSetObjectComment,

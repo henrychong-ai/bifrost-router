@@ -301,6 +301,12 @@ const PicturesLeftAnswerSchema = z.object({
     ),
   }),
 });
+const PurgeKeyCheckSchema = z.object({
+  status: z.enum(['ok', 'refused', 'missing', 'unknown', 'off']),
+  zones: z.array(z.string()).optional(),
+});
+export type PurgeKeyCheck = z.infer<typeof PurgeKeyCheckSchema>;
+
 export type PictureLeft = z.infer<typeof PicturesLeftAnswerSchema>['data']['pictures'][number];
 
 /** How a download is bounded (`storageApi.downloadObject`, v1.49.0). */
@@ -1035,6 +1041,15 @@ export const storageApi = {
         data: R2ObjectInfoSchema,
       }),
       signal ? { signal } : {},
+    );
+    return response.data;
+  },
+
+  /** Whether Cloudflare takes the key of the automatic cache purges. */
+  async purgeCheck(): Promise<PurgeKeyCheck> {
+    const response = await fetchApi(
+      '/api/storage/purge-check',
+      z.object({ success: z.literal(true), data: PurgeKeyCheckSchema }),
     );
     return response.data;
   },

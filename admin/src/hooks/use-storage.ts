@@ -92,6 +92,20 @@ export function useObjectMeta(bucket: string, key: string, options: ObjectMetaRe
 }
 
 /**
+ * Whether the automatic cache purges can work. Under a key of its own, so that a storage
+ * write does not ask Cloudflare again. An older Worker, and one that does not answer, says
+ * nothing: only a certain refusal warns.
+ */
+export function usePurgeCheck() {
+  return useQuery({
+    queryKey: ['purge-check'],
+    queryFn: () => api.storage.purgeCheck(),
+    staleTime: 5 * 60 * 1000,
+    retry: false,
+  });
+}
+
+/**
  * The pictures that could not be removed. Not asked for while no domain shows pictures.
  * Under the storage key, so deleting one asks again; and every minute, because a removal
  * is tried for some time after the write that began it.

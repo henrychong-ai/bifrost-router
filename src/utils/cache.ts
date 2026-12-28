@@ -1,5 +1,10 @@
 import { findRoutesByR2Target } from '../kv/routes';
-import { CLOUDFLARE_ZONE_IDS, getR2CustomDomainUrls, getZoneIdForDomain } from '../types';
+import {
+  type Bindings,
+  CLOUDFLARE_ZONE_IDS,
+  getR2CustomDomainUrls,
+  getZoneIdForDomain,
+} from '../types';
 import { guard, isRecord, readResponseJson } from './boundary';
 import { errorName } from './error-name';
 
@@ -225,6 +230,86 @@ async function purgeZoneCache(
     (acc, r) => ({ purged: acc.purged + r.purged, failed: acc.failed + r.failed }),
     { purged: 0, failed: 0 },
   );
+}
+
+/** How the key of the cache purges stands with Cloudflare ({@link checkPurgeKey}). */
+export interface PurgeKeyCheck {
+  /**
+   * `refused`: Cloudflare turned it down for the `zones` named, because of the key or of
+   * the zone id; `missing`: there is none; `unknown`: Cloudflare gave no usable answer
+   * for those `zones`; `off`: nothing is to be purged here.
+   */
+  status: 'ok' | 'refused' | 'missing' | 'unknown' | 'off';
+  /** The domains of `CLOUDFLARE_ZONE_IDS` that a `refused` or `unknown` is about. */
+  zones?: string[];
+}
+
+/** An address that nothing serves, so clearing it changes nothing. */
+const PURGE_CHECK_PATH = '/.well-known/bifrost-purge-check';
+const PURGE_CHECK_TIMEOUT_MS = 10_000;
+
+/** One zone's answer. An outage and a rate limit say nothing about the key. */
+async function checkPurgeKeyForZone(
+  cfApiToken: string,
+  domain: string,
+  zoneId: string,
+): Promise<'ok' | 'refused' | 'unknown'> {
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/zones/${zoneId}/purge_cache`,
+      {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cfApiToken}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ files: [`https://${domain}${PURGE_CHECK_PATH}`] }),
+        signal: AbortSignal.timeout(PURGE_CHECK_TIMEOUT_MS),
+      },
+    );
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined);
+      const { status } = response;
+      return status >= 400 && status < 500 && status !== 408 && status !== 429
+        ? 'refused'
+        : 'unknown';
+    }
+    const read = await readResponseJson(response, guard(isRecord));
+    if (read.status !== 'ok') return 'unknown';
+    return read.value['success'] === true ? 'ok' : 'refused';
+  } catch {
+    return 'unknown';
+  }
+}
+
+/**
+ * Whether the automatic purges can work. They run after the answer to a write, so a key
+ * that Cloudflare refuses shows only in the log and in the audit rows, while visitors go
+ * on getting old files. Each zone is asked, because a key can lack a single one, to clear
+ * one address that nothing serves.
+ */
+export async function checkPurgeKey(
+  env: Pick<Bindings, 'CLOUDFLARE_API_TOKEN' | 'ENVIRONMENT'>,
+): Promise<PurgeKeyCheck> {
+  // Without a zone id no purge is ever sent, whatever the key
+  const zones = new Map(Object.entries(CLOUDFLARE_ZONE_IDS).map(([domain, id]) => [id, domain]));
+  const token = env.CLOUDFLARE_API_TOKEN;
+  if (zones.size === 0) return { status: 'off' };
+  if (!token) return { status: env.ENVIRONMENT === 'development' ? 'off' : 'missing' };
+  const answers = await Promise.all(
+    [...zones].map(async ([zoneId, domain]) => ({
+      domain,
+      answer: await checkPurgeKeyForZone(token, domain, zoneId),
+    })),
+  );
+  for (const status of ['refused', 'unknown'] as const) {
+    const named = answers.filter(({ answer }) => answer === status).map(({ domain }) => domain);
+    if (named.length === 0) continue;
+    if (status === 'refused') {
+      console.error(
+        JSON.stringify({ level: 'error', message: 'cache purge key refused', zones: named }),
+      );
+    }
+    return { status, zones: named };
+  }
+  return { status: 'ok' };
 }
 
 /** Purge all URLs for a single zone, batched in groups of 30. */

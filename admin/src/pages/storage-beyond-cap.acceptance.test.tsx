@@ -37,6 +37,7 @@ vi.mock('@/hooks', () => ({
   useUploadObject: mutation,
 }));
 vi.mock('@/components/pictures-left-warning', () => ({ PicturesLeftWarning: () => null }));
+vi.mock('@/components/purge-key-warning', () => ({ PurgeKeyWarning: () => null }));
 vi.mock('sonner', () => ({
   toast: { success: vi.fn<() => void>(), error: vi.fn<() => void>() },
 }));

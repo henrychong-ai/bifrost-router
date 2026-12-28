@@ -403,6 +403,7 @@ interface KVRouteConfig {
 | `GET /api/gallery`, `GET /api/gallery/preview?domain=`, `PUT /api/gallery/settings?domain=` | Link galleries: switches and listed links; the page as a visitor would get it; the two switches (see [Link galleries](#link-galleries-off-by-default)) |
 | `GET /api/analytics/*` | Analytics endpoints |
 | `GET /api/storage/buckets` | List R2 buckets |
+| `GET /api/storage/purge-check` | Whether Cloudflare takes the key of the cache purges ([R2 Cache Purge](#r2-cache-purge)) |
 | `GET /api/storage/pictures-left` | Pictures of files that could not be removed ([Pictures of files](#pictures-of-files-on-cards-off-by-default)) |
 | `GET /api/storage/:bucket/objects` | List objects. Without `offset`, cursor mode (MCP `list_objects`, the shared client): no `meta`. With `offset`, offset mode (the Storage tab): the folder is read in ONE R2 call of at most `STORAGE_LIST_MATERIALISE_CAP` (1,000, `@bifrost/shared`) direct entries and the answer adds `meta` (`total`, `count`, `offset`, `limit`, `hasMore`, `totalIsExact`) and `capped`. A larger folder answers `capped: true` and `meta.totalIsExact: false`: `total` is a floor and paging stops at the cap, so the Storage tab shows "More beyond the first 1,000" with a **Narrow prefix** button. The dashboard client declares `totalIsExact` in its Zod schema too, or it would be stripped |
 | `GET /api/storage/:bucket/meta/:key` | Get object metadata |
@@ -2252,7 +2253,9 @@ Requires `CLOUDFLARE_API_TOKEN` Worker secret with **Zone > Cache Purge > Purge*
 ```bash
 wrangler secret put CLOUDFLARE_API_TOKEN
 ```
-Use the same Cloudflare API token (Workers Edit permissions) from your secrets manager, after adding Cache Purge permission to it in the Cloudflare dashboard.
+Give it a token of its own with that permission only, for each zone of `CLOUDFLARE_ZONE_IDS`, never the one that deploys ([docs/secrets.md](docs/secrets.md)).
+
+**A key that Cloudflare refuses is said on the Storage page.** The purges run after the answer to a write, so nothing else there would show it. `GET /api/storage/purge-check` (`checkPurgeKey`, `src/utils/cache.ts`) asks Cloudflare in each zone to clear one address that nothing serves, and answers `ok`, `refused` with the zones (the key, or a wrong zone id), `missing`, `unknown` (an outage or a rate limit, which says nothing about the key), or `off` (no zone id is set, or a development Worker without a key). `PurgeKeyWarning` asks at most once in five minutes and shows only `refused` and `missing`; the log has `cache purge key refused` with the zones.
 
 Since v1.33.0 the same purge runs **automatically** on every route and object mutation (see "R2 serve-path caching" above) — the manual button remains for out-of-band changes.
 

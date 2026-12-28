@@ -38,7 +38,7 @@ import { refuseMediaAddress } from '../middleware/media-address';
 import type { AppEnv, Bindings, MediaGrant } from '../types';
 import { ALL_BUCKET_BINDINGS, isValidR2Bucket } from '../types';
 import { type ByteRange, isR2InvalidRange, parseByteRange } from '../utils/byte-range';
-import { purgeR2CacheForObject } from '../utils/cache';
+import { checkPurgeKey, purgeR2CacheForObject } from '../utils/cache';
 import { CodedHTTPException } from '../utils/coded-http-exception';
 import { knownRequest, readKnownForm, refuseUnknownFields } from '../utils/known-fields';
 import { issueMediaToken, MEDIA_TOKEN_PARAM } from '../utils/media-address';
@@ -174,6 +174,12 @@ storageRoutes.get('/pictures-left', async c => {
   const pictures = await readOrUnavailable(picturesLeft(c.env));
   return c.json({ success: true, data: { pictures } });
 });
+
+// GET /purge-check - Whether Cloudflare takes the key of the automatic cache purges: they
+// run after the answer to the write, so the dashboard asks here
+storageRoutes.get('/purge-check', async c =>
+  c.json({ success: true, data: await checkPurgeKey(c.env) }),
+);
 
 // GET /buckets - List all R2 buckets
 storageRoutes.get('/buckets', async c => {
