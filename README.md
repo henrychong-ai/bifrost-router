@@ -550,7 +550,7 @@ wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0010_external_au
 # 5. Set R2_EVENT_AUDIT = "on" in wrangler.toml [vars] and deploy
 ```
 
-External writes then appear on the audit page within ~2 minutes as **External (unattributed)** — Cloudflare's event payloads carry no actor identity on any plan, so *what/when/where* is captured but *who* is not (that's what Layer 2 adds for config changes).
+External writes then appear on the audit page within ~2 minutes as **External (unattributed)** — Cloudflare's event payloads carry no actor identity on any plan, so *what/when/where* is captured but *who* is not (that's what Layer 2 adds for config changes). A file that a lifecycle rule removed appears as **Cloudflare Lifecycle Rule**.
 
 **Layer 2 — config-change capture with real actor attribution (works on the free plan).** A `*/30` cron polls your account's audit logs for R2/queue-scoped changes (bucket settings, notification rules, token changes) and records them **with the actor's email/IP** — it also tamper-protects Layer 1, since deleting the notification rules is itself a captured change.
 
@@ -594,7 +594,15 @@ A channel that is not an id, or a token that is not a bot token, logs one line a
 wrangler r2 bucket lifecycle add bifrost-backups expire-backups daily/ --expire-days 90
 ```
 
-The nightly backup holds the routes and QR codes, but for a record that is not JSON or is longer than 1 MiB; the backup health says when it left one out. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
+**Bifrost only adds backups:** the first one of a day stays, also when the run is repeated. If you want Cloudflare to refuse any change to a stored backup, by mistake or by another program, add a bucket lock. This is optional:
+
+```bash
+wrangler r2 bucket lock add bifrost-backups keep-backups daily/ --retention-days 90
+```
+
+The lock must not be longer than the rule, else the rule removes nothing until the lock ends. ⚠️ It also keeps deleted links and the Wi-Fi passwords of deleted QR codes that long. To lift it: `wrangler r2 bucket lock remove bifrost-backups --name keep-backups`.
+
+The nightly backup holds the routes and QR codes, but for a record that is not JSON, is longer than 1 MiB or has a number too large to keep; the backup health says when it left one out. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
 
 ### Optional: Backup failure alerts
 

@@ -6,7 +6,7 @@ this file in the same change that opens or closes an item; the
 line against the list in AGENTS.md → Public repository before you commit it. A
 limit that nothing here can lift (KV has no compare-and-set, R2 no conditional
 delete) is described in AGENTS.md or beside the code, not listed here. Every item
-was checked against the code of v1.61.0.
+was checked against the code of v1.61.0, those on backups against v1.62.0.
 
 ## P1 — correctness and operations
 
@@ -36,6 +36,8 @@ None open.
 - **The route form reads an unbound bucket as a missing file.** The details endpoint answers 404 for both, so the live card says that the file was not found. Give the unbound bucket a code.
 - **A picture of a file can outlive the file or the save.** Three ways are left: the file is deleted or replaced directly in Cloudflare; the page is closed between storing the picture and writing the link, or nobody knows whether the link was written; storage carries out a delete more than five seconds after it gave no answer (`IN_DOUBT_PAUSE_MS`). The picture then stays at its public address under `previews/auto/`, although no card shows it. A daily comparison of that folder with the files and the links would find all three.
 - **Only Storage keeps its paging when a page cannot be read.** On Routes, QR codes, the audit log and the four lists of visits the controls go with the failed answer, so there is no way back from a later page but the browser's reload. Keep them, as Storage does (`admin/src/pages/storage.tsx`).
+- **The first health call after an upgrade reads eight archives.** `verifyNights` (`src/backup/health.ts`) keeps its results only at the end. On the free Workers plan (10 ms of CPU for a request) a store with several hundred records could pass the limit, keep nothing, and fail again on every call. This was not tried on a live free plan. If it happens, read a bounded number of earlier nights for each call.
+- **A folder listing grows with the backups.** Without a lifecycle rule health lists every folder of `daily/` on every call, one page for 1,000 days. List from the start of the last weeks (`startAfter`).
 - **No tool writes a backup back.** `pnpm run backup:drill` and `backup:try` show that one can be used, and stop there (`docs/backup-restore.md`). A write into the live store needs its own design first: a listing that is incomplete, records that change meanwhile, and an undo.
 - **The schema upload leaves the operations to the operator.** `scripts/upload-api-shield.mjs` stores the schema, but API Shield checks an operation only once it is saved in the zone, and in block mode it refuses a body over the plan's limit, such as a QR code with a logo. Let the script add the missing operations, but for those with long bodies: on every plan below Enterprise block is the only action.
 - **The schema upload reads the first page of the zone's schemas only.** An earlier schema on a later page is not deleted, and a new one there is not seen as enabled, so nothing is deleted (`listSchemas`, `scripts/upload-api-shield.mjs`). Read every page.

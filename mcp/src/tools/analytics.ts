@@ -370,8 +370,8 @@ function actorPart(value: string): string {
  * and the `Tailscale-User-Name` header; the Cloudflare audit poller stores
  * the Cloudflare actor's address or id (or `cloudflare-unknown`) and
  * `Cloudflare <actor type>` when the type is known; an R2 event row stores a
- * fixed label (`external-unattributed`, `bifrost-scheduled-backup` or
- * `bifrost-feedback-pipeline`, each with its display name). `<` and `>` in
+ * fixed label (`external-unattributed`, `cloudflare-lifecycle`,
+ * `bifrost-scheduled-backup` or `bifrost-feedback-pipeline`, each with its display name). `<` and `>` in
  * either print as U+FFFD too, so a stored name cannot imitate the
  * `name <login>` form.
  */

@@ -694,9 +694,9 @@ export default {
    *    comparison of the link galleries' list with the routes (never fails)
    *  - "0 20 * * *" → daily KV backup (8 PM UTC), then the size of the
    *    database (`runDailyJob`). An empty cron
-   *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup, which
-   *    refuses a night that is not due yet (v1.62.0),
-   *    preserving the pre-v1.28.0 manual-test behaviour.
+   *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup,
+   *    preserving the pre-v1.28.0 manual-test behaviour. The backup itself refuses a
+   *    night that is not due yet (v1.62.0).
    *  - anything else → loud warning, NO handler. Falling through to the backup
    *    here would silently run it at the unknown cron's cadence (e.g. 48×/day
    *    after a poller-cadence retune) while the intended handler never fires.

@@ -15,8 +15,15 @@ Every night (20:00 UTC) the Worker stores two files in the bucket `bifrost-backu
 under `daily/YYYYMMDD/`: `kv-routes.ndjson.gz` with the routes and QR codes, one record a
 line, and `manifest.json`, which describes it.
 
-- **It can leave a record out:** one that is not JSON, or is longer than 1 MiB as a line.
-  The manifest counts them, and the backup health says so.
+- **It can leave a record out:** one that is not JSON or is nested too deep to be written
+  again, one that is longer than 1 MiB as a line, and one with a number too large to keep
+  (`1e999`). The manifest counts them, the backup health says so, and the log of the run
+  names each by its key. Only a write past Bifrost can make the last kind, and such a link
+  can work: write the number smaller, else the link is missing from every backup.
+- **The first backup of a day stays** (since v1.62.0). Bifrost only adds backups. A run that
+  is repeated reads the archive that is there and adds the manifest if that is missing; it
+  replaces nothing. A run that is started before its backup is due (more than 5 minutes
+  before 20:00 UTC) stores nothing, on your own computer too.
 - **Not in it:** the files of your storage buckets, and the database (visits, audit
   log, feedback). Cloudflare can take the database back to any minute of the last 30
   days, or 7 on the free plan (D1 Time Travel).
@@ -39,14 +46,40 @@ wrangler r2 bucket lifecycle list bifrost-backups
 ⚠️ Cloudflare then deletes every backup older than that, those you have now too, for
 good, usually within a day. Download first what you want to keep. Choose more days than it takes
 you to notice a mistake: a link that somebody deleted by accident is only in the backups
-from before. Less than a week is too little.
+from before. Less than ten is too little, because the backup health reads the last eight
+backups.
 
-**The backup health stays right.** It checks the newest backup. Then it goes back, over
-at most seven, to the first earlier one that has its manifest, and names the days
-missing on the way. A day that the rule removed lies further back and is not reported.
-If no backup runs for longer than the rule keeps them, none is left: the health is
-critical, as it was from 26 hours after the last one on. Once a new backup has run, it
-is the only one, and the days without one are no longer named.
+**The backup health stays right.** It looks at the newest backup and at the seven before it.
+A day that the rule removed lies further back and is not reported. If no backup runs for
+longer than the rule keeps them, none is left: the health is critical, as it was from 26
+hours after the last one on. Once a new backup has run, it is the only one, and the days
+without one are no longer named. ⚠️ Nothing here checks that the rule is there, or that it
+works: look at the oldest folder in the bucket now and then.
+
+### Optional: a lock, so that nobody changes a backup
+
+Bifrost replaces and deletes no backup, but a mistake in Cloudflare's dashboard, or a
+program with a key for the bucket, still can. A bucket lock refuses that until a backup is
+old enough:
+
+```bash
+wrangler r2 bucket lock add bifrost-backups keep-backups daily/ --retention-days 90
+wrangler r2 bucket lock list bifrost-backups
+```
+
+- **Never make the lock longer than the lifecycle rule.** Cloudflare goes by the lock, so
+  the rule would remove nothing before the lock ends.
+- ⚠️ **The lock keeps what you delete, too:** deleted links, and the Wi-Fi passwords of
+  deleted QR codes, stay in the backups until it ends. Change a password that must no
+  longer work. To take such a backup out all the same, lift the lock, delete both files of
+  each day in question, and set the lock again.
+- **To lift it:** `wrangler r2 bucket lock remove bifrost-backups --name keep-backups`.
+  Whoever may change the settings of the bucket can do that, so it guards against mistakes,
+  not against an administrator. Until it is back, nothing is protected.
+- **It covers the backups you have now** as well, each from the day it was stored.
+- **An older Bifrost (before v1.62.0) cannot repeat a run under the lock,** because it
+  replaces the files of the day: the run fails and the first files stay. Without the lock it
+  replaces them.
 
 ## 1. Download both files of one day
 
@@ -81,18 +114,24 @@ repeated key, the exact number of records) and unpacks the records into a new pr
 folder. It prints one line, for example:
 
 ```json
-{"date":"20261005","records":120,"countSource":"manifest","manifest":{"records":120,"skipped":{"notJson":0,"overLineLimit":0},"isStale":false},"destination":"/tmp/bifrost-restore-AbC123"}
+{"date":"20261005","records":120,"countSource":"manifest","manifest":{"skipped":{"notJson":0,"overLineLimit":0,"largeNumber":0},"sha256Matches":true},"destination":"/tmp/bifrost-restore-AbC123"}
 ```
 
-- `records` is counted in the archive. **What is under `manifest` is what that file says:**
-  its own count, and in `skipped` the records that the backup had to leave out that night.
-- `isStale` is true when the two counts differ. The manifest is then of another run, and
-  the rest of it is unverified. **An equal count does not prove that both files are of one
-  run:** the archive keeps the id of its run beside it in Cloudflare only (`runId` in its
-  custom metadata), and the manifest has it as `kv.runId`. Compare the two if it matters.
-- **`Backup record count does not match`** can mean that only the manifest is out of
-  date. The archive has its own count: open the file in Cloudflare's dashboard, look for
-  `routeCount` in its custom metadata, and give it: `--route-count 120`.
+- `records` is counted in the archive. `skipped` is what the manifest says: the records that
+  the backup had to leave out that night.
+- `sha256Matches` is `true` when the manifest names the checksum of this archive: then both
+  files are of one run. It is `null` when the manifest names none, as those from before
+  v1.62.0. **An equal count alone does not prove that both files are of one run:** the
+  archive keeps the id of its run beside it in Cloudflare only (`runId` in its custom
+  metadata), and the manifest has it as `kv.runId`. Compare the two if it matters.
+- **`The two files do not belong together`** (exit code 2): one of them was not stored by the
+  same run, and nothing was unpacked. The archive can still be good. Compare the times at
+  which both were stored, and the checksum R2 names for the archive with that of your copy.
+  If the archive is the right one, move `manifest.json` out of the folder and give the
+  archive's own count, as in the next point.
+- **Without a good manifest,** or after `Backup record count does not match`: the archive has
+  its own count. Open the file in Cloudflare's dashboard, look for `routeCount` in its custom
+  metadata, and give it: `--route-count 120`. No valid manifest is needed then.
 - **Any other failure says nothing about the backup yet.** Look at your side first: are
   both files there, under their own names, of the same day, and as large as in the bucket?
   Can the temporary folder be written, and is the disk not full? Download both again. If
@@ -125,6 +164,33 @@ of the Worker to the network.
 
 **It does not prove** that every record serves, that the file behind a file route still
 exists, or that a site behind a proxy route answers.
+
+## When a run or the backup health complains
+
+Nothing is replaced in any of these cases, and no backup of another day is touched. **Never
+delete an archive because its manifest is missing or wrong:** it can be used without one.
+
+| What it says | What to do |
+|---|---|
+| `The manifest already stored for this night does not go with its archive: nothing was replaced`, or in the health `The two files of the backup do not belong together, …` | The two files were stored by different runs. A Bifrost before v1.62.0 can have left them so. Check the archive with the drill and `--route-count` |
+| `The archive already stored for this night does not verify: nothing was replaced` | The line before it in the log says why: it is damaged. Without such a line it names no count, or another night, or less than a run writes: check it with the drill and `--route-count`. Else use the day before |
+| `The archive of this night was stored before it was due: nothing was replaced` | Somebody else, or a run by hand on an older Bifrost, stored it. Rely on the day before |
+| `The backup of this night is not due yet: nothing was stored` | Start the run after 20:00 UTC |
+| `Daily backup for … is incomplete` | That run was cut short. If its archive is there, the drill can check it with `--route-count` |
+| `Daily backup for … is unusable` | One of the first three cases, for an earlier day |
+| `The latest backup holds … records, and that of … …` | It holds less than half of an earlier one. Look whether links were lost, before the older backups are removed |
+| `There is an unexpected folder for …, a day to come` | Somebody put it there. A file in it with the name of a backup file would block the backup of that night: remove it |
+
+An earlier day stays in the list for a week. That is no new fault each time.
+
+**What this cannot notice.** Since v1.62.0 a run writes the number of records it left out for
+a large number (`skippedLargeNumber`) into both files. If one of the two names it, both must
+name everything a run writes, the checksum too, and all of it must be equal. If neither names
+it, the two files count as those of an older version, and only what both name is compared. So
+files that leave the number out, stored by an older Bifrost or by somebody who can write to
+the bucket, are held to the milder rule, whatever their date. And nobody who can write to the
+bucket is kept from storing two files that fit each other. The lock does not change that: it
+protects what is there.
 
 ## When you need something from a backup
 
