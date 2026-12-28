@@ -1,4 +1,3 @@
-import { SUPPORTED_DOMAINS } from '../types';
 import { backupArchiveKey } from './constants';
 import {
   archiveCount,
@@ -39,13 +38,14 @@ export async function completeNight(
     throw new BackupIntegrityError(BACKUP_ERRORS.storedEarly);
   }
   let records: number | undefined;
+  let domains: string[] = [];
   const expected = archiveCount(object, 'routeCount') ?? manifest?.kv.totalRoutes;
   if (expected === undefined) {
     // Neither the archive nor a manifest names a count, so nothing can be checked
     await inTime(object.body.cancel()).catch(() => undefined);
   } else {
     try {
-      ({ records } = await verifyArchiveObject(object, expected));
+      ({ records, domains } = await verifyArchiveObject(object, expected));
     } catch (error) {
       if (!(error instanceof BackupIntegrityError)) throw error;
       // Which fault it is, as a fixed text: the result can only say that there is one
@@ -62,7 +62,8 @@ export async function completeNight(
   if (manifest || file.exists) throw new BackupIntegrityError(BACKUP_ERRORS.storedManifest);
   const { skippedNotJson, skippedOverLineLimit, skippedLargeNumber, runId, sha256 } = archive;
   const kv = {
-    domains: [...SUPPORTED_DOMAINS],
+    // Those it has records of: which ones were backed up that night it does not say
+    domains,
     totalRoutes: records,
     file: key,
     // What the archive of an earlier version does not name stays unknown. The keys of the

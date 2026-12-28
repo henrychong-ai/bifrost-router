@@ -30,6 +30,18 @@ let MANIFEST: string;
 const textOf = (count: number) =>
   Array.from({ length: count }, (_, i) => `{"key":"a:/${i}","value":${i + 1}}`).join('\n');
 
+/** The hour the backup is due at; a test can take another than the one that is configured. */
+const hour = vi.hoisted(() => ({ now: null as number | null }));
+vi.mock('../../src/backup/constants', async original => {
+  const real = await original<{ BACKUP_DUE_HOUR_UTC: number }>();
+  return {
+    ...real,
+    get BACKUP_DUE_HOUR_UTC() {
+      return hour.now ?? real.BACKUP_DUE_HOUR_UTC;
+    },
+  };
+});
+
 let store: Store;
 let pauses: number[];
 let errorLog: ReturnType<typeof vi.spyOn>;
@@ -180,7 +192,10 @@ describe('a run that finds the night', () => {
     vi.setSystemTime(DUE + 3 * 60 * 60 * 1000);
     expect((await night(1)).success).toBe(true);
     const { kv, ...rest } = await storedManifest();
-    expect({ ...rest, kv: { ...kv, skippedOverLineLimitKeys: [] } }).toEqual({
+    // Of the domains the archive has records of, whichever are served today
+    expect(kv.domains).toEqual(['example.com']);
+    const { domains } = first.manifest?.kv ?? {};
+    expect({ ...rest, kv: { ...kv, domains, skippedOverLineLimitKeys: [] } }).toEqual({
       ...first.manifest,
       timestamp: DUE + 30_000,
     });
@@ -366,6 +381,11 @@ describe('a run that finds the night', () => {
         success: false,
         error: 'Backup archive could not be read',
       });
+      expect(await night(2)).toMatchObject({
+        success: true,
+        manifest: { kv: { totalRoutes: 2 } },
+      });
+      expect(store.writes).toEqual([ARCHIVE, MANIFEST]);
     },
   );
 
@@ -843,20 +863,61 @@ describe('health', () => {
     expect(issues).toContain(BACKUP_ERRORS.countMismatch);
   });
 
-  it('does not know a night whose HEAD leaves out the checksum its manifest names', async () => {
+  it('asks the archive itself for a checksum that a HEAD leaves out', async () => {
     takeNight('20270110');
     await storeNights('20270109');
     await night(2);
     const real = bucketOn(store);
-    const head = async (key: string) => {
-      const object = await real.head(key);
-      return object && Object.assign(object, bare(object));
+    const without = (call: 'head' | 'get') => async (key: string) => {
+      const object = await real[call](key);
+      if (!object || !key.includes('20270109')) return object;
+      return Object.assign(object, { checksums: { toJSON: () => ({}) } });
     };
-    const report = await checkBackupHealth({ ...real, head } as unknown as R2Bucket, {
-      minExpectedRoutes: 0,
+    const missed = async (more: object) => {
+      const bucket = { ...real, ...more } as unknown as R2Bucket;
+      const report = await checkBackupHealth(bucket, { minExpectedRoutes: 0 });
+      return report.missedBackups?.map(({ from, state }) => `${from} ${state}`);
+    };
+    expect(await missed({ head: without('head') })).toEqual([]);
+    // It names none either: no run of this version stored it so
+    const both = { head: without('head'), get: without('get') };
+    expect(await missed(both)).toEqual(['20270109 unusable']);
+  });
+
+  it('calls an earlier archive that was overwritten unusable, whatever was known of it', async () => {
+    takeNight('20270110');
+    await storeNights('20270109', '20270108', '20270107');
+    await night(2);
+    const health7 = remembering();
+    for (let call = 0; call < 2; call += 1) expect((await health7.look()).bad).toEqual([]);
+    // A plain put: no metadata, no SHA-256
+    change(backupArchiveKey('20270109'), () => ({ options: {} }));
+    // As many records and the same metadata, and other bytes under another ETag
+    const other = textOf(2).replace('"value":1', '"value":7');
+    const bytes = new Uint8Array(await gzipCompress(other));
+    change(backupArchiveKey('20270108'), () => ({ bytes: bytes.slice(0, -4) }));
+    expect(await health7.look()).toMatchObject({
+      asked: ['20270110', '20270108'],
+      bad: ['20270108 unusable', '20270109 unusable'],
     });
-    expect(report.missedBackups).toEqual([]);
-    expect(report.issues.map(({ message }) => message)).toEqual([HEALTH_R2_ERRORS.earlier]);
+  });
+
+  it('reads the latest without a condition when the bucket refuses the one it kept', async () => {
+    await night(2);
+    const health7 = remembering();
+    await health7.look();
+    const real = bucketOn(store);
+    const get = async (key: string, options?: R2GetOptions) => {
+      if (options) throw new TypeError('Conditional ETag should not be wrapped in quotes');
+      return real.get(key);
+    };
+    const verified = { read: async () => health7.known(), write: async () => {} };
+    const report = await checkBackupHealth(
+      { ...real, get } as unknown as R2Bucket,
+      { minExpectedRoutes: 0 },
+      { verified },
+    );
+    expect(report).toMatchObject({ status: 'healthy', checks: { contentVerified: true } });
   });
 
   it('reads the latest in full when the answer without a body leaves out the checksum', async () => {
@@ -910,18 +971,34 @@ describe('health', () => {
     });
   });
 
-  it('counts an old archive that names no count against its manifest, every time', async () => {
+  it('keeps an old archive that names no count with that of its manifest, and goes on', async () => {
     takeNight('20261231');
-    await storeOld('20261230', { routeCount: null });
-    await storeOld('20261229', { routeCount: null, counts: 3 });
+    for (const back of [30, 29, 28]) await storeOld(`202612${back}`, { routeCount: null });
+    await storeOld('20261227', { routeCount: null, counts: 3 });
     await night(2);
     const health7 = remembering();
-    const bad = ['20261229 unusable'];
-    expect(await health7.look()).toMatchObject({ bad });
+    expect(await health7.look()).toMatchObject({ asked: ['20261231', '20261230', '20261229'] });
     expect(await health7.look()).toMatchObject({
-      asked: ['20261231', '20261230', '20261229'],
-      bad,
+      asked: ['20261231', '20261228', '20261227'],
+      bad: ['20261227 unusable'],
     });
+    // Its manifest names another count now: what was found does not count for that
+    await storeOld('20261230', { routeCount: null, counts: 3 });
+    expect(await health7.look()).toMatchObject({
+      asked: ['20261231', '20261230', '20261227'],
+      bad: ['20261227 unusable', '20261230 unusable'],
+    });
+  });
+
+  it('compares the latest with what was found in an archive that names no count', async () => {
+    takeNight('20261231');
+    await storeOld('20261230', { routeCount: null, counts: 5, text: textOf(5) });
+    await night(2);
+    const loss =
+      'The latest backup holds 2 records, and that of 20261230 5: check whether records were lost';
+    const health7 = remembering();
+    // When it is read, and when it is known
+    for (let call = 0; call < 2; call += 1) expect((await health7.look()).issues).toEqual([loss]);
   });
 
   it('says on its own how many records were left out for a number too large', async () => {
@@ -975,8 +1052,10 @@ describe('health', () => {
 
   it('asks none of this where no backup is scheduled', async () => {
     await storeOld('20240101');
-    change(backupArchiveKey('20240101'), () => ({ uploaded: new Date('2024-01-01T08:00:00Z') }));
     await storeOld('20270106');
+    // The latest is from before it was due, and says so
+    await night(2);
+    change(ARCHIVE, () => ({ uploaded: new Date(DUE - CLOCK_ALLOWANCE_MS - 1) }));
     const report = await checkBackupHealth(bucketOn(store), {
       minExpectedRoutes: 0,
       dailyBackupScheduled: false,
@@ -986,10 +1065,10 @@ describe('health', () => {
 });
 
 /** These nights as this version stored them while the backup was due at this hour. */
-async function storeUnder(hour: number, ...dates: string[]): Promise<void> {
+async function storeUnder(dueHour: number, ...dates: string[]): Promise<void> {
   await storeNights(...dates);
   for (const date of dates) {
-    const due = dayStart(date) + hour * HOUR_MS;
+    const due = dayStart(date) + dueHour * HOUR_MS;
     const uploaded = new Date(due + 5_000);
     change(backupArchiveKey(date), ({ options }) => ({
       options: { ...options, customMetadata: { ...options.customMetadata, dueAt: String(due) } },
@@ -1021,6 +1100,14 @@ const healthAt = async (...times: string[]) => {
 
 // It is due at 20:00 now. The nights before were stored under another hour
 describe('the hour of the backup is moved', () => {
+  beforeEach(() => {
+    hour.now = 20;
+    takeNight('20270105');
+  });
+  afterEach(() => {
+    hour.now = null;
+  });
+
   it('to a later one: no alert, and the run of the day keeps what it has', async () => {
     takeNight('20270109');
     await storeUnder(3, ...WEEK, DAY);
@@ -1082,6 +1169,15 @@ describe('the hour of the backup is moved', () => {
       expect((await health()).status).toBe('critical');
     },
   );
+
+  it('takes today’s hour for an archive on time that names a due time of the next day', async () => {
+    await night(2);
+    const next = String(dayStart(DAY) + DAY_MS);
+    change(ARCHIVE, ({ options }) => ({
+      options: { ...options, customMetadata: { ...options.customMetadata, dueAt: next } },
+    }));
+    expect(await health()).toEqual(GOOD);
+  });
 
   it('does not call a night of an earlier version early or late, but one from before its day', async () => {
     await storeOld(DAY);

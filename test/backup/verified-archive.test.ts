@@ -52,6 +52,18 @@ it.each<[string, unknown]>([
     'with more bytes than are ever read',
     { rules: VERIFICATION_RULES, archives: [{ ...entry, inflatedBytes: MAX_BACKUP_BYTES + 1 }] },
   ],
+  ['with an ETag in quotes', { rules: VERIFICATION_RULES, archives: [{ ...entry, etag: '"e"' }] }],
+  [
+    'with an ETag that is no ETag for its length',
+    { rules: VERIFICATION_RULES, archives: [{ ...entry, etag: 'e'.repeat(101) }] },
+  ],
+  [
+    'of more archives than are looked at',
+    {
+      rules: VERIFICATION_RULES,
+      archives: Array.from({ length: 9 }, (_, i) => ({ ...entry, key: `${i}` })),
+    },
+  ],
   ['with no ETag', { rules: VERIFICATION_RULES, archives: [{ ...entry, etag: '' }] }],
   [
     'that names an archive twice',

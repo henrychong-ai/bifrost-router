@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gzipCompress } from '../../src/backup/compress';
+import { dueAt } from '../../src/backup/days';
 import { checkBackupHealth as checkBucket } from '../../src/backup/health';
 import { MAX_BACKUP_BYTES } from '../../src/backup/integrity';
 import type { BackupManifest } from '../../src/backup/types';
@@ -24,8 +25,8 @@ const bytesOf = async ({ json, size }: Fixture): Promise<ArrayBuffer> => {
  * after its night was due), and a manifest's bytes.
  */
 const complete = (key: string, object: Fixture | null) => {
-  const day = key.split('/')[1]?.replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3');
-  const uploaded = new Date(`${day}T20:00:05Z`);
+  const [, day = ''] = key.split('/');
+  const uploaded = new Date(dueAt(day) + 5_000);
   return object && { ...object, uploaded, arrayBuffer: () => bytesOf(object) };
 };
 
@@ -201,7 +202,8 @@ describe('checkBackupHealth', () => {
     });
 
     it('returns last backup info with correct age', async () => {
-      const date = '20260122'; // Yesterday - backup runs at 20:00 UTC
+      const date = '20260122'; // Yesterday
+      vi.setSystemTime(dueAt(date) + 16 * 60 * 60_000);
       const bucket = createMockBucket({
         delimitedPrefixes: [`daily/${date}/`],
         manifest: createTestManifest({ date }),
@@ -212,7 +214,6 @@ describe('checkBackupHealth', () => {
 
       expect(health.lastBackup).not.toBeNull();
       expect(health.lastBackup?.date).toBe(date);
-      // 20:00 yesterday to 12:00 today = 16 hours
       expect(health.lastBackup?.ageHours).toBeCloseTo(16, 1);
     });
   });
@@ -324,8 +325,8 @@ describe('checkBackupHealth', () => {
 
   describe('warning status', () => {
     it('returns warning when backup age exceeds warning threshold', async () => {
-      // Set time to 21:30 UTC, which is 25.5 hours after 20:00 previous day
-      vi.setSystemTime(new Date('2026-01-23T21:30:00Z'));
+      // 25.5 hours after the backup of the day before was due
+      vi.setSystemTime(dueAt('20260123') + 90 * 60_000);
 
       const date = '20260122';
       const bucket = createMockBucket({
@@ -396,8 +397,8 @@ describe('checkBackupHealth', () => {
     });
 
     it('returns critical when backup age exceeds critical threshold', async () => {
-      // Set time to 22:30 UTC, which is 26.5 hours after 20:00 previous day
-      vi.setSystemTime(new Date('2026-01-23T22:30:00Z'));
+      // 26.5 hours after the backup of the day before was due
+      vi.setSystemTime(dueAt('20260123') + 150 * 60_000);
 
       const date = '20260122';
       const bucket = createMockBucket({
@@ -465,13 +466,13 @@ describe('checkBackupHealth', () => {
 
   describe('configuration', () => {
     it('uses custom warning threshold', async () => {
-      // Set time to 21:30 UTC - would be warning with default (25h) but not with custom (27h)
-      vi.setSystemTime(new Date('2026-01-23T21:30:00Z'));
+      // 25.5 hours after it was due: would be warning with default (25h) but not with custom (27h)
+      vi.setSystemTime(dueAt('20260123') + 90 * 60_000);
 
       const date = '20260122';
       const bucket = createMockBucket({
         delimitedPrefixes: [`daily/${date}/`],
-        manifest: createTestManifest({ date, timestamp: Date.parse('2026-01-22T20:01:00Z') }),
+        manifest: createTestManifest({ date, timestamp: dueAt('20260122') + 60_000 }),
         files: createCompleteFilesMap(date),
       });
 

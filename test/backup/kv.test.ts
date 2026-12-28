@@ -441,30 +441,72 @@ describe('backupKV', () => {
   });
 
   // v1.62.0: the search for such a number needs memory for each part of a value
-  it('goes by the line limit first, and searches no value over it', async () => {
+  it('neither parses nor searches a text over the line limit', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const values = vi.spyOn(Object, 'values');
-    await env.ROUTES.put('links.example.com:/huge', `[1e999${',0'.repeat(600_000)}]`);
+    const parse = vi.spyOn(JSON, 'parse');
+    const tooLong = MAX_RECORD_LINE_BYTES + 1;
+    await env.ROUTES.put('links.example.com:/huge', '['.padEnd(tooLong, '9'));
+    // White space does not count for the line, but the text has to be parsed to know that
+    await env.ROUTES.put('links.example.com:/padded', '{"a":1}'.padEnd(tooLong));
     const result = await backupKV(env.ROUTES, env.BACKUP_BUCKET, '20260115');
-    expect(result).toMatchObject({ skippedOverLineLimit: 1, skippedLargeNumber: 0 });
-    expect(values.mock.calls.filter(([value]) => (value as unknown[]).length > 1000)).toEqual([]);
-    values.mockRestore();
+    expect(result).toMatchObject({ skippedOverLineLimit: 2, skippedNotJson: 0, totalRoutes: 0 });
+    expect(parse.mock.calls.filter(([text]) => text.length >= tooLong)).toEqual([]);
+    parse.mockRestore();
     warn.mockRestore();
   });
 
-  it('counts a key that is not JSON once when the listing returns it twice', async () => {
+  it('goes by the line limit before it looks for large numbers', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const key = 'links.example.com:/broken';
-    const kv = {
-      list: async ({ prefix }: KVNamespaceListOptions) => ({
-        keys: prefix === 'links.example.com:' ? [{ name: key }, { name: key }] : [],
-        list_complete: true,
-      }),
-      get: async (keys: string[]) => new Map(keys.map(name => [name, 'x'])),
-    } as unknown as KVNamespace;
-    const result = await backupKV(kv, env.BACKUP_BUCKET, '20260115');
-    expect(result.skippedNotJson).toBe(1);
-    expect(warn).toHaveBeenCalledOnce();
+    // Each character is one in the text and two bytes in the line
+    const text = JSON.stringify({ n: 0, a: 'é'.repeat(600_000) }).replace('0', '1e999');
+    await env.ROUTES.put('links.example.com:/wide', text);
+    const result = await backupKV(env.ROUTES, env.BACKUP_BUCKET, '20260115');
+    expect(result).toMatchObject({ skippedOverLineLimit: 1, skippedLargeNumber: 0 });
+    warn.mockRestore();
+  });
+
+  it.each([
+    ['is not JSON', 'x', 'skippedNotJson'],
+    ['is too long', ' '.repeat(MAX_RECORD_LINE_BYTES + 1), 'skippedOverLineLimit'],
+    ['has a number too large', '1e999', 'skippedLargeNumber'],
+  ] as const)(
+    'counts a key once whose value %s, when it is listed twice',
+    async (_what, text, name) => {
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const key = 'links.example.com:/broken';
+      const kv = {
+        list: async ({ prefix }: KVNamespaceListOptions) => ({
+          keys: prefix === 'links.example.com:' ? [{ name: key }, { name: key }] : [],
+          list_complete: true,
+        }),
+        get: async (keys: string[]) => new Map(keys.map(each => [each, text])),
+      } as unknown as KVNamespace;
+      const result = await backupKV(kv, env.BACKUP_BUCKET, '20260115');
+      const left = { skippedNotJson: 0, skippedOverLineLimit: 0, skippedLargeNumber: 0 };
+      expect(result).toMatchObject({ ...left, [name]: 1, totalRoutes: 0 });
+      expect(warn).toHaveBeenCalledOnce();
+      warn.mockRestore();
+    },
+  );
+
+  it('counts a key once whose value changed between its two listings', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const key = 'links.example.com:/changing';
+    const run = (...texts: string[]) => {
+      let pages = 0;
+      const kv = {
+        list: async ({ prefix, cursor }: KVNamespaceListOptions) => ({
+          keys: prefix === 'links.example.com:' ? [{ name: key }] : [],
+          ...(prefix === 'links.example.com:' && !cursor
+            ? { list_complete: false, cursor: 'next' }
+            : { list_complete: true }),
+        }),
+        get: async () => new Map([[key, texts[pages++]]]),
+      } as unknown as KVNamespace;
+      return backupKV(kv, env.BACKUP_BUCKET, '20260116');
+    };
+    expect(await run('x', '{"a":1}')).toMatchObject({ skippedNotJson: 1, totalRoutes: 0 });
+    await expect(run('{"a":1}', 'x')).rejects.toThrow('Backup contains a duplicate key');
     warn.mockRestore();
   });
 

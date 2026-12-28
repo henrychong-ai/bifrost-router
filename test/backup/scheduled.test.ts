@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gzipCompress } from '../../src/backup/compress';
+import { dueAt } from '../../src/backup/days';
 import { checkBackupHealth } from '../../src/backup/health';
 import { ArchiveExistsError, backupKV } from '../../src/backup/kv';
 import { handleScheduled } from '../../src/backup/scheduled';
@@ -113,7 +114,7 @@ describe('handleScheduled', () => {
     // Freeze the date (only Date: timers and I/O run as normal), so a run that
     // straddles UTC midnight cannot name a different day than todayDate()
     vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-10-05T20:00:30Z'));
+    vi.setSystemTime(dueAt('20261005') + 30_000);
   });
 
   afterEach(() => {
@@ -245,7 +246,7 @@ describe('handleScheduled', () => {
     expect(calls[0]?.options?.customMetadata).toEqual({
       date: todayDate(),
       type: 'kv-routes',
-      dueAt: String(Date.parse('2026-10-05T20:00:00Z')),
+      dueAt: String(dueAt('20261005')),
       routeCount: '1',
       runId: expect.any(String),
       skippedNotJson: '0',

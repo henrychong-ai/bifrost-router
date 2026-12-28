@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { backupArchiveKey } from '../src/backup/constants';
+import { BACKUP_CRON, backupArchiveKey } from '../src/backup/constants';
 import { DAY_MS, dayOf, dueAt } from '../src/backup/days';
 import { SIZE_LOG_MESSAGE } from '../src/db/size-watch';
 import worker from '../src/index';
@@ -74,7 +74,7 @@ describe('scheduled backup cron', () => {
     );
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    const settled = await runCron('0 20 * * *', env as unknown as Bindings);
+    const settled = await runCron(BACKUP_CRON, env as unknown as Bindings);
 
     const lines = log.mock.calls.map(args => String(args[0]));
     expect(
@@ -86,7 +86,7 @@ describe('scheduled backup cron', () => {
   it('logs a failed backup with its error, then rejects its waitUntil (v1.37.1)', async () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const settled = await runCron('0 20 * * *', {
+    const settled = await runCron(BACKUP_CRON, {
       ...env,
       BACKUP_BUCKET: undefined,
     } as unknown as Bindings);
@@ -110,7 +110,7 @@ describe('scheduled backup cron', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     await env.ROUTES.put('links.example.com:/large', '{"a":1e999}');
-    const [backup] = await runCron('0 20 * * *', env as unknown as Bindings);
+    const [backup] = await runCron(BACKUP_CRON, env as unknown as Bindings);
     await env.ROUTES.delete('links.example.com:/large');
     expect(backup.status).toBe('fulfilled');
     expect(error.mock.calls.map(args => String(args[0]))).toEqual([
@@ -130,7 +130,7 @@ describe('scheduled backup cron', () => {
       vi.spyOn(console, level).mockImplementation(() => {}),
     );
     try {
-      const [backup] = await runCron('0 20 * * *', env as unknown as Bindings);
+      const [backup] = await runCron(BACKUP_CRON, env as unknown as Bindings);
       expect(backup.status).toBe('fulfilled');
       const logged = spies.flatMap(spy =>
         spy.mock.calls
@@ -163,7 +163,7 @@ describe('scheduled backup cron', () => {
       },
     } as unknown as KVNamespace;
 
-    const [backup] = await runCron('0 20 * * *', {
+    const [backup] = await runCron(BACKUP_CRON, {
       ...env,
       ROUTES: failingKv,
     } as unknown as Bindings);
@@ -190,7 +190,7 @@ describe('scheduled backup cron', () => {
       },
     } as unknown as KVNamespace;
 
-    const [backup] = await runCron('0 20 * * *', {
+    const [backup] = await runCron(BACKUP_CRON, {
       ...env,
       ROUTES: failingKv,
     } as unknown as Bindings);
@@ -208,7 +208,7 @@ describe('scheduled backup cron', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { db, pruned } = pruneDb();
 
-    const settled = await runCron('0 20 * * *', {
+    const settled = await runCron(BACKUP_CRON, {
       ...env,
       BACKUP_BUCKET: undefined,
       DB: db,
@@ -225,7 +225,7 @@ describe('scheduled backup cron', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const { db, pruned } = pruneDb();
 
-    const settled = await runCron('0 20 * * *', {
+    const settled = await runCron(BACKUP_CRON, {
       ...env,
       DB: db,
       UNIFIED_TRAFFIC_CUTOVER_AT: '2999-01-01T00:00:00Z',
@@ -263,7 +263,7 @@ describe('scheduled backup alerting', () => {
       vi.spyOn(console, level).mockImplementation(() => {}),
     );
 
-    const [backup] = await runCron('0 20 * * *', {
+    const [backup] = await runCron(BACKUP_CRON, {
       ...env,
       BACKUP_BUCKET: undefined,
     } as unknown as Bindings);
@@ -281,7 +281,7 @@ describe('scheduled backup alerting', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const [backup] = await runCron('0 20 * * *', configured(unbound));
+    const [backup] = await runCron(BACKUP_CRON, configured(unbound));
 
     expect(fetch).toHaveBeenCalledOnce();
     const [url, init] = vi.mocked(fetch).mock.calls[0] ?? [];
@@ -301,7 +301,7 @@ describe('scheduled backup alerting', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const [backup] = await runCron('0 20 * * *', configured());
+    const [backup] = await runCron(BACKUP_CRON, configured());
 
     expect(backup).toEqual({ status: 'fulfilled', value: undefined });
     // The test store holds far fewer routes than the default minimum (100),
@@ -320,7 +320,7 @@ describe('scheduled backup alerting', () => {
     const key = backupArchiveKey(dayOf(lastDue()));
     await env.BACKUP_BUCKET.put(key, 'x', { customMetadata: { routeCount: '1' } });
 
-    const [backup] = await runCron('0 20 * * *', configured());
+    const [backup] = await runCron(BACKUP_CRON, configured());
 
     const reason =
       'The archive already stored for this night does not verify: nothing was replaced';
@@ -343,7 +343,7 @@ describe('scheduled backup alerting', () => {
       return slackOk();
     });
 
-    const [backup] = await runCron('0 20 * * *', configured(unbound)).then(settled => {
+    const [backup] = await runCron(BACKUP_CRON, configured(unbound)).then(settled => {
       order.push('invocation settled');
       return settled;
     });
@@ -358,8 +358,8 @@ describe('scheduled backup alerting', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    const [succeeded] = await runCron('0 20 * * *', configured());
-    const [failed] = await runCron('0 20 * * *', configured(unbound));
+    const [succeeded] = await runCron(BACKUP_CRON, configured());
+    const [failed] = await runCron(BACKUP_CRON, configured(unbound));
 
     expect(succeeded).toEqual({ status: 'fulfilled', value: undefined });
     expect(((failed as PromiseRejectedResult).reason as Error).message).toBe(

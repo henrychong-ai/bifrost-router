@@ -7,7 +7,8 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gzipCompress } from '../../src/backup/compress';
-import { BACKUP_CRON } from '../../src/backup/constants';
+import { BACKUP_CRON, BACKUP_DUE_HOUR_UTC } from '../../src/backup/constants';
+import { dayStart, dueAt } from '../../src/backup/days';
 import {
   checkBackupHealth,
   EARLIER_CHECK_LIMIT_REACHED,
@@ -23,9 +24,6 @@ import { createSettlingExecutionContext } from '../helpers';
 const ROUTES = 120;
 let archive: ArrayBuffer;
 
-/** When the backup of a YYYYMMDD day is due. */
-const due = (date: string): number =>
-  Date.parse(`${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}T20:00:00Z`);
 const MINUTE = 60_000;
 
 interface Day {
@@ -39,7 +37,7 @@ interface Day {
 
 /** When an object of `date` was stored: a minute after it was due, unless given. */
 const at = (date: string, value: number | null | undefined) =>
-  value === undefined ? due(date) + MINUTE : value;
+  value === undefined ? dueAt(date) + MINUTE : value;
 
 const manifestOf = (date: string, timestamp: number): string =>
   JSON.stringify({
@@ -66,7 +64,7 @@ function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolea
       file === 'manifest.json'
         ? (day.manifestSize ?? text.length)
         : (day.archiveSize ?? archive.byteLength);
-    const customMetadata = { dueAt: String(due(date)) };
+    const customMetadata = { dueAt: String(dueAt(date)) };
     return { key, size, uploaded: new Date(stored), etag: `${date}-${file}`, text, customMetadata };
   };
   return {
@@ -100,7 +98,7 @@ beforeEach(async () => {
     ).join('\n'),
   );
   vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(new Date('2026-03-10T21:00:00Z'));
+  vi.setSystemTime(dueAt('20260310') + 60 * MINUTE);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -110,7 +108,7 @@ afterEach(() => {
 /** The days up to `last`, newest first. */
 const row = (last: string, count: number) =>
   Array.from({ length: count }, (_, index) =>
-    new Date(due(last) - index * 24 * 60 * MINUTE).toISOString().slice(0, 10).replaceAll('-', ''),
+    new Date(dueAt(last) - index * 24 * 60 * MINUTE).toISOString().slice(0, 10).replaceAll('-', ''),
   );
 const kept = (days: string[], oldest: Day = {}) =>
   bucketOf(Object.fromEntries(days.map((day, i) => [day, i === days.length - 1 ? oldest : {}])));
@@ -154,7 +152,7 @@ describe('old backups that the bucket removes', () => {
 
 /** What is missed on this day of March, with nothing on the 9th and every other night sound. */
 const missedOn = async (latest: number) => {
-  vi.setSystemTime(due(`202603${latest}`) + 60 * MINUTE);
+  vi.setSystemTime(dueAt(`202603${latest}`) + 60 * MINUTE);
   const days = [8, ...Array.from({ length: latest - 9 }, (_, i) => 10 + i)];
   const stored = days.map(day => [`202603${String(day).padStart(2, '0')}`, {}]);
   const health = await checkBackupHealth(bucketOf(Object.fromEntries(stored)));
@@ -175,7 +173,7 @@ describe('days without a usable backup', () => {
   });
 
   it('reports a gap before the newest backup, across a month end', async () => {
-    vi.setSystemTime(new Date('2026-03-02T21:00:00Z'));
+    vi.setSystemTime(dueAt('20260302') + 60 * MINUTE);
     const health = await checkBackupHealth(bucketOf({ 20260302: {}, 20260226: {} }));
     expect(health.status).toBe('warning');
     expect(health.missedBackups).toEqual([
@@ -204,19 +202,19 @@ describe('days without a usable backup', () => {
   });
 
   it.each([
-    ['at the end of its grace', '2026-03-10T21:00:00Z', []],
+    ['at the end of its grace', dueAt('20260310') + 60 * MINUTE, []],
     [
       'just after it',
-      '2026-03-10T21:00:00.001Z',
+      dueAt('20260310') + 60 * MINUTE + 1,
       [{ from: '20260310', to: '20260310', days: 1, state: 'late' }],
     ],
     [
       'two days on',
-      '2026-03-12T20:30:00Z',
+      dueAt('20260312') + 30 * MINUTE,
       [{ from: '20260310', to: '20260311', days: 2, state: 'late' }],
     ],
   ])('names a day whose backup never came: %s', async (_when, now, missed) => {
-    vi.setSystemTime(new Date(now));
+    vi.setSystemTime(now);
     const health = await checkBackupHealth(bucketOf({ 20260309: {}, 20260308: {} }));
     expect(health.missedBackups).toEqual(missed);
   });
@@ -226,26 +224,37 @@ describe('days without a usable backup', () => {
     expect(await missedOn(17)).toEqual([]);
   });
 
+  it('says no more of an old gap once a sound backup had followed it', async () => {
+    vi.setSystemTime(dueAt('20260320') + 60 * MINUTE);
+    const health = await checkBackupHealth(
+      bucketOf({ 20260320: {}, 20260319: {}, 20260310: {}, 20260305: {} }),
+    );
+    // The gap from the 11th on reaches into the week before; that from the 6th on does not
+    expect(health.missedBackups).toEqual([
+      { from: '20260311', to: '20260318', days: 8, state: 'missing' },
+    ]);
+  });
+
   it('names a backup that was stored late for a week too', async () => {
     const days = Object.fromEntries(
       Array.from({ length: 9 }, (_, i) => [`202603${10 + i}`, {} as Day]),
     );
-    days['20260311'] = { archiveAt: due('20260311') + 14 * 60 * MINUTE };
+    days['20260311'] = { archiveAt: dueAt('20260311') + 14 * 60 * MINUTE };
     // Just within what a run may take
-    days['20260312'] = { archiveAt: due('20260312') + 75 * MINUTE };
-    vi.setSystemTime(due('20260318') + 60 * MINUTE);
+    days['20260312'] = { archiveAt: dueAt('20260312') + 75 * MINUTE };
+    vi.setSystemTime(dueAt('20260318') + 60 * MINUTE);
     expect(messages(await checkBackupHealth(bucketOf(days)))).toEqual([
       'Backup for 20260311 was stored 14.0 hours after it was due (threshold: 1.25h)',
     ]);
-    vi.setSystemTime(due('20260319') + 60 * MINUTE);
+    vi.setSystemTime(dueAt('20260319') + 60 * MINUTE);
     expect(messages(await checkBackupHealth(bucketOf({ ...days, 20260319: {} })))).toEqual([]);
   });
 
   it('says that a backup was stored late', async () => {
-    vi.setSystemTime(new Date('2026-03-11T02:00:00Z'));
+    vi.setSystemTime(dueAt('20260310') + 6 * 60 * MINUTE);
     const late = bucketOf({
       // The manifest can name any time (v1.62.0): R2's own counts
-      20260310: { archiveAt: due('20260310') + 90 * MINUTE },
+      20260310: { archiveAt: dueAt('20260310') + 90 * MINUTE },
       20260309: {},
     });
     const health = await checkBackupHealth(late);
@@ -256,16 +265,18 @@ describe('days without a usable backup', () => {
   });
 
   it('counts the age of a run by hand from when it ran', async () => {
-    vi.setSystemTime(new Date('2026-03-10T21:00:00Z'));
-    const byHand = bucketOf({ 20260310: { manifestAt: Date.parse('2026-03-10T09:00:00Z') } });
+    vi.setSystemTime(dueAt('20260310') + 60 * MINUTE);
+    const byHand = bucketOf({ 20260310: { manifestAt: dueAt('20260310') - 11 * 60 * MINUTE } });
     const health = await checkBackupHealth(byHand);
     expect(health.lastBackup).toMatchObject({
       ageHours: 12,
-      timestamp: '2026-03-10T09:00:00.000Z',
+      timestamp: new Date(dueAt('20260310') - 11 * 60 * MINUTE).toISOString(),
     });
   });
 
   it('ignores a folder that is not a day, and warns of one for a day to come', async () => {
+    // Still the same day, whatever the hour
+    vi.setSystemTime(dueAt('20260310') + 20 * MINUTE);
     const health = await checkBackupHealth(
       bucketOf({ 20269999: {}, 20260230: {}, 20260311: {}, 20260310: {}, 20260309: {} }),
     );
@@ -285,7 +296,7 @@ describe('days without a usable backup', () => {
   });
 
   it('ignores a folder that is no day, also between two backups', async () => {
-    vi.setSystemTime(new Date('2026-03-01T21:00:00Z'));
+    vi.setSystemTime(dueAt('20260301') + 60 * MINUTE);
     // 20260230 sorts between them, and read as a date it would be 2 March
     const bucket = bucketOf({ 20260301: {}, 20260230: { manifestAt: null }, 20260228: {} });
     const health = await checkBackupHealth(bucket);
@@ -305,18 +316,21 @@ describe('days without a usable backup', () => {
 
   it.each([
     // Late from 24 hours + the grace: what the warning age allows beyond a day
-    [27, '2026-03-10T23:00:00Z', 0],
-    [27, '2026-03-10T23:00:01Z', 1],
+    [27, 3 * 60, 0],
+    [27, 3 * 60 + 1, 1],
     // A warning age under a day gives no negative grace
-    [20, '2026-03-10T20:00:00Z', 0],
-    [20, '2026-03-10T20:00:01Z', 1],
-  ])('with a warning age of %i hours, %s finds %i late day(s)', async (hours, now, late) => {
-    vi.setSystemTime(new Date(now));
-    const health = await checkBackupHealth(bucketOf({ 20260309: {}, 20260308: {} }), {
-      warningAgeHours: hours,
-    });
-    expect(health.missedBackups).toHaveLength(late);
-  });
+    [20, 0, 0],
+    [20, 1, 1],
+  ])(
+    'with a warning age of %i hours, %i minutes after the due time: %i late day(s)',
+    async (hours, after, late) => {
+      vi.setSystemTime(dueAt('20260310') + after * MINUTE);
+      const health = await checkBackupHealth(bucketOf({ 20260309: {}, 20260308: {} }), {
+        warningAgeHours: hours,
+      });
+      expect(health.missedBackups).toHaveLength(late);
+    },
+  );
 
   it('stops after a week of cut-short runs and says so', async () => {
     const days: Record<string, Day> = { 20260310: {} };
@@ -340,10 +354,10 @@ describe('days without a usable backup', () => {
 });
 
 describe('a backup that is being written', () => {
-  const writing: Day = { manifestAt: null, archiveAt: due('20260310') + 5_000 };
+  const writing: Day = { manifestAt: null, archiveAt: dueAt('20260310') + 5_000 };
 
   it('is named, and the one before it is examined', async () => {
-    vi.setSystemTime(due('20260310') + MINUTE);
+    vi.setSystemTime(dueAt('20260310') + MINUTE);
     const health = await checkBackupHealth(bucketOf({ 20260310: writing, 20260309: {} }));
     expect(health).toMatchObject({
       status: 'healthy',
@@ -355,18 +369,40 @@ describe('a backup that is being written', () => {
   });
 
   it('may carry a time up to 5 minutes before the due time', async () => {
-    const early: Day = { manifestAt: null, archiveAt: due('20260310') - 5 * MINUTE };
+    const early: Day = { manifestAt: null, archiveAt: dueAt('20260310') - 5 * MINUTE };
     const bucket = bucketOf({ 20260310: early, 20260309: {} });
     for (const now of [-5 * MINUTE, MINUTE]) {
-      vi.setSystemTime(due('20260310') + now);
+      vi.setSystemTime(dueAt('20260310') + now);
       expect(await checkBackupHealth(bucket)).toMatchObject({ backupInProgress: '20260310' });
     }
-    vi.setSystemTime(due('20260310') - 5 * MINUTE - 1);
+    vi.setSystemTime(dueAt('20260310') - 5 * MINUTE - 1);
     expect(await checkBackupHealth(bucket)).not.toHaveProperty('backupInProgress');
   });
 
+  it('goes by the hour it was stored under, and only for as long as a run may take', async () => {
+    // Stored under another hour of that day, before it was moved to today's
+    const own = dayStart('20260310') + ((BACKUP_DUE_HOUR_UTC + 7) % 24) * 60 * MINUTE;
+    const underOwn = (archiveAt: number) => {
+      const bucket = bucketOf({ 20260310: { manifestAt: null, archiveAt }, 20260309: {} });
+      const head = async (key: string) => {
+        const object = await bucket.head(key);
+        const customMetadata = { dueAt: String(own) };
+        return object && key.includes('20260310') ? { ...object, customMetadata } : object;
+      };
+      return { ...bucket, head } as unknown as R2Bucket;
+    };
+    const inProgress = async (now: number, archiveAt: number) => {
+      vi.setSystemTime(now);
+      return (await checkBackupHealth(underOwn(archiveAt))).backupInProgress;
+    };
+    expect(await inProgress(own + MINUTE, own + 5_000)).toBe('20260310');
+    expect(await inProgress(dueAt('20260310') + MINUTE, own + 5_000)).toBeUndefined();
+    expect(await inProgress(own + MINUTE, own + RUN_IN_PROGRESS_MS + 1)).toBeUndefined();
+    expect(await inProgress(own + MINUTE, own - 5 * MINUTE - 1)).toBeUndefined();
+  });
+
   it('is a warning when it is the first one', async () => {
-    vi.setSystemTime(due('20260310') + MINUTE);
+    vi.setSystemTime(dueAt('20260310') + MINUTE);
     const health = await checkBackupHealth(bucketOf({ 20260310: writing }));
     expect(health).toMatchObject({
       status: 'warning',
@@ -380,12 +416,12 @@ describe('a backup that is being written', () => {
     [
       'an archive from over 5 minutes before the due time',
       MINUTE,
-      { ...writing, archiveAt: due('20260310') - 5 * MINUTE - 1 },
+      { ...writing, archiveAt: dueAt('20260310') - 5 * MINUTE - 1 },
     ],
     ['an empty archive', MINUTE, { ...writing, archiveSize: 0 }],
     ['no archive', MINUTE, { ...writing, archiveAt: null }],
   ])('%s is not one: critical', async (_what, sinceDue, day) => {
-    vi.setSystemTime(due('20260310') + sinceDue);
+    vi.setSystemTime(dueAt('20260310') + sinceDue);
     const health = await checkBackupHealth(bucketOf({ 20260310: day, 20260309: {} }));
     expect(health.status).toBe('critical');
     expect(health.lastBackup?.date).toBe('20260310');
@@ -394,7 +430,7 @@ describe('a backup that is being written', () => {
 
   it('is not assumed when R2 cannot answer', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
-    vi.setSystemTime(due('20260310') + MINUTE);
+    vi.setSystemTime(dueAt('20260310') + MINUTE);
     const health = await checkBackupHealth(
       bucketOf({ 20260310: writing, 20260309: {} }, key => key.includes('20260310')),
     );
@@ -455,7 +491,7 @@ describe('the day a run belongs to', () => {
   it('is the day it was due, also when it starts after midnight UTC', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.setSystemTime(new Date('2026-03-11T00:04:00Z'));
-    const result = await handleScheduled(env as unknown as Bindings, due('20260310'));
+    const result = await handleScheduled(env as unknown as Bindings, dueAt('20260310'));
     expect(result.manifest?.date).toBe('20260310');
     expect(await env.BACKUP_BUCKET.head('daily/20260310/manifest.json')).not.toBeNull();
     expect(await env.BACKUP_BUCKET.head('daily/20260311/manifest.json')).toBeNull();
@@ -468,7 +504,7 @@ describe('the day a run belongs to', () => {
     await worker.scheduled(
       {
         cron: BACKUP_CRON,
-        scheduledTime: due('20260401'),
+        scheduledTime: dueAt('20260401'),
         type: 'scheduled',
       } as unknown as ScheduledEvent,
       env as unknown as Bindings,

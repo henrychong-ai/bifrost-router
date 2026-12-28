@@ -350,6 +350,7 @@ describe('backup content verification', () => {
     expect(await verifyBackupArchive(env.BACKUP_BUCKET, manifest.kv.file, 2)).toEqual({
       records: 2,
       inflatedBytes: new TextEncoder().encode(text).byteLength,
+      domains: [],
       countSource: 'manifest',
     });
     await expect(verifyBackupArchive(env.BACKUP_BUCKET, manifest.kv.file, 3)).rejects.toThrow(
@@ -398,7 +399,15 @@ describe('backup content verification', () => {
 describe('verification before and after the write', () => {
   it('verifies archive bytes in memory with the same checks as a stored archive', async () => {
     const good = new Uint8Array(await gzipCompress('{"key":"a","value":1}\n{"key":"b","value":2}'));
-    expect(await verifyArchiveBytes(good, 2)).toEqual({ records: 2, inflatedBytes: 43 });
+    expect(await verifyArchiveBytes(good, 2)).toEqual({
+      records: 2,
+      inflatedBytes: 43,
+      domains: [],
+    });
+    const keys = ['b.example:/1', 'qr:a.example:x', 'b.example:/qr:c:d', 'none'];
+    const named = keys.map(key => JSON.stringify({ key, value: 1 })).join('\n');
+    const scan = await verifyArchiveBytes(new Uint8Array(await gzipCompress(named)), 4);
+    expect(scan.domains).toEqual(['b.example', 'a.example']);
     await expect(verifyArchiveBytes(good, 1)).rejects.toThrow(BACKUP_ERRORS.countMismatch);
     const duplicate = new Uint8Array(
       await gzipCompress('{"key":"a","value":1}\n{"key":"a","value":2}'),
@@ -866,6 +875,7 @@ describe('record lines', () => {
       expect(await verifyBackupArchive(chunkedBucket(chunks), 'k', 40)).toEqual({
         records: 40,
         inflatedBytes: new TextEncoder().encode(text).byteLength,
+        domains: [],
         countSource: 'manifest',
       });
     }

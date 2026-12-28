@@ -195,6 +195,8 @@ export function isFixedBackupFailureText(text: unknown): text is string {
 export interface ArchiveScan {
   records: number;
   inflatedBytes: number;
+  /** The domains its keys name (`{domain}:…`, `qr:{domain}:…`), in their order. */
+  domains: string[];
 }
 
 /** A stored archive as verified, with where its expected count came from. */
@@ -355,6 +357,17 @@ export function hasOnlyFiniteNumbers(value: unknown): boolean {
   return true;
 }
 
+/** The domains that keys name, each once. */
+function domainsOf(keys: Iterable<string>): string[] {
+  const domains = new Set<string>();
+  for (const key of keys) {
+    const rest = key.startsWith('qr:') ? key.slice(3) : key;
+    const end = rest.indexOf(':');
+    if (end > 0) domains.add(rest.slice(0, end));
+  }
+  return [...domains];
+}
+
 /** Text of an archive's bytes: bytes that are no UTF-8 are damage. */
 function decodeArchive(decoder: TextDecoder, bytes: Uint8Array): string {
   try {
@@ -501,7 +514,7 @@ async function scanArchiveStream(
     }
     consume(decodeLine(line.take()));
     if (keys.size !== expectedCount) throw new BackupIntegrityError(BACKUP_ERRORS.countMismatch);
-    return { records: keys.size, inflatedBytes };
+    return { records: keys.size, inflatedBytes, domains: domainsOf(keys) };
   } catch (error) {
     // Our own fixed messages and body read failures pass through. No other error is
     // known to come of damaged bytes; it can quote them, so it is not reported

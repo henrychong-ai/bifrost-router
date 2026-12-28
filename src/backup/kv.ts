@@ -82,13 +82,14 @@ interface RecordLine {
  * The archive's line for a stored text, `null` for a stored `null`, or why it can have none.
  * A value nested so deep that it cannot be written again (reading it goes without
  * recursion, writing it does not) is as good as not JSON. The error is dropped: it can
- * quote the value. Numbers are looked at last, and only within the line limit: that needs
- * memory for each part of the value, and one huge value must not end the run.
+ * quote the value. A text longer than a line may be is not parsed, and numbers are looked at
+ * last: both need memory for each part of the value, and one huge value must not end the run.
  */
 function lineOf(
   key: string,
   text: string,
 ): RecordLine | null | typeof NOT_JSON | typeof OVER_LINE_LIMIT | typeof LARGE_NUMBER {
+  if (text.length > MAX_RECORD_LINE_BYTES) return OVER_LINE_LIMIT;
   try {
     const value: unknown = JSON.parse(text);
     if (value === null) return null;
@@ -160,12 +161,14 @@ export async function backupKV(
   // One serialised NDJSON line per record, in listing order
   const lines: string[] = [];
   const seenKeys = new Set<string>();
-  // Keys of values that are not JSON: one that is listed twice is counted once
-  const notJsonKeys = new Set<string>();
+  // Keys that were left out: one that is listed twice is counted once
+  const skippedKeys = new Set<string>();
   // Bytes of the NDJSON so far, exactly as `lines.join('\n')` builds it: n
   // records carry n - 1 newlines, so backupKV and verifyArchiveBytes (which
   // caps the inflated bytes) agree on the cap to the byte (v1.40.0)
   let ndjsonBytes = 0;
+  // Values that are not JSON, skipped (v1.38.0)
+  let skippedNotJson = 0;
   // Records over the line limit, skipped (v1.40.0), and the first of their keys
   let skippedOverLineLimit = 0;
   const skippedOverLineLimitKeys: string[] = [];
@@ -205,34 +208,35 @@ export async function backupKV(
             // `""`): a truthiness check dropped them and the restore lost the
             // record.
             const text = texts.get(name) ?? null;
-            if (text === null) continue;
+            if (text === null || skippedKeys.has(name)) continue;
+            if (seenKeys.has(name)) throw new BackupIntegrityError(BACKUP_ERRORS.duplicateKey);
             const record = lineOf(name, text);
             if (record === NOT_JSON) {
               // Skipped and counted (v1.38.0); the log names the key only
-              if (!notJsonKeys.has(name)) {
-                console.warn(`[Backup] ${BACKUP_SKIPPED_NOT_JSON}: ${name}`);
-              }
-              notJsonKeys.add(name);
+              console.warn(`[Backup] ${BACKUP_SKIPPED_NOT_JSON}: ${name}`);
+              skippedNotJson += 1;
+              skippedKeys.add(name);
               continue;
             }
             // A stored JSON `null` is skipped, as the 'json' read returned it
             if (record === null) continue;
-            if (seenKeys.has(name)) throw new BackupIntegrityError(BACKUP_ERRORS.duplicateKey);
-            seenKeys.add(name);
             if (record === LARGE_NUMBER) {
               console.warn(`[Backup] ${BACKUP_SKIPPED_LARGE_NUMBER}: ${name}`);
               skippedLargeNumber += 1;
+              skippedKeys.add(name);
               continue;
             }
             // One record verification would refuse is skipped and named
             if (record === OVER_LINE_LIMIT) {
               console.warn(`[Backup] ${BACKUP_SKIPPED_OVER_LINE_LIMIT}: ${name}`);
               skippedOverLineLimit += 1;
+              skippedKeys.add(name);
               if (skippedOverLineLimitKeys.length < MAX_REPORTED_SKIPPED_KEYS) {
                 skippedOverLineLimitKeys.push(name);
               }
               continue;
             }
+            seenKeys.add(name);
             const separatorBytes = lines.length > 0 ? 1 : 0;
             ndjsonBytes += separatorBytes + record.bytes;
             // The whole store past the cap fails the run, writing nothing
@@ -253,7 +257,6 @@ export async function backupKV(
   // NDJSON and its gzip at once.
   onStep('archive');
   const recordCount = lines.length;
-  const skippedNotJson = notJsonKeys.size;
   let ndjson = lines.join('\n');
   lines.length = 0;
   const compressed = await gzipCompress(ndjson);

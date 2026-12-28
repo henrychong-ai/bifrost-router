@@ -182,17 +182,21 @@ export type NightFault =
  * Whether the two files of a stored night can be its backup. The one place that
  * says so: for the run that finds them, and for health with the latest night and those
  * before it. Whether the archive reads back is for `verifyArchiveObject`; `records` is what
- * it counted. Without a manifest there is only the archive to judge.
+ * it counted. Without a manifest there is only the archive to judge. `sha256` is taken for
+ * the archive's when R2's answer names none, to ask for every other fault first.
  */
 export function nightFaults(
   date: string,
   archive: R2Object,
   manifest: BackupManifest | null,
   records?: number,
+  sha256?: string,
 ): NightFault[] {
   const faults: NightFault[] = [];
   if (isStoredEarly(date, archive)) faults.push('early');
-  if (manifest && !isManifestOf(manifest, describeArchive(archive, records))) faults.push('misfit');
+  const found = describeArchive(archive, records);
+  const identity = { ...found, sha256: found.sha256 ?? sha256 };
+  if (manifest && !isManifestOf(manifest, identity)) faults.push('misfit');
   return faults;
 }
 

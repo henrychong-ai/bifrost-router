@@ -23,6 +23,7 @@
 
 import { env } from 'cloudflare:test';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dueAt } from '../../src/backup/days';
 import { _internal, handleR2EventBatch, type R2EventMessage } from '../../src/queue/r2-events';
 import type { Bindings } from '../../src/types';
 
@@ -159,6 +160,10 @@ async function insertBifrostAudit(
   return result.id;
 }
 
+/** So many seconds after the backup of this night was due. */
+const after = (night: string, seconds: number) =>
+  new Date(dueAt(night) + seconds * 1000).toISOString();
+
 const eventRows = async () => (await allAudit()).filter(row => row.source === 'r2_event');
 
 /** What an event in the backup bucket is credited to. */
@@ -207,7 +212,7 @@ describe('handleR2EventBatch', () => {
         makeEvent({
           bucket: 'bifrost-backups',
           object: { key: 'daily/20260101/kv-routes.ndjson.gz', size: 1 },
-          eventTime: '2026-01-01T20:00:30Z',
+          eventTime: after('20260101', 30),
         }),
         'r2-event-system-attributed',
       ],
@@ -600,7 +605,7 @@ describe('handleR2EventBatch', () => {
         makeEvent({
           bucket: 'bifrost-backups',
           object: { key: 'daily/20260610/kv-routes.ndjson.gz', size: 2048 },
-          eventTime: '2026-06-10T20:00:40Z',
+          eventTime: after('20260610', 40),
         }),
       ]);
       await handleR2EventBatch(batch, envWith('on'));
@@ -612,22 +617,22 @@ describe('handleR2EventBatch', () => {
       expect(rows[0].action).toBe('r2_object_create');
     });
 
-    const NIGHT = '2026-06-10T20:00:12Z';
+    const NIGHT = after('20260610', 12);
     const MANIFEST = 'daily/20260610/manifest.json';
 
     it.each([
       ['daily/20260610/kv-routes.ndjson.gz', NIGHT],
       [MANIFEST, NIGHT],
       // The clocks differ a little; a run may start an hour late and take 15 minutes
-      [MANIFEST, '2026-06-10T19:55:00Z'],
-      [MANIFEST, '2026-06-10T21:15:00Z'],
+      [MANIFEST, after('20260610', -5 * 60)],
+      [MANIFEST, after('20260610', 75 * 60)],
     ])('credits %s, stored at %s, to the backup run (v1.62.0)', async (key, at) => {
       expect(await creditOf(key, at)).toBe('bifrost-scheduled-backup');
     });
 
     it.each<[string, string, string, Partial<R2EventMessage>?]>([
-      ['before the run', MANIFEST, '2026-06-10T19:54:59Z'],
-      ['long after the run', MANIFEST, '2026-06-10T21:15:01Z'],
+      ['before the run', MANIFEST, after('20260610', -5 * 60 - 1)],
+      ['long after the run', MANIFEST, after('20260610', 75 * 60 + 1)],
       ['for the next night', 'daily/20260611/manifest.json', NIGHT],
       ['for the night before', 'daily/20260609/manifest.json', NIGHT],
       ['under another name', 'daily/20260610/notes.txt', NIGHT],

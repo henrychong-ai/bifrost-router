@@ -1,7 +1,7 @@
 /**
  * The archives of the latest night and the 7 before it that the health check read back and
- * found sound. While the archive of a night still has the recorded ETag and the same
- * `routeCount`, its content is not read again. One that is damaged is not recorded, and read
+ * found sound. While the archive of a night still has the recorded ETag and is held against
+ * the same number of records, its content is not read again. One that is damaged is not recorded, and read
  * again each time: a wrong record must not condemn a good night.
  *
  * One KV key in the routes namespace, outside every route and QR prefix, so
@@ -19,11 +19,18 @@ import { inTime } from './time-limit';
 /** The KV key holding the record. */
 export const VERIFIED_ARCHIVE_KEY = 'backup:verified-archive';
 
+/** The latest night and the 7 before it (MAX_EARLIER_BACKUP_CHECKS). */
+const MAX_KEPT = 8;
+
 const VerifiedArchiveSchema = z
   .object({
     key: z.string().min(1),
-    etag: z.string().min(1),
-    /** The archive's own `routeCount`, which its records were counted against. */
+    // R2 names it without quotes, and refuses a condition that has them
+    etag: z
+      .string()
+      .max(100)
+      .regex(/^[^"]+$/),
+    /** How many records it has: its `routeCount`, or its manifest's count without one. */
     records: z.number().int().nonnegative(),
     inflatedBytes: z.number().int().nonnegative(),
   })
@@ -36,6 +43,7 @@ const VerifiedArchivesSchema = z.object({
   rules: z.literal(VERIFICATION_RULES),
   archives: z
     .array(VerifiedArchiveSchema)
+    .max(MAX_KEPT)
     .refine(archives => new Set(archives.map(({ key }) => key)).size === archives.length),
 });
 
@@ -76,8 +84,11 @@ export function kvVerifiedArchiveStore(kv: KVNamespace): VerifiedArchiveStore {
 
 /** The archives known to be sound, for one health call. */
 export interface KnownArchives {
-  /** The record of this very object, if there is one. */
-  find(key: string, object: R2Object): VerifiedArchive | undefined;
+  /**
+   * The record of this very object, if there is one. `manifestCount`: how many records its
+   * manifest names, for an archive that names none itself.
+   */
+  find(key: string, object: R2Object, manifestCount: number): VerifiedArchive | undefined;
   /** The record under this key, of whatever object. */
   get(key: string): VerifiedArchive | undefined;
   /** Add one, and save it at once: a call that is ended early keeps what it found. */
@@ -92,11 +103,10 @@ export async function knownArchives(
   const stored = store ? await store.read() : [];
   const known = new Map(stored.filter(({ key }) => keys.includes(key)).map(e => [e.key, e]));
   return {
-    find: (key, object) => {
+    find: (key, object, manifestCount) => {
       const entry = known.get(key);
-      const isSame =
-        entry?.etag === object.etag && entry.records === archiveCount(object, 'routeCount');
-      return isSame ? entry : undefined;
+      const count = archiveCount(object, 'routeCount') ?? manifestCount;
+      return entry?.etag === object.etag && entry.records === count ? entry : undefined;
     },
     get: key => known.get(key),
     add: async entry => {

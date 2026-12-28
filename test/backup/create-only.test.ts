@@ -6,13 +6,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backupArchiveKey, backupManifestKey } from '../../src/backup/constants';
+import { dueAt } from '../../src/backup/days';
 import { BACKUP_FAILED_GENERIC } from '../../src/backup/integrity';
 import { handleScheduled } from '../../src/backup/scheduled';
 import type { Bindings } from '../../src/types';
 import { bucketOn, expectComplete, playAll, Store, skipPauses } from './interleave';
 
 const DAY = '20270118';
-const DUE = Date.parse('2027-01-18T20:00:00Z');
+const DUE = dueAt(DAY);
 const ARCHIVE = backupArchiveKey(DAY);
 const MANIFEST = backupManifestKey(DAY);
 const PREFIX = 'example.com:/';
