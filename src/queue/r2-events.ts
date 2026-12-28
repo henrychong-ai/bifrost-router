@@ -1,5 +1,6 @@
 import { and, eq, gte, inArray, lt, lte, notInArray, sql } from 'drizzle-orm';
-import { BACKUP_BUCKET_NAME, BACKUP_DAILY_PREFIX } from '../backup/constants';
+import { isBackupRunWrite } from '../backup/attribution';
+import { BACKUP_BUCKET_NAME } from '../backup/constants';
 import { createDb } from '../db';
 import { insertedRowId } from '../db/inserted-row-id';
 import { auditLogs, r2EventCorrelations, r2EventSeen } from '../db/schema';
@@ -206,6 +207,11 @@ function eventAuditValues(
 }
 
 const EXTERNAL_ACTOR = { login: 'external-unattributed', name: 'External (unattributed)' };
+/** A lifecycle rule of the bucket removed the object: nobody did (v1.62.0). */
+const LIFECYCLE_ACTOR = { login: 'cloudflare-lifecycle', name: 'Cloudflare Lifecycle Rule' };
+/** Who an event that no Bifrost row explains is recorded for. */
+const outsideActor = ({ action }: R2EventMessage) =>
+  action === 'LifecycleDeletion' ? LIFECYCLE_ACTOR : EXTERNAL_ACTOR;
 const BACKUP_ACTOR = { login: 'bifrost-scheduled-backup', name: 'Bifrost Scheduled Backup' };
 const FEEDBACK_ACTOR = { login: 'bifrost-feedback-pipeline', name: 'Bifrost Feedback Pipeline' };
 
@@ -261,6 +267,8 @@ async function claimCorrelation(
   incompleteMoveAuditId?: number;
   unconfirmedAuditId?: number;
 }> {
+  // A lifecycle rule deletes on its own, never for a Bifrost action (v1.62.0)
+  if (event.action === 'LifecycleDeletion') return { outcome: 'unmatched' };
   const compatible = kind === 'create' ? CREATE_COMPATIBLE_ACTIONS : DELETE_COMPATIBLE_ACTIONS;
 
   // Slots already claimed for this kind within the relevant window (bounded —
@@ -372,14 +380,14 @@ async function processFeedbackEvent(
     )
     .limit(1);
 
-  const matched = feedbackRows.length > 0;
+  const matched = feedbackRows.length > 0 && event.action !== 'LifecycleDeletion';
   return recordEventRow(
     db,
     fingerprint,
     eventAuditValues(
       event,
       kind,
-      matched ? FEEDBACK_ACTOR : EXTERNAL_ACTOR,
+      matched ? FEEDBACK_ACTOR : outsideActor(event),
       matched ? { correlatedFeedbackAuditId: feedbackRows[0].id } : {},
     ),
   );
@@ -571,7 +579,7 @@ async function processEvent(
       routeScan,
     );
     const row = await recordEventRow(db, fingerprint, {
-      ...eventAuditValues(event, kind, EXTERNAL_ACTOR, {
+      ...eventAuditValues(event, kind, outsideActor(event), {
         malformedEventTime: true,
         ...(previewImage && { previewImage }),
       }),
@@ -581,11 +589,11 @@ async function processEvent(
   }
   const eventTimeSecs = Math.floor(eventTimeMs / 1000);
 
-  // System attribution: daily backup writes (no per-object Bifrost audit entry).
+  // System attribution: daily backup writes (no per-object Bifrost audit entry). Only what
+  // the run itself stores, when it runs (v1.62.0): any other write is somebody else's.
   const isBackupWrite =
-    kind === 'create' &&
     event.bucket === BACKUP_BUCKET_NAME &&
-    event.object.key.startsWith(BACKUP_DAILY_PREFIX);
+    isBackupRunWrite(event.action, event.object.key, eventTimeMs);
   if (isBackupWrite) {
     const row = await recordEventRow(db, fingerprint, eventAuditValues(event, kind, BACKUP_ACTOR));
     logOutcome(event, 'r2-event-system-attributed', row);
@@ -624,7 +632,7 @@ async function processEvent(
   const row = await recordEventRow(
     db,
     fingerprint,
-    eventAuditValues(event, kind, EXTERNAL_ACTOR, {
+    eventAuditValues(event, kind, outsideActor(event), {
       ...(incompleteMoveAuditId !== undefined && { incompleteMoveAuditId }),
       ...(unconfirmedAuditId !== undefined && { unconfirmedAuditId }),
       ...(previewImage && { previewImage }),

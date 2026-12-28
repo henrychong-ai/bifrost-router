@@ -159,6 +159,18 @@ async function insertBifrostAudit(
   return result.id;
 }
 
+const eventRows = async () => (await allAudit()).filter(row => row.source === 'r2_event');
+
+/** What an event in the backup bucket is credited to. */
+const creditOf = async (key: string, eventTime: string, more: Partial<R2EventMessage> = {}) => {
+  const object = { key, size: 20, eTag: `${key}${eventTime}` };
+  const event = makeEvent({ bucket: 'bifrost-backups', object, eventTime, ...more });
+  await handleR2EventBatch(makeBatch([event]).batch, envWith('on'));
+  const [row] = await allAudit();
+  expect(row).toMatchObject({ source: 'r2_event' });
+  return row?.actor_login;
+};
+
 describe('handleR2EventBatch', () => {
   beforeAll(async () => {
     await env.DB.prepare(AUDIT_DDL).run();
@@ -194,7 +206,8 @@ describe('handleR2EventBatch', () => {
         'a backup write',
         makeEvent({
           bucket: 'bifrost-backups',
-          object: { key: 'daily/20260101/outcome-key.gz', size: 1 },
+          object: { key: 'daily/20260101/kv-routes.ndjson.gz', size: 1 },
+          eventTime: '2026-01-01T20:00:30Z',
         }),
         'r2-event-system-attributed',
       ],
@@ -586,7 +599,8 @@ describe('handleR2EventBatch', () => {
       const { batch } = makeBatch([
         makeEvent({
           bucket: 'bifrost-backups',
-          object: { key: 'daily/20260610/routes.ndjson.gz', size: 2048 },
+          object: { key: 'daily/20260610/kv-routes.ndjson.gz', size: 2048 },
+          eventTime: '2026-06-10T20:00:40Z',
         }),
       ]);
       await handleR2EventBatch(batch, envWith('on'));
@@ -596,6 +610,63 @@ describe('handleR2EventBatch', () => {
       expect(rows[0].actor_login).toBe('bifrost-scheduled-backup');
       expect(rows[0].source).toBe('r2_event');
       expect(rows[0].action).toBe('r2_object_create');
+    });
+
+    const NIGHT = '2026-06-10T20:00:12Z';
+    const MANIFEST = 'daily/20260610/manifest.json';
+
+    it.each([
+      ['daily/20260610/kv-routes.ndjson.gz', NIGHT],
+      [MANIFEST, NIGHT],
+      // The clocks differ a little; a run may start an hour late and take 15 minutes
+      [MANIFEST, '2026-06-10T19:55:00Z'],
+      [MANIFEST, '2026-06-10T21:15:00Z'],
+    ])('credits %s, stored at %s, to the backup run (v1.62.0)', async (key, at) => {
+      expect(await creditOf(key, at)).toBe('bifrost-scheduled-backup');
+    });
+
+    it.each<[string, string, string, Partial<R2EventMessage>?]>([
+      ['before the run', MANIFEST, '2026-06-10T19:54:59Z'],
+      ['long after the run', MANIFEST, '2026-06-10T21:15:01Z'],
+      ['for the next night', 'daily/20260611/manifest.json', NIGHT],
+      ['for the night before', 'daily/20260609/manifest.json', NIGHT],
+      ['under another name', 'daily/20260610/notes.txt', NIGHT],
+      ['deeper than the run writes', 'daily/20260610/x/manifest.json', NIGHT],
+      ['copied there', MANIFEST, NIGHT, { action: 'CopyObject' }],
+      ['uploaded in parts', MANIFEST, NIGHT, { action: 'CompleteMultipartUpload' }],
+      ['deleted', MANIFEST, NIGHT, { action: 'DeleteObject' }],
+    ])('records a backup file %s as external (v1.62.0)', async (_what, key, at, more) => {
+      expect(await creditOf(key, at, more)).toBe('external-unattributed');
+    });
+
+    it('names the lifecycle rule for a backup it removed (v1.62.0)', async () => {
+      const removal = { action: 'LifecycleDeletion' } as const;
+      expect(await creditOf(MANIFEST, '2027-06-11T03:00:00Z', removal)).toBe(
+        'cloudflare-lifecycle',
+      );
+      expect((await allAudit())[0]?.action).toBe('r2_object_delete');
+    });
+
+    it('never credits a lifecycle rule’s deletion to a Bifrost row (v1.62.0)', async () => {
+      await insertBifrostAudit('r2_delete', 'files/docs/report.pdf');
+      await insertBifrostAudit('feedback_delete', '/feedback/F-9', {}, 'feedback');
+      const events = [
+        makeEvent({ action: 'LifecycleDeletion' }),
+        makeEvent({
+          action: 'LifecycleDeletion',
+          bucket: 'bifrost-feedback',
+          object: { key: 'feedback/f-9/screenshot-1.png' },
+        }),
+      ];
+      await handleR2EventBatch(makeBatch(events).batch, envWith('on'));
+      expect((await eventRows()).map(row => row.actor_login)).toEqual([
+        'cloudflare-lifecycle',
+        'cloudflare-lifecycle',
+      ]);
+      // The row is still there for the deletion it does explain
+      const own = makeEvent({ action: 'DeleteObject' });
+      await handleR2EventBatch(makeBatch([own]).batch, envWith('on'));
+      expect(await eventRows()).toHaveLength(2);
     });
 
     it('treats non-daily writes to the backups bucket as external', async () => {
