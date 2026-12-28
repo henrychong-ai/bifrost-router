@@ -421,6 +421,8 @@ describe('checkBackupHealth', () => {
 
     it('returns critical when manifest is missing', async () => {
       const date = '20260123';
+      // Later than a run can still be writing it, whatever the hour
+      vi.setSystemTime(dueAt(date) + 60 * 60_000);
       const bucket = createMockBucket({
         delimitedPrefixes: [`daily/${date}/`],
         manifest: null, // Missing manifest

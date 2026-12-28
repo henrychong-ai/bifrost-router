@@ -123,12 +123,15 @@ describe('old backups that the bucket removes', () => {
     }
   });
 
-  it('a day of which only one file is left yet is no incomplete backup', async () => {
+  it('a day of which only one file is left is named among the eight, and not beyond them', async () => {
     for (const oldest of [{ manifestAt: null }, { archiveAt: null }]) {
       expect(await checkBackupHealth(kept(row('20260310', 30), oldest))).toMatchObject({
         status: 'healthy',
         missedBackups: [],
       });
+      expect((await checkBackupHealth(kept(row('20260310', 8), oldest))).missedBackups).toEqual([
+        expect.objectContaining({ from: '20260303', to: '20260303' }),
+      ]);
     }
   });
 

@@ -233,7 +233,8 @@ test('it says what the backup job left out that night', async () => {
   const directory = await download('skipped', RECORDS, { kv });
   const { manifest } = await drill.runRestoreDrill({ directory }, root);
   assert.deepEqual(manifest, {
-    skipped: { notJson: 1, overLineLimit: 2, largeNumber: 0 },
+    // An older version counted no such numbers, which is not the same as none
+    skipped: { notJson: 1, overLineLimit: 2, largeNumber: null },
     sha256Matches: null,
   });
 });

@@ -91,8 +91,9 @@ export interface KnownArchives {
   find(key: string, object: R2Object, manifestCount: number): VerifiedArchive | undefined;
   /** The record under this key, of whatever object. */
   get(key: string): VerifiedArchive | undefined;
-  /** Add one, and save it at once: a call that is ended early keeps what it found. */
-  add(entry: VerifiedArchive): Promise<void>;
+  add(entry: VerifiedArchive): void;
+  /** Keep what was added. Once a call: KV takes about one write a second for a key. */
+  save(): Promise<void>;
 }
 
 /** What `store` knows of the archives `keys`; the others go with the next result. */
@@ -102,6 +103,7 @@ export async function knownArchives(
 ): Promise<KnownArchives> {
   const stored = store ? await store.read() : [];
   const known = new Map(stored.filter(({ key }) => keys.includes(key)).map(e => [e.key, e]));
+  let isChanged = false;
   return {
     find: (key, object, manifestCount) => {
       const entry = known.get(key);
@@ -109,9 +111,12 @@ export async function knownArchives(
       return entry?.etag === object.etag && entry.records === count ? entry : undefined;
     },
     get: key => known.get(key),
-    add: async entry => {
+    add: entry => {
       known.set(entry.key, entry);
-      await store?.write([...known.values()]);
+      isChanged = true;
+    },
+    save: async () => {
+      if (isChanged) await store?.write([...known.values()]);
     },
   };
 }

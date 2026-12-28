@@ -30,8 +30,11 @@ it('deletes nothing, however it is spelled', () => {
   expect(filesWith(/\bdelete\b/i)).toEqual([]);
 });
 
+/** Every form of a write that this test knows. */
+const WRITE = /\.put\b|\[\s*['"`]put|createMultipartUpload/g;
+
 it('writes to the bucket in one place, and only a name that is free', () => {
-  expect(filesWith(/\.put\b|\[\s*['"`]put|createMultipartUpload/)).toEqual([
+  expect(code.filter(({ text }) => text.search(WRITE) >= 0).map(({ file }) => file)).toEqual([
     'store.ts',
     // Hands on what store.ts asks for, as it is
     'time-limit.ts',
@@ -43,7 +46,7 @@ it('writes to the bucket in one place, and only a name that is free', () => {
     'kv.put(VERIFIED_ARCHIVE_KEY',
   ]);
   const store = textOf('store.ts');
-  expect(store.match(/\.put\b/g)).toHaveLength(1);
+  expect(store.match(WRITE)).toEqual(['.put']);
   expect(store).toMatch(
     /bucket\.put\(key, body, \{ \.\.\.options, onlyIf: new Headers\(\{ 'If-None-Match': '\*' \}\) \}\)/,
   );

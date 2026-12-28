@@ -296,7 +296,8 @@ async function verifyNights(
     const { date, archive, manifest } = night;
     if (night.state !== 'unread' || !archive || !manifest) continue;
     const kept = known.find(backupArchiveKey(date), archive, manifest.kv.totalRoutes);
-    if (kept) {
+    // Not without the checksum: what was read then need not be what its manifest names now
+    if (kept && !lacksChecksum(manifest, archive)) {
       night.state = 'sound';
       night.records = kept.records;
       continue;
@@ -308,7 +309,7 @@ async function verifyNights(
       const found = await readBack(bucket, date, manifest);
       night.state = found ? 'sound' : 'unusable';
       night.records = found?.records ?? 0;
-      if (found) await known.add(found);
+      if (found && !kept) known.add(found);
     } catch (error) {
       const isRead = error instanceof BackupReadError;
       if (!isRead && !(error instanceof BackupCheckError)) throw error;
@@ -551,7 +552,7 @@ async function checkArchive(
   try {
     const scan = await verifyArchiveObject(object, manifest.kv.totalRoutes);
     const { records, inflatedBytes } = scan;
-    await known.add({ key, etag: object.etag, records, inflatedBytes });
+    known.add({ key, etag: object.etag, records, inflatedBytes });
     return { file, object, scan, run };
   } catch (error) {
     if (error instanceof BackupIntegrityError) {
@@ -808,7 +809,14 @@ export async function checkBackupHealth(
   // Check backup age, from the due time, or from the manifest's own time when
   // that is earlier: a run by hand before 20:00 UTC, which v1.62.0 and later refuse, is older
   // than its day says
-  const latestDue = archiveObject ? ownDueAt(latestDate, archiveObject) : undefined;
+  let dated = archiveObject;
+  if (!dated && archiveFile.state === 'unknown') {
+    // It could not be read, and can still say when it was due
+    dated = await bucket.head(archiveKey).catch(() => null);
+  }
+  // Without an answer the hour is not known, and the storage fault is all there is to say
+  const judgesAge = cfg.dailyBackupScheduled && (dated !== null || archiveFile.state !== 'unknown');
+  const latestDue = dated ? ownDueAt(latestDate, dated) : undefined;
   const backupTime = new Date(
     Math.min(latestDue ?? dueAt(latestDate), manifest?.timestamp ?? Infinity),
   );
@@ -820,13 +828,13 @@ export async function checkBackupHealth(
   const judgedAge = nextDue === undefined ? ageHours : 24 + (now.getTime() - nextDue) / HOUR_MS;
 
   let backupAgeStatus: BackupAgeStatus = 'ok';
-  if (cfg.dailyBackupScheduled && judgedAge > cfg.criticalAgeHours) {
+  if (judgesAge && judgedAge > cfg.criticalAgeHours) {
     backupAgeStatus = 'critical';
     issues.push({
       severity: 'critical',
       message: `Backup is ${ageHours.toFixed(1)} hours old (threshold: ${cfg.criticalAgeHours}h)`,
     });
-  } else if (cfg.dailyBackupScheduled && judgedAge > cfg.warningAgeHours) {
+  } else if (judgesAge && judgedAge > cfg.warningAgeHours) {
     backupAgeStatus = 'warning';
     issues.push({
       severity: 'warning',
@@ -845,7 +853,8 @@ export async function checkBackupHealth(
     const hasMore = days.length > 1 + before.length;
     const earlier = findEarlierDays(latestDate, latestDue, nights, hasMore);
     const nextDay = firstDayAfter(latestDate, latestDue, dueAt(dayOf(now.getTime())));
-    missedBackups = [...earlier.days, ...findLateDays(nextDay, now.getTime(), grace)];
+    const late = judgesAge ? findLateDays(nextDay, now.getTime(), grace) : [];
+    missedBackups = [...earlier.days, ...late];
     for (const missed of missedBackups) {
       issues.push({ severity: 'warning', message: missedBackupsMessage(missed) });
     }
@@ -855,6 +864,8 @@ export async function checkBackupHealth(
       if (message !== null) issues.push({ severity: 'warning', message });
     }
   }
+
+  await known.save();
 
   issues.push(...archiveIssues);
   if (archiveObject && cfg.dailyBackupScheduled) {
@@ -867,8 +878,7 @@ export async function checkBackupHealth(
     if (faults.includes('misfit')) {
       issues.push({ severity: 'critical', message: FILES_DO_NOT_MATCH });
     }
-    // Without a nightly run no archive is early
-    if (faults.includes('early') && cfg.dailyBackupScheduled) {
+    if (faults.includes('early')) {
       issues.push({ severity: 'critical', message: ARCHIVE_STORED_EARLY });
     }
   }

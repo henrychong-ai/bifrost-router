@@ -82,8 +82,8 @@ export interface DrillResult {
   countSource: 'archive' | 'manifest';
   /** What the manifest says; null when there is no valid one. */
   manifest: {
-    /** What the backup job left out that night. */
-    skipped: { notJson: number; overLineLimit: number; largeNumber: number };
+    /** What the backup job left out that night; null where it does not say. */
+    skipped: Record<'notJson' | 'overLineLimit' | 'largeNumber', number | null>;
     /** True: it names the archive's checksum. Null: it names none (before v1.62.0). */
     sha256Matches: true | null;
   } | null;
@@ -207,9 +207,9 @@ export async function runRestoreDrill(
     countSource,
     manifest: manifest && {
       skipped: {
-        notJson: manifest.kv.skippedNotJson ?? 0,
-        overLineLimit: manifest.kv.skippedOverLineLimit ?? 0,
-        largeNumber: manifest.kv.skippedLargeNumber ?? 0,
+        notJson: manifest.kv.skippedNotJson ?? null,
+        overLineLimit: manifest.kv.skippedOverLineLimit ?? null,
+        largeNumber: manifest.kv.skippedLargeNumber ?? null,
       },
       sha256Matches: named === undefined ? null : true,
     },
