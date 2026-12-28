@@ -111,8 +111,8 @@ function reportR2Failure(error: HealthR2Error | BackupReadError, what: string): 
  * below nor pass for the latest backup and hide a missed day.
  */
 async function listBackupDays(bucket: R2Bucket, today: string): Promise<string[]> {
-  // List every page of daily-backup directories: backups are kept
-  // indefinitely, so the archive outgrows one R2 list page and the newest date
+  // List every page of daily-backup directories: backups are kept until
+  // somebody deletes them, so they outgrow one R2 list page and the newest date
   // can sit on a later one. A repeated or missing cursor on a truncated page
   // is an error, never a silent stop on a partial listing.
   const prefixes: string[] = [];

@@ -22,6 +22,27 @@ a line, and `manifest.json`, which describes it.
   contact cards of QR codes, and what you have deleted since. Whoever downloads one through
   Bifrost is named in the audit log (`r2_download`).
 
+## How long backups are kept
+
+**Until you delete them.** Nothing in Bifrost removes one, so what you delete today, a
+link or a QR code with its Wi-Fi password, stays in every backup made before. To limit
+that, set a lifecycle rule on the bucket:
+
+```bash
+wrangler r2 bucket lifecycle add bifrost-backups expire-backups daily/ --expire-days 90
+wrangler r2 bucket lifecycle list bifrost-backups
+```
+
+⚠️ Cloudflare then deletes every backup older than that, those you have now too, for
+good, usually within a day. Download first what you want to keep. Choose more days than it takes
+you to notice a mistake: a link that somebody deleted by accident is only in the backups
+from before. Less than a week is too little.
+
+**The backup health stays right.** It looks at the newest backup and goes back only to
+the next sound one, so a day that the rule removed is not reported as missing. If no
+backup runs for longer than the rule keeps them, none is left, and the health is
+critical. It does not name those days any more once a new backup has run.
+
 ## 1. Download both files of one day
 
 On the Storage page choose the bucket `bifrost-backups` and open the folder of the day.

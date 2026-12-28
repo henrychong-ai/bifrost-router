@@ -105,6 +105,51 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** The days up to `last`, newest first. */
+const row = (last: string, count: number) =>
+  Array.from({ length: count }, (_, index) =>
+    new Date(due(last) - index * 24 * 60 * MINUTE).toISOString().slice(0, 10).replaceAll('-', ''),
+  );
+const kept = (days: string[], oldest: Day = {}) =>
+  bucketOf(Object.fromEntries(days.map((day, i) => [day, i === days.length - 1 ? oldest : {}])));
+
+/** A lifecycle rule of the bucket removes old backups (docs/backup-restore.md): what health says then. */
+describe('old backups that the bucket removes', () => {
+  it('health answers the same with 40 days as with the last 30, 3 or 2 of them', async () => {
+    const all = await checkBackupHealth(kept(row('20260310', 40)));
+    expect(all).toMatchObject({ status: 'healthy', issues: [], missedBackups: [] });
+    for (const count of [30, 3, 2]) {
+      expect(await checkBackupHealth(kept(row('20260310', count)))).toEqual(all);
+    }
+  });
+
+  it('a day of which only one file is left yet is no incomplete backup', async () => {
+    for (const oldest of [{ manifestAt: null }, { archiveAt: null }]) {
+      expect(await checkBackupHealth(kept(row('20260310', 30), oldest))).toMatchObject({
+        status: 'healthy',
+        missedBackups: [],
+      });
+    }
+  });
+
+  it('a fault among the days that are kept is still said', async () => {
+    const [newest = '', , ...older] = row('20260310', 30);
+    const health = await checkBackupHealth(kept([newest, ...older]));
+    expect(messages(health)).toEqual(['Daily backup for 20260309 is missing']);
+  });
+
+  it('when no backup came for as long as the rule keeps them, none is left, which is critical', async () => {
+    const health = await checkBackupHealth(bucketOf({}));
+    expect(health.status).toBe('critical');
+    expect(messages(health)).toEqual(['No backup found in R2 bucket']);
+    // Once one has run again, the days without one show no more: they lie before the first
+    expect(await checkBackupHealth(kept(row('20260310', 1)))).toMatchObject({
+      status: 'healthy',
+      missedBackups: [],
+    });
+  });
+});
+
 describe('days without a usable backup', () => {
   it('an unbroken row of days is healthy, with nothing missed', async () => {
     const health = await checkBackupHealth(bucketOf({ 20260310: {}, 20260309: {}, 20260308: {} }));

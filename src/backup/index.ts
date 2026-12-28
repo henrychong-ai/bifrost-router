@@ -9,7 +9,8 @@
  *     manifest.json      - Backup metadata and file listing
  *     kv-routes.ndjson.gz - All KV routes (compressed NDJSON)
  *
- * Retention: Indefinite (KV backups are ~8KB/day).
+ * Retention: until somebody deletes them, or a lifecycle rule of the bucket does
+ * (docs/backup-restore.md).
  *
  * D1 analytics are covered by Cloudflare D1 Time Travel (30-day PITR).
  */

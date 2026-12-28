@@ -131,7 +131,7 @@ wrangler d1 create bifrost-analytics
 # R2 buckets (create only the ones you need)
 wrangler r2 bucket create files              # Default file serving
 wrangler r2 bucket create assets             # Brand/static assets
-wrangler r2 bucket create bifrost-backups    # Automated backups
+wrangler r2 bucket create bifrost-backups    # Automated backups, kept until you delete them (see "Backups")
 # Optional per-user buckets:
 # wrangler r2 bucket create files-user1
 # wrangler r2 bucket create files-user2
@@ -579,7 +579,13 @@ They take effect without a redeploy. To turn a notice off, delete its channel (`
 
 A channel that is not an id, or a token that is not a bot token, logs one line and sends nothing. A failed delivery logs one line with the HTTP status or a fixed word such as `not_in_channel` or `timeout`, never the token, the channel or Slack's answer. A failed delivery never changes the outcome of a backup or a submission. The backup alert is sent before the outcome is logged, so a slow Slack delays that line by up to 10 seconds; a submission does not wait for its notice.
 
-### Check that a backup can be used
+### Backups: how long they are kept, and whether one can be used
+
+**Backups are kept until you delete them,** with links and QR codes that you have deleted since, and the Wi-Fi passwords in them. To limit that, set a lifecycle rule on the bucket, for example 90 days:
+
+```bash
+wrangler r2 bucket lifecycle add bifrost-backups expire-backups daily/ --expire-days 90
+```
 
 The nightly backup holds every route and QR code. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
 

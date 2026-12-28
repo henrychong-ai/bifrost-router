@@ -17,7 +17,8 @@ import type { BackupResult, BackupStep } from './types';
  * D1 analytics are NOT backed up here — Cloudflare D1 Time Travel
  * provides automatic 30-day point-in-time recovery.
  *
- * KV backups are retained indefinitely (~8KB/day, negligible storage).
+ * Backups are kept until somebody deletes them; a lifecycle rule of the bucket can
+ * (docs/backup-restore.md).
  *
  * @param env - Worker environment bindings
  * @param scheduledTime - When the cron was due (ms). It names the backup, so a
