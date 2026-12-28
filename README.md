@@ -495,17 +495,18 @@ A GitHub Actions template is provided at `.github/workflows/ci-cd.yml.example`.
 
 It runs the checks of `ci.yml` and then deploys, but only a version tag in its complete form (`v1.2.3`), or a manual run of `main` or of such a tag. Any other run, also of a tag such as `v1draft`, runs the checks and stops. A running deployment is never cancelled by a later one. One that is still waiting can be: only one can wait, and a newer one takes its place.
 
-1. Copy it to `ci-cd.yml` and keep the example: a test compares it with `ci.yml`. Then switch off the workflow "CI" on GitHub's Actions page, or every push is checked twice. From then on a tag that does not begin with `v` and a digit starts no run at all: `ci.yml` checked those.
-2. Add repository secrets:
+1. **Make an environment for the secrets first** (Settings → Environments, for example `production`), and allow only `main` and tags like `v*` under "Deployment branches and tags". A secret of the repository itself can be read by every branch that somebody pushes, because the branch brings its own workflow file; a rule for tags does not change that. In a private repository an environment with secrets needs GitHub Pro, Team or Enterprise, and a required review before each deployment needs Enterprise; in a public one every plan has both.
+2. Add these secrets to the environment, not to the repository:
    - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Workers Edit scope
    - `CLOUDFLARE_ACCOUNT_ID` — Your Cloudflare account ID
    - `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` — for the last job, which reaches your server over Tailscale. It deploys nothing until you write your server's command into it; remove it if you deploy the dashboard another way
    - The dashboard image takes no build argument: set `API_PROXY_ORIGIN` and `ADMIN_API_KEY` in the container's environment on the server (for the Tailscale image, in `admin/auth.env`)
+3. Copy the example to `ci-cd.yml` and keep it: a test compares it with `ci.yml`. In your copy take the comment off `environment: production` in the three deployment jobs. Then switch off the workflow "CI" on GitHub's Actions page, or every push is checked twice. From then on a tag that does not begin with `v` and a digit starts no run at all: `ci.yml` checked those.
 
-**Protect it before you use it.** Whoever can push a version tag or start a run can deploy, and more: a pushed branch brings its own workflow file, which can read every secret of the repository. A rule for tags does not change that.
+**Before the first deployment:**
 
-- **Keep the secrets in an environment, not in the repository.** Make one (Settings → Environments), allow only `main` and tags like `v*` under "Deployment branches and tags", move the deployment secrets into it and delete them from the repository. Then add `environment: production`, or its name, to the three deployment jobs. A job of any other branch does not get them. In a private repository this needs GitHub Pro, Team or Enterprise. A required review before each deployment needs Enterprise there; in a public repository every plan has it. The image is not covered: a workflow of any branch can push to the repository's packages with its own token.
-- **Then decide who may make those refs:** a ruleset (Settings → Rules → Rulesets) for tags like `v*`, so that only the people who release create, move and delete them, and one that protects `main`. In a private repository rulesets need Pro, Team or Enterprise.
+- **Decide who may deploy.** Whoever can push a version tag or start a run on `main` can. Make a ruleset (Settings → Rules → Rulesets) for tags like `v*`, so that only the people who release create, move and delete them, and one that protects `main`. In a private repository rulesets need Pro, Team or Enterprise.
+- **Deploy the image by its digest, not as `latest`.** The environment does not cover it: whoever can push a branch can put another image under that name, with the workflow's own token. The last job has the digest of the image that this run built.
 - **Pin the actions** that are not GitHub's own (`gitleaks/…`, `docker/…`, `tailscale/…`) to a full commit, with the version as a comment: a tag such as `@v4` can be moved to other code, which then runs with your secrets.
 
 **When you add a check to `ci.yml`,** add it to the example, and to your copy, too: `pnpm run test:gates` fails while the example lacks a step.

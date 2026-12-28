@@ -9,13 +9,13 @@ This is the template's list. In your own copy keep a private one beside it, whic
 | Secret | Where it is set | What it opens | Needed |
 |---|---|---|---|
 | `ADMIN_API_KEY` | Secret of the Worker, one value for each environment. The same value goes to everything that calls the admin API: the dashboard's container (`ADMIN_API_KEY` in its environment, or in `admin/auth.env` for the Tailscale image), each MCP server (`EDGE_ROUTER_API_KEY`), `admin/.env.local` (`DASHBOARD_DEV_ADMIN_API_KEY`), `scripts/scan-route-credentials.mjs` (`BIFROST_ADMIN_KEY`), and `scripts/check-routes-before-upgrade.mjs` (typed at its prompt) | Everything in Bifrost: routes, files, QR codes, backups, feedback, analytics | Yes |
-| `CLOUDFLARE_API_TOKEN` of a deployment | The shell that runs `wrangler`, or a secret of the repository when you use the CI/CD example | Deploys the Workers. Code that it deploys can read every secret of that Worker | To deploy |
+| `CLOUDFLARE_API_TOKEN` of a deployment | The shell that runs `wrangler`, or a secret of the environment that only `main` and version tags reach when you use the CI/CD example (README), never of the repository | Deploys the Workers. Code that it deploys can read every secret of that Worker | To deploy |
 | `CLOUDFLARE_API_TOKEN` of the schema upload | The shell that runs `scripts/upload-api-shield.mjs`; the CI/CD example gives it the token that deploys, which then needs this permission too | Changes API Shield of one zone (API Gateway > Edit) | With API Shield |
 | `CLOUDFLARE_API_TOKEN` of the Worker | Secret of the Worker, and `.dev.vars` for local work | Clears the cache of the zones in `CLOUDFLARE_ZONE_IDS` (Zone > Cache Purge), nothing else. ⚠️ Another token than the two above, under the same name: never give the Worker the one that deploys. The Storage page says so when Cloudflare refuses it | No |
 | `CF_AUDIT_API_TOKEN` | Secret of the Worker | Reads the audit log of the Cloudflare account, and with the permission it needs (Account > Account Settings > Read) also the account's settings and members. It has to be a user token (README, "Layer 2") | No |
 | `SLACK_BOT_TOKEN` | Secret of the Worker | Posts to the Slack channels its app was invited to (README, "Optional: Slack notices") | No |
 | `TAILSCALE_AUTHKEY` | `admin/auth.env`, for the Tailscale image | Enrols a machine in your tailnet, with what the key's tags may reach. That can be the dashboard, and through it the whole admin API | With that image |
-| `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | Secrets of the repository, only with the CI/CD example's deployment over Tailscale | Joins your tailnet with the tag you gave the client. The example's deployment can log in to the dashboard's server with it, once you have set that step up; whoever is root there can read the admin key | No |
+| `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET` | Secrets of the same environment, only with the CI/CD example's deployment over Tailscale | Joins your tailnet with the tag you gave the client. The example's deployment can log in to the dashboard's server with it, once you have set that step up; whoever is root there can read the admin key | No |
 | `GITHUB_TOKEN` of a job | Made by GitHub for each job | What the job's `permissions` say. It ends with the job | Nothing to do |
 
 **Not secret, though they look like it:** `CLOUDFLARE_ACCOUNT_ID`, `CF_ACCOUNT_ID`, `CLOUDFLARE_ZONE_ID`, `BACKUP_ALERT_SLACK_CHANNEL`, `FEEDBACK_SLACK_CHANNEL`. Keep them out of a public copy all the same.
@@ -39,7 +39,7 @@ This is the template's list. In your own copy keep a private one beside it, whic
 
   | Token | Its place |
   |---|---|
-  | The one that deploys (Workers Edit) | The shell that runs `wrangler`, or the secret of the repository |
+  | The one that deploys (Workers Edit) | The shell that runs `wrangler`, or the secret of the deployment environment |
   | The one that uploads the API schema (API Gateway > Edit) | The shell that runs `scripts/upload-api-shield.mjs`, only for that run |
   | The one that clears the cache (Cache Purge) | The Worker, with `wrangler secret put CLOUDFLARE_API_TOKEN`, and `.dev.vars` |
 

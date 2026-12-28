@@ -7,7 +7,12 @@
 # scripts/check-ci-triggers.test.mjs fails when a step of ci.yml is missing here:
 # change both files together.
 #
-# Required Repository Secrets (Settings > Secrets and variables > Actions):
+# FIRST make an environment (Settings > Environments) that only main and tags like v*
+# may use, put the secrets below into it, not into the repository, and take the comment
+# off `environment: production` in the three deployment jobs. A secret of the repository
+# can be read by every branch that somebody pushes (README, "Optional: CI/CD").
+#
+# Required secrets of that environment:
 #   CLOUDFLARE_API_TOKEN    - Cloudflare API token with Workers Edit permission
 #   CLOUDFLARE_ACCOUNT_ID   - Cloudflare account ID
 #   (The dashboard image takes no build argument: set API_PROXY_ORIGIN and
@@ -249,6 +254,7 @@ jobs:
 
   deploy-worker:
     name: Deploy Worker
+    # environment: production
     needs: [ci, dashboard-container, may-deploy]
     if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
@@ -308,10 +314,11 @@ jobs:
       #   env:
       #     CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       #     CLOUDFLARE_ZONE_ID: ${{ secrets.CLOUDFLARE_ZONE_ID }}
-      #   run: node scripts/upload-api-shield.mjs || echo "API Shield upload failed — upload manually"
+      #   run: node scripts/upload-api-shield.mjs || echo "API Shield upload failed: run scripts/upload-api-shield.mjs again"
 
   build-and-push-container:
     name: Build & Push Container
+    # environment: production
     needs: [ci, dashboard-container, may-deploy]
     if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
@@ -324,6 +331,7 @@ jobs:
       packages: write
     outputs:
       image_tag: ${{ steps.meta.outputs.tags }}
+      image_digest: ${{ steps.build.outputs.digest }}
 
     steps:
       - name: Checkout repository
@@ -351,6 +359,7 @@ jobs:
             type=sha,prefix=,format=short
 
       - name: Build and push Docker image
+        id: build
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -363,6 +372,7 @@ jobs:
 
   deploy-to-vps:
     name: Deploy to VPS
+    # environment: production
     needs: [may-deploy, deploy-worker, build-and-push-container]
     if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
@@ -381,8 +391,13 @@ jobs:
           # ping: <your-vps-tailscale-ip>
 
       - name: Deploy container
+        env:
+          # The image that this run built, by its digest: whoever can push a branch can
+          # put another one under the name `latest`
+          IMAGE: ghcr.io/<your-username>/bifrost-dashboard@${{ needs.build-and-push-container.outputs.image_digest }}
         run: |
-          # Update with your VPS hostname or IP
+          # Update with your VPS hostname or IP, and with the image name of your compose
+          # file; it gets the image of this run (so no `docker compose pull` after it)
           # tailscale ssh root@<your-vps> \
-          #   "cd /opt/bifrost && docker compose pull && docker compose up -d"
+          #   "cd /opt/bifrost && docker pull $IMAGE && docker tag $IMAGE <image-of-your-compose-file> && docker compose up -d"
           echo "VPS deployment step - configure with your Tailscale VPS details"
