@@ -6,6 +6,46 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.62.0 (2026-12-28) — Backups are only added
+
+**Why:** a repeated run replaced the backup of its day, so a later and poorer one could take the place of a good one, and nothing could be locked against changes. MINOR under the Versioning rule: new behaviour of the backup run and new warnings of the health check. **No migration;** no new secret, variable or permission.
+
+**After upgrading:** nothing has to be done for your backups. Those that v1.17.0 or a later release stored stay good, whenever you upgrade. One exception: a backup from before v1.37.2 with a record of more than 1 MiB counts as unusable in the backup health.
+
+1. Run `pnpm install` and `pnpm -C shared build`, deploy the Worker, then rebuild the dashboard. An older dashboard cannot read the backup health when an earlier backup is `unusable`. The MCP server needs no rebuild.
+2. **A repeated run now keeps the first backup of a day.** It checks what is there, adds only a manifest that is missing, and fails without a change when what is there does not fit. A day of which only the manifest is there gets an archive, and the run then fails, because the two do not go together.
+3. **A bucket lock is optional.** With one, Cloudflare refuses any change to a stored backup. ⚠️ It must not be longer than your lifecycle rule, and it keeps deleted links and Wi-Fi passwords too. [docs/backup-restore.md](docs/backup-restore.md) has the commands, and how to lift it. **With a lock an older version cannot repeat a run,** because it replaces the files: the run fails and the first files stay. Without a lock it replaces them, so do not repeat a run after going back.
+
+**What you may notice:**
+
+- **The backup health says more,** and so do the Slack alerts if you use them. It names faults of the 7 backups stored before the latest, until 7 later ones are stored, also those from before the upgrade. That is the first time it says so, not a new fault. Each look reads the latest backup and at most two earlier ones that it does not know yet, so after the upgrade it takes a few looks until all are read. The answer does not say which are not read yet.
+- **Two files of the latest backup that do not go together are critical.** Until now that was a warning, and only when the numbers of records differed. An older version can have left such a pair after a repeated run.
+- **A backup run that you start more than 5 minutes before the backup is due (20:00 UTC) stores nothing,** also on your own computer: what it stored would take the name of the real backup.
+- **`backup:drill` prints other fields under `manifest`,** and ends with exit code 2 when the two files do not belong together.
+
+### Added
+
+- **One rule says whether the two files of a night go together,** for the run, the health check and `backup:drill`: the same night, number of records, numbers of records left out, run and SHA-256. What an earlier version did not write is no fault in its backups. [docs/backup-restore.md](docs/backup-restore.md) says what this cannot notice.
+- **New warnings of the backup health,** for the latest backup and the 7 before it: one is `unusable`, also when only its content is damaged; a gap among them, until now named only until a sound backup had followed it; one was stored more than 75 minutes late; the latest holds fewer than half the records of an earlier one; there is a folder for a day to come. An archive from before its night was due is critical. That an archive is sound is kept in KV, so that it is not read again. One that was overwritten is `unusable`.
+- **The hour of the backup can be moved without an alert.** Each archive now says when it was due, and is judged by that. If your last backup is from before this version, let the new version store one night first. After a move to an earlier hour look once whether the first night was stored, because one that never ran can go unreported; and if an older version ran in between, or you moved the hour in the week before this upgrade, one day can be named as missing although no backup was due. Let one night be stored under the new hour before you move it again.
+- **`backup:drill` works without a manifest** when you give the archive's own number of records (`--route-count`).
+- **The Audit page names Cloudflare's lifecycle rule for what it removed,** in every bucket, if you capture changes from outside. It credits the nightly backup only with the two files the run stores, at the time it runs. That goes by name and time, so it is no proof.
+
+### Fixed
+
+- **A storage call that never answers** ends after 30 seconds and no longer holds up the run.
+- **A read of the links, or a write of a backup file, that fails is repeated once.** A write without an answer may have stored the file all the same, so the run looks before it writes again.
+- **A record with a number too large to keep** (`1e999`) is left out of the backup and counted; it would have come back as an empty value. ⚠️ Such a link can work, and is then missing from the backup, so the health warns of it. Only a write outside Bifrost can make one.
+- **A record nested too deep to be written** no longer ends the run. It counts as one that is not JSON.
+- **One very large value in KV** (over 1 MiB) is left out without being parsed. A manifest with a long list of keys is cut to 64 KiB, and the number of records left out stays whole.
+- **Whether a backup was stored late** goes by the time R2 names, no longer by the manifest's.
+- **Part of a file is never taken for the whole** when R2 ends an answer early.
+
+### Operations
+
+- `TODO.md` names two open points of the health check: its CPU time was not measured on the free Workers plan, and it lists all backup folders.
+- Dashboard start-up code: 622.3 KiB gzip (ceiling 672.0 KiB); on-demand files 2347.6 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.61.0 (2026-12-28) — Backups you can try, and refusals that say why
 
 **Why:** nobody could tell whether a backup can be used before it was needed, and several failures said too little: a refused link, a purge key that Cloudflare no longer takes, a page of files that cannot be read. MINOR under the Versioning rule: a new endpoint, a new notice and two commands. **No breaking change, no migration;** no new secret, variable or permission.

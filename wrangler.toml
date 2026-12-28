@@ -133,7 +133,7 @@ persist = true
 
 [vars]
 ENVIRONMENT = "production"
-VERSION = "1.61.0"  # IMPORTANT: Keep in sync with package.json version
+VERSION = "1.62.0"  # IMPORTANT: Keep in sync with package.json version
 ADMIN_API_DOMAIN = "bifrost.example.com"   # Domain that serves admin API at /api/*
 R2_COPY_SIZE_LIMIT_MB = "100"              # Max object size (MB) for rename/metadata copy ops
 
@@ -180,7 +180,8 @@ CF_ACCOUNT_ID = "your-cloudflare-account-id"
 
 # Cron triggers:
 # - "0 20 * * *"   daily KV backup at 8 PM UTC. For another hour, change
-#                  BACKUP_DUE_HOUR_UTC (src/backup/constants.ts) with it
+#                  BACKUP_DUE_HOUR_UTC (src/backup/constants.ts) with it. Stored backups
+#                  keep the hour they were stored under
 # - "*/30 * * * *" CF account audit-log poller (v1.28.0; no-ops unless CF_AUDIT_POLL="on" —
 #                  cron triggers are available on every plan, so this is free-plan safe),
 #                  and the comparison of the link galleries with the routes
@@ -197,7 +198,7 @@ crons = ["0 20 * * *", "*/30 * * * *"]
 name = "bifrost-worker-dev"
 [env.dev.vars]
 ENVIRONMENT = "development"
-VERSION = "1.61.0"
+VERSION = "1.62.0"
 ADMIN_API_DOMAIN = "bifrost-dev.example.com"
 R2_COPY_SIZE_LIMIT_MB = "100"
 R2_KEY_NORMALIZE = "sanitize"
