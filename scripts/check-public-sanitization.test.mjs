@@ -969,10 +969,20 @@ test('the commit-msg mode checks the message file and both identities', () => {
   assert.ok(existsSync(message));
 });
 
-test('husky runs the commit-msg mode, and CI checks the commits a run adds', () => {
+test('husky runs the commit-msg mode', () => {
   const hook = readFileSync(join(REPO_ROOT, '.husky/commit-msg'), 'utf8');
   assert.match(hook, /^node scripts\/check-public-sanitization\.mjs --commit-msg "\$1"$/m);
+});
+
+test('CI checks the files and the commits a run adds', t => {
   const ci = readFileSync(join(REPO_ROOT, '.github/workflows/ci.yml'), 'utf8');
+  // A private fork takes both steps out (README, "Public sanitisation in a fork"); one
+  // without the other is a mistake
+  if (!/run: (?:pnpm run public:check|node .*--ci-commits)$/m.test(ci)) {
+    t.skip('ci.yml has neither sanitisation step, as in a private fork');
+    return;
+  }
+  assert.match(ci, /run: pnpm run public:check$/m);
   assert.match(ci, /run: node scripts\/check-public-sanitization\.mjs --ci-commits$/m);
   for (const name of [
     'EVENT_NAME',

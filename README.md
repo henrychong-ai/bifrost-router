@@ -502,10 +502,11 @@ It runs the checks of `ci.yml` and then deploys, but only a version tag in its c
    - `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` — for the last job, which reaches your server over Tailscale. It deploys nothing until you write your server's command into it; remove it if you deploy the dashboard another way
    - The dashboard image takes no build argument: set `API_PROXY_ORIGIN` and `ADMIN_API_KEY` in the container's environment on the server (for the Tailscale image, in `admin/auth.env`)
 
-**Protect it before you use it.** Whoever can push a version tag or start a run can deploy.
+**Protect it before you use it.** Whoever can push a version tag or start a run can deploy, and more: a pushed branch brings its own workflow file, which can read every secret of the repository. A rule for tags does not change that.
 
-- Let only the people who release create, move and delete tags like `v*` (Settings → Rules → Rulesets, a tag ruleset). Or add `environment: production` to the three deployment jobs, move the secrets into that environment, and ask for a review there; in a private repository that needs a paid GitHub plan.
-- Pin the actions that are not GitHub's own (`gitleaks/…`, `docker/…`, `tailscale/…`) to a full commit, with the version as a comment: a tag such as `@v4` can be moved to other code, which then runs with your secrets.
+- **Keep the secrets in an environment, not in the repository.** Make one (Settings → Environments), allow only `main` and tags like `v*` under "Deployment branches and tags", move the deployment secrets into it and delete them from the repository. Then add `environment: production`, or its name, to the three deployment jobs. A job of any other branch does not get them. In a private repository this needs GitHub Pro, Team or Enterprise. A required review before each deployment needs Enterprise there; in a public repository every plan has it. The image is not covered: a workflow of any branch can push to the repository's packages with its own token.
+- **Then decide who may make those refs:** a ruleset (Settings → Rules → Rulesets) for tags like `v*`, so that only the people who release create, move and delete them, and one that protects `main`. In a private repository rulesets need Pro, Team or Enterprise.
+- **Pin the actions** that are not GitHub's own (`gitleaks/…`, `docker/…`, `tailscale/…`) to a full commit, with the version as a comment: a tag such as `@v4` can be moved to other code, which then runs with your secrets.
 
 **When you add a check to `ci.yml`,** add it to the example, and to your copy, too: `pnpm run test:gates` fails while the example lacks a step.
 
@@ -592,7 +593,7 @@ A channel that is not an id, or a token that is not a bot token, logs one line a
 wrangler r2 bucket lifecycle add bifrost-backups expire-backups daily/ --expire-days 90
 ```
 
-The nightly backup holds every route and QR code. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
+The nightly backup holds the routes and QR codes, but for a record that is not JSON or is longer than 1 MiB; the backup health says when it left one out. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
 
 ### Optional: Backup failure alerts
 

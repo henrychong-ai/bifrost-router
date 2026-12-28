@@ -186,7 +186,7 @@ pnpm run benchmark:routing # Processor time of a route lookup, information only 
 pnpm run lint         # Lint (oxlint)
 pnpm run format       # Format and sort imports (biome check --write)
 pnpm run format:check # Format and import-order check (CI)
-pnpm run typecheck    # TypeScript check of the Worker and the root tests
+pnpm run typecheck    # TypeScript check of the Worker, the root tests and scripts/*.ts
 pnpm run check        # Full quality, test, build, performance, dry-run, and public gate
 pnpm run check:affected # Quick check while working: static checks and the tests the changes reach (--since <ref> for a branch). Never replaces check
 pnpm run boundary:check # Boundary-read gate (scripts/check-boundary-reads.mjs)
@@ -1365,7 +1365,8 @@ field's own cap. A field that the schema refuses is
 `{ success: false, error: 'Validation failed', message, details }`: `message` is the
 first reason, with the field's name where Zod's own wording lacks it
 (`validationRefusal`, `src/routes/admin.ts`), and the text that the dashboard and the
-MCP tools show. A stored record already over a field cap is served as it
+MCP tools show. Only this check of the body's form answers so; the rules after it keep
+their reason in `error` (`RouteWriteRefused` in the API document). A stored record already over a field cap is served as it
 is and can still be toggled or have other fields edited; only a record that
 the new `updatedAt` would take past 64 KiB cannot be updated. The path field itself has no cap; only its key is bounded. Route
 lookups (`getRoute`, `lookupRoute`) never ask KV for a key over the limit, so a
@@ -1838,8 +1839,7 @@ The active CI workflow validates the repository but does not upload this schema.
 The opt-in CI/CD example contains a commented upload step for self-hosters who
 configure Cloudflare API Shield.
 
-**To update:** Edit schema → validate → deploy the Worker → upload through your configured pipeline or manually
-**Fallback:** Upload via Cloudflare Dashboard → Security → API Shield
+**To update:** Edit schema → validate → deploy the Worker → upload with `node scripts/upload-api-shield.mjs`, from your configured pipeline or from a shell ([docs/secrets.md](docs/secrets.md) has the token)
 
 `scripts/upload-api-shield.mjs` stores the new schema first, sees that Cloudflare says
 it is enabled, and only then deletes the earlier ones of the same name. When anything
@@ -1847,23 +1847,31 @@ before that fails, no schema is deleted, and the script says what is known: that
 was changed, or that the new one may be there as well. Its log holds the request, the
 HTTP status and Cloudflare's numeric codes, never a text or an id from an answer.
 `API_SHIELD_OLD_SCHEMA_LEFT` names an earlier schema that could not be deleted; the next
-run deletes it. API Shield checks only operations that are saved in the zone, and an
+run tries again. API Shield checks only operations that are saved in the zone, and an
 upload through the API saves none: add those of the schema there too.
 
 **What is uploaded is not the file itself** but `schemaToUpload` of it
 (`scripts/api-shield-schema.mjs`): compact JSON without descriptions, summaries and
 examples, about 40 KiB for 112. Every path, parameter, field and rule is in it. The old
 and the new schema are enabled side by side for a moment, and on the Free plan all
-enabled schemas together may have 200 KiB; `scripts/api-shield-schema.test.mjs` holds
-twice the upload below that. An upload by hand in the dashboard takes the whole file:
-on that plan delete the old schema first.
+enabled schemas together may have 200 KiB, and be five at most.
+`scripts/api-shield-schema.test.mjs` holds twice the upload below that. It compares the
+bytes that are sent; Cloudflare measures a schema after its own processing, so its
+figure can differ. A whole file that was uploaded earlier (about 105 KiB) leaves room for
+the script's upload as well, but not for a second whole one: replace it with the script,
+not in the dashboard.
+
+**When a plan has no room all the same,** an enabled schema has to go before the new one
+can be stored. From then until it is, nothing checks the operations that only the
+deleted one held. Whether that is worth it, and which one goes, is the operator's
+decision: do not delete one unasked.
 
 **A long body is refused at the edge, whatever the schema says about it.** In block mode
 API Shield refuses a body over the limit of the plan (1 KiB on Free, 8 KiB on Pro and
 Business, 128 KiB on Enterprise by default) of every operation that has a body schema.
 A QR code with a logo is up to 135 KB, and files, feedback reports and seeds are long
-too: leave those operations out of the zone's saved operations, or give them another
-action than block. The schema itself states no length for a QR code's fields, only their
+too: leave those operations out of the zone's saved operations. On Free, Pro and Business
+there is no other way, because block is the only action there; Enterprise can also log. The schema itself states no length for a QR code's fields, only their
 names and kinds (`CreateQrInput`, `UpdateQrInput`), so that the Worker answers with the
 reason. `test/openapi-qr.test.ts` compares them with what the Worker takes: a new field
 goes into both.
@@ -2282,7 +2290,7 @@ wrangler secret put CLOUDFLARE_API_TOKEN
 ```
 Give it a token of its own with that permission only, for each zone of `CLOUDFLARE_ZONE_IDS`, never the one that deploys ([docs/secrets.md](docs/secrets.md)).
 
-**A key that Cloudflare refuses is said on the Storage page.** The purges run after the answer to a write, so nothing else there would show it. `GET /api/storage/purge-check` (`checkPurgeKey`, `src/utils/cache.ts`) asks Cloudflare in each zone to clear `/.well-known/bifrost-purge-check`, which no file or link belongs to (where a route `/*` answers it, that one address is fetched again). It answers `ok`, `refused` with the zones (the key, or a wrong zone id), `missing`, `unknown`, or `off` (no zone id is set, or a development Worker without a key). `refused` takes Cloudflare's own refusal, `success: false` with a coded error; an outage, a rate limit and any answer in another shape are `unknown`. `PurgeKeyWarning` shows only `refused` and `missing`, and keeps an answer for five minutes; the log has `cache purge key refused` with the zones.
+**A key that Cloudflare refuses is said on the Storage page.** The purges run after the answer to a write, so nothing else there would show it. `GET /api/storage/purge-check` (`checkPurgeKey`, `src/utils/cache.ts`) asks Cloudflare in each zone to clear `/.well-known/bifrost-purge-check`, which no file or link belongs to (where a route `/*` answers it, that one address is fetched again). It answers `ok`, `refused` with the zones (the key, or a wrong zone id), `missing`, `unknown`, or `off` (no zone id is set, or a development Worker without a key). `refused` takes Cloudflare's own refusal, `success: false` with a code that is known to mean the key or the zone id (`REFUSAL_CODES`, each with its source); an outage, a rate limit, any other code and an answer in another shape are `unknown`. `PurgeKeyWarning` shows only `refused` and `missing`, keeps an answer for five minutes, and shows nothing after a request that failed; the log has `cache purge key refused` with the zones.
 
 Since v1.33.0 the same purge runs **automatically** on every route and object mutation (see "R2 serve-path caching" above) — the manual button remains for out-of-band changes.
 
@@ -2372,7 +2380,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Oxlint override — test setup files:** `import/no-unassigned-import` is off for `test/setup.*`, `*.setup.*` and `setupTests.*`, as in the lint template.
 
-**Oxlint override — files outside every tsconfig (`test/**`, `scripts/**`, `shared/src/**/*.test.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. Except for the root tests no tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; the scripts are plain JavaScript), so tsgolint has no type information for them and the rules cannot judge the code. The non-type-aware rules still run. The root tests have a project now (`test/tsconfig.json`), so the rules can be turned on for them, one at a time.
+**Oxlint override — files outside every tsconfig (`test/**`, `scripts/**`, `shared/src/**/*.test.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. Except for the root tests no tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; most scripts are plain JavaScript; those in TypeScript have a project, `scripts/tsconfig.json`), so tsgolint has no type information for them and the rules cannot judge the code. The non-type-aware rules still run. The root tests have a project now (`test/tsconfig.json`), so the rules can be turned on for them, one at a time.
 
 **Oxlint rule options:** `no-underscore-dangle` takes `allow: ["__APP_VERSION__", "_internal"]` — Vite's build-time version define and the `_internal` test seams exported by the audit poller and the R2 event consumer. Function parameters keep the `^_` unused convention (the rule allows them); an unused local is removed rather than renamed `_x`, which the rule flags. `vitest/expect-expect` takes `assertFunctionNames: ["expect", "expect*"]`, so a test asserting through a helper named `expect…` counts as having an assertion. `jsx-a11y/label-has-associated-control` takes `controlComponents: ["Input", "Select", "Switch"]` and `depth: 3`, so a `<label>` wrapping a shadcn control counts as associated; a sibling label needs `htmlFor` and the control an `id` (on a Select, the `SelectTrigger`).
 
@@ -2382,7 +2390,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 ### TypeScript configuration
 
-**The root tests are type-checked, with no error allowed.** `pnpm run typecheck` checks the Worker, then `test/tsconfig.json`: every file in `test/`, as strict as the Worker. `test/env.d.ts` types the `env` of `cloudflare:test` as the Worker's bindings, and names those `vitest.config.ts` always gives. `test/loose-json.d.ts` lets a test read `await response.json()` without a type; no project of deployed code reads it, where an answer stays `unknown`. A new route for the KV layer comes from `newRoute` (`test/helpers.ts`). `scripts/check-test-types.test.mjs` holds all of this.
+**The root tests are type-checked, with no error allowed.** `pnpm run typecheck` checks the Worker, then `test/tsconfig.json`: every file in `test/`, and `scripts/tsconfig.json`: the TypeScript files in `scripts/`, both as strict as the Worker. `test/env.d.ts` types the `env` of `cloudflare:test` as the Worker's bindings, and names those `vitest.config.ts` always gives. `test/loose-json.d.ts` lets a test read `await response.json()` without a type; no project of deployed code reads it, where an answer stays `unknown`. A new route for the KV layer comes from `newRoute` (`test/helpers.ts`). `scripts/check-test-types.test.mjs` holds all of this.
 
 **Compiler:** `typescript@~7.1.2` in all four packages. It is a native program: it checks types, and builds `shared` and the MCP server; Wrangler and Vite build what the Worker and the dashboard run. Keep the range `~7.1`: a minor version can change what is an error.
 

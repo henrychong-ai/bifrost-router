@@ -49,9 +49,9 @@ const isId = value => typeof value === 'string' && value !== '';
 /** What holds after a failure, and what to do: no more than is known. */
 export const AFTER = {
   unchanged: 'Nothing was changed: the zone has the schemas it had.',
-  refused: `Nothing was changed: the zone has the schemas it had. If the plan has no room for the new schema beside the earlier one (Free: 5 enabled schemas, 200 KiB together), delete or disable one in Cloudflare's dashboard and run this script again. Until then the operations of that schema are not checked.`,
+  refused: `Nothing was changed: the zone has the schemas it had. A plan can have no room for the new schema beside the earlier ones (Free: 5 enabled schemas of 200 KiB together, as Cloudflare measures them). Then an enabled one has to go before this can succeed. That is for you to decide: from then until the new one is stored, nothing checks the operations that only the one you delete holds.`,
   unknown:
-    'No schema was deleted, but the new one may be stored beside the earlier ones, or not be enabled. Run this script again: it replaces all of them.',
+    'No schema was deleted, but the new one may be stored beside the earlier ones, or not be enabled. Run this script again: it tries to replace all of them.',
 };
 
 /** An error with what holds after it, one of {@link AFTER}. */
@@ -154,7 +154,7 @@ export async function replaceSchema({ token, zoneId, source, fetch, log, warn })
   }
   if (left > 0) {
     warn(
-      '   The new schema applies. The next run deletes what is left; until then it still checks the operations that only it holds.',
+      '   The new schema applies. The next run tries again to delete what is left; until then it still checks the operations that only it holds.',
     );
   }
   return { deleted: earlier.length - left, left };

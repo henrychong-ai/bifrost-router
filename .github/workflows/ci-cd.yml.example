@@ -30,8 +30,10 @@ on:
 # As in ci.yml: a newer push cancels the older run of the same branch, never a run
 # of main. Nor is a run of a tag or a manual one cancelled or replaced: each has a
 # group of its own, because it can be deploying. The deployment jobs have groups
-# too, so that two of them never overlap: a later one waits for the one that runs.
-# Only one can wait; when a third comes, it takes the place of the waiting one.
+# too, one for each kind: two deployments of the Worker never overlap, nor two of the
+# image or of the dashboard, but the Worker of one run can overlap the image of another.
+# A later one waits for the one that runs. Only one can wait; when a third comes, it
+# takes the place of the waiting one.
 concurrency:
   group: ci-cd-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
