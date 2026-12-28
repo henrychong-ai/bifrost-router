@@ -473,7 +473,7 @@ const hasBody = (object: R2Object | R2ObjectBody): object is R2ObjectBody => 'bo
  * body verified (v1.40.0; it used to be a HEAD, then a GET). With a record of
  * this archive as sound (`known`) the GET is conditional on its ETag: R2 answers
  * the same object without its body, and the record stands while the object's
- * `routeCount` still equals it. One found not sound is read again, which says
+ * `routeCount` still equals it and its checksum is named, if the manifest names one. One found not sound is read again, which says
  * what is wrong with it. R2 failing to deliver the archive throws a
  * {@link BackupReadError}, and a failed HEAD a {@link HealthR2Error}.
  */
@@ -504,7 +504,9 @@ async function checkArchive(
       kept &&
       object.etag === kept.etag &&
       archiveCount(object, 'routeCount') === kept.records &&
-      object.size > 0
+      object.size > 0 &&
+      // An answer that leaves out the checksum would read as two files that do not fit
+      (manifest.kv.sha256 === undefined || object.checksums?.toJSON().sha256 !== undefined)
     ) {
       const { records, inflatedBytes } = kept;
       return {

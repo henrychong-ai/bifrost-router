@@ -647,6 +647,9 @@ const remembering = () => {
 const readNull = async () => ({ done: false, value: null });
 const broken = { getReader: () => ({ read: readNull, cancel: async () => {} }) };
 
+/** R2's answer without a body, without the checksum too. */
+const bare = (object: R2Object) => ('body' in object ? {} : { checksums: { toJSON: () => ({}) } });
+
 /** KV whose second value of each read has a number too large to keep. */
 const large = async (keys: string[]) => new Map(keys.map((key, i) => [key, i ? '1e999' : '1']));
 
@@ -798,6 +801,14 @@ describe('health', () => {
     await health7.look();
     expect(health7.known()).toHaveLength(8);
     expect(health7.known().map(({ key }) => key)).not.toContain(backupArchiveKey('20270107'));
+  });
+
+  it('reads the latest in full when the answer without a body leaves out the checksum', async () => {
+    await night(2);
+    const health7 = remembering();
+    await health7.look();
+    expect(await health7.look(undefined, bare)).toMatchObject({ asked: [DAY, DAY], issues: [] });
+    expect(await health7.look()).toMatchObject({ asked: [DAY], issues: [] });
   });
 
   it('keeps nothing of an archive that R2 did not hand over', async () => {
