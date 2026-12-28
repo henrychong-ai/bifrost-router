@@ -627,10 +627,10 @@ app.onError((err, c) => {
  * else BACKUP_FAILED_GENERIC); a platform error's own text is logged once, by
  * handleScheduled.
  *
- * A re-run is safe. A run that fails before its archive write writes nothing.
- * One whose manifest write fails has already stored an archive it verified; a
- * re-run verifies its own archive again, overwrites the archive, then writes
- * the manifest.
+ * A re-run is safe: it never replaces a file (v1.62.0). A run that fails before its
+ * archive write writes nothing, and a re-run then stores the night. One whose manifest
+ * write fails has already stored an archive it verified; a re-run reads that archive back
+ * and makes the manifest from it.
  *
  * The backup alert runs next, before the outcome is logged or the invocation
  * failed: a failed run, or an unhealthy backup after a successful one, sends
@@ -650,10 +650,13 @@ async function runScheduledBackup(env: Bindings, scheduledTime: number): Promise
     // value), so Workers observability flags it
     const notJson = result.manifest?.kv.skippedNotJson ?? 0;
     const overLineLimit = result.manifest?.kv.skippedOverLineLimit ?? 0;
-    if (notJson + overLineLimit > 0) {
+    const largeNumber = result.manifest?.kv.skippedLargeNumber ?? 0;
+    const skipped = notJson + overLineLimit + largeNumber;
+    if (skipped > 0) {
       console.error(
-        `[Scheduled] Backup skipped ${notJson + overLineLimit} record(s): ` +
-          `${notJson} not JSON, ${overLineLimit} over the record line limit`,
+        `[Scheduled] Backup skipped ${skipped} record(s): ${notJson} not JSON, ` +
+          `${overLineLimit} over the record line limit, ` +
+          `${largeNumber} with a number too large to keep`,
       );
     }
     return;
@@ -691,7 +694,8 @@ export default {
    *    comparison of the link galleries' list with the routes (never fails)
    *  - "0 20 * * *" → daily KV backup (8 PM UTC), then the size of the
    *    database (`runDailyJob`). An empty cron
-   *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup,
+   *    (manual trigger / `wrangler dev --test-scheduled`) also runs the backup, which
+   *    refuses a night that is not due yet (v1.62.0),
    *    preserving the pre-v1.28.0 manual-test behaviour.
    *  - anything else → loud warning, NO handler. Falling through to the backup
    *    here would silently run it at the unknown cron's cadence (e.g. 48×/day

@@ -11,7 +11,15 @@ import {
   backupArchiveKey,
   backupManifestKey,
 } from './constants';
-import { DAY_MS, dayOf, dayStart, isCalendarDay } from './days';
+import {
+  CLOCK_ALLOWANCE_MS,
+  DAY_MS,
+  dayOf,
+  dayStart,
+  dueAt,
+  isCalendarDay,
+  isStoredEarly,
+} from './days';
 import type {
   ArchiveInfo,
   BackupAgeStatus,
@@ -27,17 +35,20 @@ import type {
 import { DEFAULT_HEALTH_CONFIG } from './health-schemas';
 import {
   type ArchiveRun,
-  archiveRouteCount,
+  archiveCount,
   archiveRun,
+  BackupCheckError,
   BackupIntegrityError,
   BackupListingError,
   BackupReadError,
   MAX_BACKUP_BYTES,
-  parseBackupManifest,
   type StoredArchiveScan,
   verifyArchiveObject,
 } from './integrity';
+import { fetchManifest, missingFile, nightFaults, presentFile, unknownFile } from './manifest';
+import { inTime, withTimeLimits } from './time-limit';
 import type { BackupManifest } from './types';
+import type { VerifiedArchive, VerifiedArchiveStore } from './verified-archive';
 
 /** Bytes as MiB with one decimal, for health messages. */
 const mib = (bytes: number): string => (bytes / (1024 * 1024)).toFixed(1);
@@ -60,7 +71,7 @@ export const HEALTH_R2_ERRORS = {
   files: 'Backup files could not be checked',
   /** Fetching or reading the manifest failed (not: missing or invalid). */
   manifest: 'Backup manifest could not be read',
-  /** Checking the manifest of a backup before the latest failed. */
+  /** R2 did not answer for a file of one of the backups before the latest. */
   earlier: 'Not every earlier backup could be checked',
 } as const;
 
@@ -71,6 +82,14 @@ export const HEALTH_R2_ERRORS = {
  */
 export const HEALTH_UNVERIFIABLE =
   'Backup cannot be verified: the manifest could not be read and the archive was not verified';
+
+/** Two files that no run since v1.62.0 leaves side by side (`nightFaults`). */
+const FILES_DO_NOT_MATCH =
+  'The two files of the backup do not belong together, or are of another night: check it with the restore drill before relying on it';
+
+/** The archive is not the nightly run's (`nightFaults`), whatever it holds. */
+const ARCHIVE_STORED_EARLY =
+  'The archive of the latest backup was stored before it was due: do not rely on it';
 
 /**
  * An R2 call health made failed. It carries the fixed message to report and
@@ -106,11 +125,14 @@ function reportR2Failure(error: HealthR2Error | BackupReadError, what: string): 
 }
 
 /**
- * The stored backup days, newest first. Only real calendar days up to today
- * count: any other folder name is ignored, so it can neither break the dates
- * below nor pass for the latest backup and hide a missed day.
+ * The stored backup days, newest first, and those that are still to come (`ahead`). Only
+ * real calendar days up to today count as backups: any other folder name can neither break
+ * the dates below nor pass for the latest backup and hide a missed day.
  */
-async function listBackupDays(bucket: R2Bucket, today: string): Promise<string[]> {
+async function listBackupDays(
+  bucket: R2Bucket,
+  today: string,
+): Promise<{ days: string[]; ahead: string[] }> {
   // List every page of daily-backup directories: backups are kept until
   // somebody deletes them, so they outgrow one R2 list page and the newest date
   // can sit on a later one. A repeated or missing cursor on a truncated page
@@ -131,16 +153,25 @@ async function listBackupDays(bucket: R2Bucket, today: string): Promise<string[]
     cursor = nextCursor(page, seenCursors, () => new BackupListingError());
   } while (cursor);
 
-  return prefixes
+  const days = prefixes
     .map(p => p.replace(BACKUP_DAILY_PREFIX, '').replace('/', ''))
-    .filter(d => isCalendarDay(d) && d <= today)
+    .filter(isCalendarDay)
     .toSorted((a, b) => b.localeCompare(a));
+  return { days: days.filter(d => d <= today), ahead: days.filter(d => d > today) };
+}
+
+/**
+ * The warning for folders of days to come. A file in one that has the name of a
+ * backup's file is in the way of the real backup, because nothing is ever replaced.
+ */
+function aheadMessage(ahead: readonly string[]): string {
+  const first = ahead.at(-1) ?? '';
+  return ahead.length === 1
+    ? `There is an unexpected folder for ${first}, a day to come: a file in it with the name of a backup file would block the backup of that night`
+    : `There are ${ahead.length} unexpected folders for days to come, from ${first} on: a file in one with the name of a backup file would block the backup of that night`;
 }
 
 const HOUR_MS = 60 * 60 * 1000;
-
-/** When the daily backup for `date` is due, in ms. */
-const dueAt = (date: string): number => dayStart(date) + BACKUP_DUE_HOUR_UTC * HOUR_MS;
 
 /**
  * How long after its due time a backup may arrive before it counts as late:
@@ -162,58 +193,162 @@ function findLateDays(latestDate: string, now: number, grace: number): MissedBac
 }
 
 /**
- * How many backups before the latest one are checked for a manifest (one HEAD
- * each): a week of cut-short runs, and a bound on the work.
+ * How many nights before the latest one health looks at (the manifest, and the archive's
+ * metadata and, once, its content): a week, and a bound on the work.
  */
 export const MAX_EARLIER_BACKUP_CHECKS = 7;
 
-/** The issue when that many checks met no backup with a manifest. */
-export const EARLIER_CHECK_LIMIT_REACHED = `The ${MAX_EARLIER_BACKUP_CHECKS} backups before the latest are all incomplete; days before them were not checked`;
+/** The issue when none of so many nights has a sound backup, and there are more. */
+export const EARLIER_CHECK_LIMIT_REACHED = `The ${MAX_EARLIER_BACKUP_CHECKS} backups before the latest are all incomplete or unusable; days before them were not checked`;
+
+/** A night before the latest one, as its two files were found. */
+interface EarlierNight {
+  date: string;
+  /** `unknown`: R2 did not answer for one of the files (logged). */
+  state: 'sound' | 'unknown' | 'incomplete' | 'unusable';
+  /** The count its archive names; 0 when it names none, or there is none. */
+  records: number;
+  /** Null: there is none. Undefined: R2 did not say. */
+  archive: R2Object | null | undefined;
+  /** The count its manifest names, if it is valid. */
+  manifestCount: number | undefined;
+}
+
+async function lookAtNight(bucket: R2Bucket, date: string): Promise<EarlierNight> {
+  const [{ read, file }, archive] = await Promise.all([
+    fetchManifest(bucket, date),
+    bucket.head(backupArchiveKey(date)).catch((error: unknown) => {
+      console.error(`[Backup] Health earlier-backup check failed: ${errorName(error)}`);
+      return undefined;
+    }),
+  ]);
+  const records = (archive?.size && archiveCount(archive, 'routeCount')) || 0;
+  const state = (): EarlierNight['state'] => {
+    if (file.state === 'missing' || (file.state === 'present' && file.size === 0)) {
+      return 'incomplete';
+    }
+    if (read.status === 'missing-or-invalid' || archive === null || archive?.size === 0) {
+      return 'unusable';
+    }
+    if (read.status === 'unreadable' || archive === undefined) return 'unknown';
+    return nightFaults(date, archive, read.manifest).length === 0 ? 'sound' : 'unusable';
+  };
+  const manifestCount = read.status === 'valid' ? read.manifest.kv.totalRoutes : undefined;
+  return { date, state: state(), records, archive, manifestCount };
+}
+
+/** Read an archive back. `entry`: what to keep of it, if the result is the object's own. */
+async function readBack(
+  bucket: R2Bucket,
+  key: string,
+  manifestCount: number,
+): Promise<{ isSound: boolean; entry?: VerifiedArchive }> {
+  const object = await bucket.get(key).catch((error: unknown) => {
+    throw new BackupReadError(error);
+  });
+  if (!object) throw new BackupReadError(new Error('The archive is gone'));
+  // Counted against the manifest, the result would not be that of the object alone
+  const records = archiveCount(object, 'routeCount');
+  const result = (inflatedBytes: number, isSound: boolean) => ({
+    isSound,
+    ...(records !== undefined && {
+      entry: { key, etag: object.etag, records, inflatedBytes, isSound },
+    }),
+  });
+  try {
+    const scan = await verifyArchiveObject(object, manifestCount);
+    return result(scan.inflatedBytes, true);
+  } catch (error) {
+    if (!(error instanceof BackupIntegrityError) || error instanceof BackupCheckError) throw error;
+    return result(0, false);
+  }
+}
 
 /**
- * The days without a usable backup before the latest one, oldest first.
- * `dates` holds the stored days, newest first.
- *
- * Walks back from the second newest day to the first one with a manifest and
- * reports every gap (`missing`) and every day without a manifest
- * (`incomplete`) on the way. A run that was killed or never fired sent no
- * alert, so it has to show after a later run succeeded; once a sound backup is
- * the second newest, everything before it has been reported. A single backup
- * (the first run in a new bucket) has nothing before it that was due.
- *
- * `stopped` is the issue to add when the walk ended early, so the list is not
- * taken for complete: the check limit, or R2 failing a HEAD (logged).
+ * Whether the archives of the nights that look sound read back too: junk can carry
+ * fitting metadata. What is known of the very same object (its ETag and `routeCount`) is not
+ * asked again. A night that fails becomes `unusable`. After a read that R2 fails, the nights
+ * that are left are `unknown`, so one that never answers costs its time limit once, and
+ * nothing is kept of them. Nor is a failure of the check itself, which says nothing of the
+ * night. One after the other, because each holds the keys of its records.
  */
-async function findEarlierDays(
+async function verifyNights(
   bucket: R2Bucket,
-  dates: readonly string[],
-): Promise<{ days: MissedBackups[]; stopped: string | null }> {
-  const days: MissedBackups[] = [];
-  let newer: string | undefined;
-  for (const [index, date] of dates.entries()) {
-    if (newer !== undefined) {
-      if (index > MAX_EARLIER_BACKUP_CHECKS) return { days, stopped: EARLIER_CHECK_LIMIT_REACHED };
-      const day = dayStart(date);
-      days.unshift(...daySpan(day + DAY_MS, dayStart(newer) - DAY_MS, 'missing'));
-      let stored: R2Object | null;
+  nights: readonly EarlierNight[],
+  known: readonly VerifiedArchive[],
+): Promise<VerifiedArchive[]> {
+  const verified: VerifiedArchive[] = [];
+  let isReadable = true;
+  for (const night of nights) {
+    if (night.state !== 'sound' || !night.archive || night.manifestCount === undefined) continue;
+    const key = backupArchiveKey(night.date);
+    const { etag } = night.archive;
+    const records = archiveCount(night.archive, 'routeCount');
+    const kept = known.find(e => e.key === key && e.etag === etag && e.records === records);
+    let result: Awaited<ReturnType<typeof readBack>> | null = kept
+      ? { isSound: kept.isSound, entry: kept }
+      : null;
+    if (!result && isReadable) {
       try {
-        stored = await r2Call(HEALTH_R2_ERRORS.earlier, () => bucket.head(backupManifestKey(date)));
+        result = await readBack(bucket, key, night.manifestCount);
       } catch (error) {
-        if (!(error instanceof HealthR2Error)) throw error;
-        return { days, stopped: reportR2Failure(error, 'earlier-backup check') };
+        const isRead = error instanceof BackupReadError;
+        if (!isRead && !(error instanceof BackupCheckError)) throw error;
+        const name = errorName(isRead ? error.cause : error);
+        console.error(`[Backup] Health earlier-backup read failed: ${name}`);
+        if (isRead) isReadable = false;
       }
-      if (stored && stored.size > 0) break;
-      days.unshift(...daySpan(day, day, 'incomplete'));
     }
+    if (!result) night.state = 'unknown';
+    else if (!result.isSound) night.state = 'unusable';
+    if (result?.entry) verified.push(result.entry);
+  }
+  return verified;
+}
+
+/**
+ * The days without a usable backup before the latest one, oldest first, from the nights
+ * before it (newest first; MAX_EARLIER_BACKUP_CHECKS of them, `hasMore` when there are more).
+ *
+ * Each night whose manifest is not there (`incomplete`: it is written last, so the run was
+ * cut short), or whose files cannot be its backup (`unusable`), is named for as long as it
+ * is among them. So is a gap (`missing`) for as long as it reaches into the 7 days before
+ * the latest, and longer while no sound night follows it that is not the latest: a run that
+ * was killed or never fired sent no alert, so it has to show after a later run succeeded. A
+ * single backup (the first run in a new bucket) has nothing before it that was due.
+ *
+ * `stopped` is the issue to add when this is not all there is to know: R2 did not answer
+ * for a night, or none of them is sound and there are more.
+ */
+function findEarlierDays(
+  latestDate: string,
+  nights: readonly EarlierNight[],
+  hasMore: boolean,
+): { days: MissedBackups[]; stopped: string | null } {
+  const days: MissedBackups[] = [];
+  let newer = latestDate;
+  let isGapNew = true;
+  const weekBefore = dayStart(latestDate) - MAX_EARLIER_BACKUP_CHECKS * DAY_MS;
+  for (const { date, state } of nights) {
+    const day = dayStart(date);
+    if (isGapNew || dayStart(newer) - DAY_MS >= weekBefore)
+      days.unshift(...daySpan(day + DAY_MS, dayStart(newer) - DAY_MS, 'missing'));
+    if (state === 'incomplete' || state === 'unusable') days.unshift(...daySpan(day, day, state));
+    else isGapNew = false;
     newer = date;
   }
-  return { days, stopped: null };
+  if (nights.some(({ state }) => state === 'unknown')) {
+    return { days, stopped: HEALTH_R2_ERRORS.earlier };
+  }
+  return { days, stopped: isGapNew && hasMore ? EARLIER_CHECK_LIMIT_REACHED : null };
 }
 
 const MISSED_TEXT: Record<MissedBackups['state'], string> = {
   missing: 'missing',
   late: 'late or missing',
   incomplete: 'incomplete: no manifest was stored',
+  unusable:
+    'unusable: its two files do not belong together, one is damaged or missing, or the archive was stored before it was due',
 };
 
 /** The issue text for missed backups: dates, a count and fixed words only. */
@@ -230,10 +365,23 @@ function missedBackupsMessage({ from, to, days, state }: MissedBackups): string 
 export const RUN_IN_PROGRESS_MS = 15 * 60 * 1000;
 
 /**
+ * A warning when an archive was stored late: after the grace, and the time a run
+ * may take, so more than 75 minutes after it was due unless configured otherwise. R2's own
+ * time says when; the manifest can name any.
+ */
+function lateMessage(date: string, archive: R2Object, warningAgeHours: number): string | null {
+  const allowed = graceMs(warningAgeHours) + RUN_IN_PROGRESS_MS;
+  const lateBy = archive.uploaded.getTime() - dueAt(date);
+  return lateBy > allowed
+    ? `Backup for ${date} was stored ${(lateBy / HOUR_MS).toFixed(1)} hours after it was due (threshold: ${allowed / HOUR_MS}h)`
+    : null;
+}
+
+/**
  * Whether the backup of `date` is being written right now. The archive is
  * stored first and the manifest last, so in between the day has no manifest
- * and an archive this run stored: not empty, and not from before the due time
- * (what a failed run by hand left behind). Only within RUN_IN_PROGRESS_MS of
+ * and an archive this run stored: not empty, and not stored early (`isStoredEarly`,
+ * with the same 5 minutes between the clocks). Only within RUN_IN_PROGRESS_MS of
  * the due time: after it, the same state is a run that died. Reads the clock
  * itself, after the listing that found the day.
  *
@@ -241,20 +389,38 @@ export const RUN_IN_PROGRESS_MS = 15 * 60 * 1000;
  * other.
  */
 async function isRunInProgress(bucket: R2Bucket, date: string): Promise<boolean> {
-  const due = dueAt(date);
-  const sinceDue = Date.now() - due;
-  if (sinceDue < 0 || sinceDue > RUN_IN_PROGRESS_MS) return false;
+  const sinceDue = Date.now() - dueAt(date);
+  if (sinceDue < -CLOCK_ALLOWANCE_MS || sinceDue > RUN_IN_PROGRESS_MS) return false;
   try {
     return await r2Call(HEALTH_R2_ERRORS.files, async () => {
       if (await bucket.head(backupManifestKey(date))) return false;
       const archive = await bucket.head(backupArchiveKey(date));
-      return archive !== null && archive.size > 0 && archive.uploaded.getTime() >= due;
+      return archive !== null && archive.size > 0 && !isStoredEarly(date, archive.uploaded);
     });
   } catch (error) {
     if (!(error instanceof HealthR2Error)) throw error;
     reportR2Failure(error, 'in-progress check');
     return false;
   }
+}
+
+/**
+ * A warning when the latest backup holds far fewer records than one of the week before it.
+ * The backup itself is sound, and the earlier ones are still there. The counts are what the
+ * archives' own metadata names; a night that names none, or is not sound, is left out. After
+ * a week of small nights the smaller number is what the next one is compared with.
+ */
+function findRecordLoss(
+  nights: readonly EarlierNight[],
+  records: number,
+  threshold: number,
+): string | null {
+  const [highest] = nights
+    .filter(({ state }) => state === 'sound')
+    .toSorted((a, b) => b.records - a.records);
+  return highest && records < highest.records * (1 - threshold)
+    ? `The latest backup holds ${records} records, and that of ${highest.date} ${highest.records}: check whether records were lost`
+    : null;
 }
 
 /** The report when there is no stored backup to examine. */
@@ -281,88 +447,15 @@ function noBackupReport(
   };
 }
 
-/** File rows of the health answer (v1.40.0: with their state). */
-const presentFile = (key: string, size: number): BackupFileStatus => ({
-  key,
-  size,
-  exists: true,
-  state: 'present',
-});
-const missingFile = (key: string): BackupFileStatus => ({
-  key,
-  size: 0,
-  exists: false,
-  state: 'missing',
-});
-/** A file R2 failed to answer for: neither present nor missing. */
-const unknownFile = (key: string): BackupFileStatus => ({
-  key,
-  size: 0,
-  exists: false,
-  state: 'unknown',
-});
-
-/** The manifest as read: its file status, and the manifest when valid. */
-interface ManifestRead {
-  file: BackupFileStatus;
-  /** Null when it is missing, empty, not JSON or not a valid manifest for the date. */
-  manifest: BackupManifest | null;
-}
-
-/**
- * Fetch and parse the backup manifest, taking its size from the same GET
- * (v1.40.0; there is no separate HEAD). An R2 failure fetching or reading it
- * is a different fault from a missing or invalid manifest and throws a
- * {@link HealthR2Error} (v1.37.1).
- */
-async function readManifest(bucket: R2Bucket, date: string): Promise<ManifestRead> {
-  const key = backupManifestKey(date);
-  const obj = await r2Call(HEALTH_R2_ERRORS.manifest, () => bucket.get(key));
-  if (!obj) return { file: missingFile(key), manifest: null };
-  const file = presentFile(key, obj.size);
-  let value: unknown;
-  try {
-    value = await obj.json();
-  } catch (error) {
-    // Not JSON: an invalid manifest. Any other failure is R2 failing to read
-    // the body.
-    if (error instanceof SyntaxError) return { file, manifest: null };
-    throw new HealthR2Error(HEALTH_R2_ERRORS.manifest, error);
-  }
-  try {
-    return { file, manifest: parseBackupManifest(value, date) };
-  } catch {
-    return { file, manifest: null };
-  }
-}
-
-/**
- * The last archive this isolate verified (v1.40.0), by its R2 ETag. While the
- * stored object still has that ETag (and the same expected count), health
- * asks R2 for it with `onlyIf: { etagDoesNotMatch }`, gets the object's
- * metadata without its body, and reuses the result instead of streaming and
- * inflating the whole archive again. Only a successful verification is kept;
- * a cold isolate verifies again.
- */
-interface VerifiedArchive {
-  key: string;
-  etag: string;
-  expectedCount: number;
-  scan: StoredArchiveScan;
-}
-
-let lastVerifiedArchive: VerifiedArchive | undefined;
-
-/** Forget the verified archive (tests). */
-export function forgetVerifiedArchive(): void {
-  lastVerifiedArchive = undefined;
-}
-
 /** What health learned of the archive. */
 interface ArchiveCheck {
   file: BackupFileStatus;
+  /** The object as R2 described it; null when there is none. */
+  object: R2Object | null;
   /** The verification result; null when not verified. */
   scan: StoredArchiveScan | null;
+  /** The record to keep of it, when the result is that of the object alone. */
+  entry?: VerifiedArchive | undefined;
   /** What the run recorded in the archive's metadata; null before v1.40.0. */
   run: ArchiveRun | null;
   /** The content failure verification found, if any (critical). */
@@ -371,74 +464,98 @@ interface ArchiveCheck {
   readError?: BackupReadError;
 }
 
+/** Whether R2 sent the object with its body (a conditional GET can omit it). */
+const hasBody = (object: R2Object | R2ObjectBody): object is R2ObjectBody => 'body' in object;
+
 /**
  * Check the archive object. Without a manifest to verify against, a HEAD
  * reports its file status only. With one, ONE GET gives both its size and the
- * body verified (v1.40.0; it used to be a HEAD, then a GET), and a GET
- * conditional on the ETag of the archive this isolate last verified returns
- * no body while that archive is unchanged. Integrity failures throw
- * {@link BackupIntegrityError}, R2 failing to deliver the archive
- * {@link BackupReadError}, and a failed HEAD {@link HealthR2Error}.
+ * body verified (v1.40.0; it used to be a HEAD, then a GET). With a record of
+ * this archive as sound (`known`) the GET is conditional on its ETag: R2 answers
+ * the same object without its body, and the record stands while the object's
+ * `routeCount` still equals it. One found not sound is read again, which says
+ * what is wrong with it. R2 failing to deliver the archive throws a
+ * {@link BackupReadError}, and a failed HEAD a {@link HealthR2Error}.
  */
 async function checkArchive(
   bucket: R2Bucket,
   key: string,
   manifest: BackupManifest | null,
+  known: readonly VerifiedArchive[],
 ): Promise<ArchiveCheck> {
+  const absent = { file: missingFile(key), object: null, scan: null, run: null };
   if (!manifest) {
-    const head = await r2Call(HEALTH_R2_ERRORS.files, () => bucket.head(key));
-    return head
-      ? { file: presentFile(key, head.size), scan: null, run: archiveRun(head) }
-      : { file: missingFile(key), scan: null, run: null };
+    const object = await r2Call(HEALTH_R2_ERRORS.files, () => bucket.head(key));
+    return object
+      ? { file: presentFile(key, object.size), object, scan: null, run: archiveRun(object) }
+      : absent;
   }
-  const cached = lastVerifiedArchive?.key === key ? lastVerifiedArchive : undefined;
-  const get = async (conditional: boolean): Promise<R2Object | R2ObjectBody | null> => {
+  const kept = known.find(entry => entry.key === key && entry.isSound);
+  const get = async (options?: R2GetOptions): Promise<R2Object | R2ObjectBody | null> => {
     try {
-      return await bucket.get(
-        key,
-        conditional && cached ? { onlyIf: { etagDoesNotMatch: cached.etag } } : undefined,
-      );
+      return await bucket.get(key, options);
     } catch (error) {
       throw new BackupReadError(error);
     }
   };
-  let object = await get(true);
-  if (!object) return { file: missingFile(key), scan: null, run: null };
-  let file = presentFile(key, object.size);
-  const expectedCount = archiveRouteCount(object) ?? manifest.kv.totalRoutes;
-  if (!('body' in object)) {
-    // Unchanged since it was verified: reuse that result, unless the count it
-    // was checked against has changed (a legacy archive's manifest)
-    if (cached && cached.expectedCount === expectedCount) {
-      return { file, scan: cached.scan, run: archiveRun(object) };
+  let object = await get(kept && { onlyIf: { etagDoesNotMatch: kept.etag } });
+  if (object && !hasBody(object)) {
+    if (
+      kept &&
+      object.etag === kept.etag &&
+      archiveCount(object, 'routeCount') === kept.records &&
+      object.size > 0
+    ) {
+      const { records, inflatedBytes } = kept;
+      return {
+        file: presentFile(key, object.size),
+        object,
+        scan: { records, inflatedBytes, countSource: 'archive' },
+        entry: kept,
+        run: archiveRun(object),
+      };
     }
-    object = await get(false);
-    // Deleted between the two reads
-    if (!object || !('body' in object)) return { file: missingFile(key), scan: null, run: null };
-    file = presentFile(key, object.size);
+    // A bodiless answer the record does not explain: read it in full
+    object = await get();
   }
+  // Deleted between the two reads
+  if (!object || !hasBody(object)) return absent;
+  const file = presentFile(key, object.size);
+  const run = archiveRun(object);
   if (object.size === 0) {
     // An empty object is as unusable as a missing one; reported as missing
-    await object.body.cancel().catch(() => undefined);
-    return { file, scan: null, run: archiveRun(object) };
+    await inTime(object.body.cancel()).catch(() => undefined);
+    return { file, object, scan: null, run };
   }
-  const run = archiveRun(object);
-  let scan: StoredArchiveScan;
   try {
-    scan = await verifyArchiveObject(object, manifest.kv.totalRoutes);
+    const scan = await verifyArchiveObject(object, manifest.kv.totalRoutes);
+    const { records, inflatedBytes, countSource } = scan;
+    // Kept only when the count is the archive's own: the result then depends on the object alone
+    const entry =
+      countSource === 'archive'
+        ? { key, etag: object.etag, records, inflatedBytes, isSound: true }
+        : undefined;
+    return { file, object, scan, entry, run };
   } catch (error) {
-    if (error instanceof BackupIntegrityError) return { file, scan: null, run, failure: error };
+    if (error instanceof BackupIntegrityError) {
+      return { file, object, scan: null, run, failure: error };
+    }
     // The GET answered, so the file is known to exist with its size; only its
     // content is unknown (v1.40.0)
     if (error instanceof BackupReadError) {
-      return { file: { ...file, state: 'unknown' }, scan: null, run, readError: error };
+      return { file: { ...file, state: 'unknown' }, object, scan: null, run, readError: error };
     }
     throw error;
   }
-  if (typeof object.etag === 'string' && object.etag !== '') {
-    lastVerifiedArchive = { key, etag: object.etag, expectedCount, scan };
-  }
-  return { file, scan, run };
+}
+
+/** Options for {@link checkBackupHealth}. */
+export interface BackupHealthOptions {
+  /**
+   * Where the results of reading archives back are kept (verified-archive.ts). Without it
+   * every call reads those it looks at.
+   */
+  verified?: VerifiedArchiveStore;
 }
 
 /**
@@ -456,8 +573,8 @@ function manifestToSummary(manifest: BackupManifest): ManifestSummary {
 
 /**
  * What the latest run skipped (v1.40.0), from the archive's own metadata,
- * written in the same put as the archive, so a failed manifest write or a
- * same-day re-run can never make it disagree with the archive. The manifest
+ * written in the same put as the archive, so a failed manifest write can never
+ * make it disagree with the archive. The manifest
  * adds the key names only when it belongs to the same run (`runId`). When the
  * archive's metadata is not available (an archive written before v1.40.0, or
  * one R2 failed to deliver) the manifest's counts and key names are used,
@@ -473,6 +590,7 @@ function skippedRecords(
       source: 'archive',
       notJson: run.skippedNotJson,
       overLineLimit: run.skippedOverLineLimit,
+      ...(run.skippedLargeNumber !== undefined && { largeNumber: run.skippedLargeNumber }),
       ...(sameRun &&
         manifest?.kv.skippedOverLineLimitKeys && {
           overLineLimitKeys: manifest.kv.skippedOverLineLimitKeys,
@@ -484,6 +602,9 @@ function skippedRecords(
     source: 'manifest',
     notJson: manifest.kv.skippedNotJson ?? 0,
     overLineLimit: manifest.kv.skippedOverLineLimit ?? 0,
+    ...(manifest.kv.skippedLargeNumber !== undefined && {
+      largeNumber: manifest.kv.skippedLargeNumber,
+    }),
     ...(manifest.kv.skippedOverLineLimitKeys && {
       overLineLimitKeys: manifest.kv.skippedOverLineLimitKeys,
     }),
@@ -496,7 +617,9 @@ const records = (count: number) => (count === 1 ? '1 stored record' : `${count} 
  * The issues for what a run skipped. Not JSON (v1.39.0): a WARNING, the count
  * only; such a record is unreadable to every reader already. Over the line
  * limit (v1.40.0): CRITICAL, valid records the archive lacks; the keys are in
- * `lastBackup.skipped`. (The whole store passing MAX_BACKUP_BYTES fails the
+ * `lastBackup.skipped`. With a number too large to keep (v1.62.0): a WARNING, though a link
+ * with one can work and is then missing here; only a write outside Bifrost can make one.
+ * (The whole store passing MAX_BACKUP_BYTES fails the
  * run instead, so no archive of it exists.)
  */
 function skippedIssues(skipped: SkippedRecords | null): HealthIssue[] {
@@ -517,6 +640,12 @@ function skippedIssues(skipped: SkippedRecords | null): HealthIssue[] {
       message: `${records(skipped.overLineLimit)} over the record line limit (MAX_RECORD_LINE_BYTES) not backed up`,
     });
   }
+  if ((skipped.largeNumber ?? 0) > 0) {
+    issues.push({
+      severity: 'warning',
+      message: `The backup left out ${skipped.largeNumber} record(s) with a number too large to keep`,
+    });
+  }
   return issues;
 }
 
@@ -528,15 +657,18 @@ function skippedIssues(skipped: SkippedRecords | null): HealthIssue[] {
  * validity. While a run is writing its backup, the one before it is examined
  * and `backupInProgress` names the day.
  *
- * @param bucket - R2 bucket containing backups
+ * @param backupBucket - R2 bucket containing backups
  * @param config - Optional configuration overrides
+ * @param options - Where the results of reading archives back are kept
  * @returns Health status response
  */
 export async function checkBackupHealth(
-  bucket: R2Bucket,
+  backupBucket: R2Bucket,
   config: Partial<HealthCheckConfig> = {},
+  options: BackupHealthOptions = {},
 ): Promise<BackupHealthResponse> {
   const cfg = { ...DEFAULT_HEALTH_CONFIG, ...config };
+  const bucket = withTimeLimits(backupBucket);
   const now = new Date();
   const issues: HealthIssue[] = [];
 
@@ -545,7 +677,11 @@ export async function checkBackupHealth(
   // keeps answering 200 with a body that says why. Anything else still throws.
   let days: string[];
   try {
-    days = await listBackupDays(bucket, dayOf(now.getTime()));
+    const listed = await listBackupDays(bucket, dayOf(now.getTime()));
+    days = listed.days;
+    if (cfg.dailyBackupScheduled && listed.ahead.length > 0) {
+      issues.push({ severity: 'warning', message: aheadMessage(listed.ahead) });
+    }
   } catch (error) {
     let message: string;
     if (error instanceof BackupListingError) {
@@ -568,7 +704,7 @@ export async function checkBackupHealth(
     days = days.slice(1);
     if (days.length === 0) {
       const message = `The first backup (${state.backupInProgress}) is being written, and there is no earlier one`;
-      return noBackupReport(now, 'warning', [{ severity: 'warning', message }], state);
+      return noBackupReport(now, 'warning', [{ severity: 'warning', message }, ...issues], state);
     }
   }
 
@@ -577,30 +713,24 @@ export async function checkBackupHealth(
   if (latestDate === undefined) {
     return noBackupReport(now, 'critical', [
       { severity: 'critical', message: 'No backup found in R2 bucket' },
+      ...issues,
     ]);
   }
 
   // Fetch and validate manifest. An R2 failure is reported as such, not as a
   // missing or invalid manifest.
-  let manifest: BackupManifest | null = null;
-  let manifestFile: BackupFileStatus | null = null;
-  try {
-    const read = await readManifest(bucket, latestDate);
-    manifestFile = read.file;
-    // An empty manifest is not JSON, so readManifest gives null for it too
-    manifest = read.manifest;
-    if (!manifest) {
-      issues.push({ severity: 'critical', message: 'Backup manifest is missing or invalid' });
-    }
-  } catch (error) {
-    if (!(error instanceof HealthR2Error)) throw error;
-    manifestFile = unknownFile(backupManifestKey(latestDate));
-    issues.push({ severity: 'warning', message: reportR2Failure(error, 'manifest read') });
+  const { read: manifestRead, file: manifestFile } = await fetchManifest(bucket, latestDate);
+  const manifest = manifestRead.status === 'valid' ? manifestRead.manifest : null;
+  if (manifestRead.status === 'missing-or-invalid') {
+    issues.push({ severity: 'critical', message: 'Backup manifest is missing or invalid' });
+  } else if (manifestRead.status === 'unreadable') {
+    issues.push({ severity: 'warning', message: HEALTH_R2_ERRORS.manifest });
   }
   const manifestValid = manifest !== null;
 
   // Check backup age, from the due time, or from the manifest's own time when
-  // that is earlier: a run by hand before 20:00 UTC is older than its day says
+  // that is earlier: a run by hand before 20:00 UTC, which v1.62.0 and later refuse, is older
+  // than its day says
   const backupTime = new Date(Math.min(dueAt(latestDate), manifest?.timestamp ?? Infinity));
   const ageHours = (now.getTime() - backupTime.getTime()) / (1000 * 60 * 60);
 
@@ -622,23 +752,24 @@ export async function checkBackupHealth(
   // The days without a usable backup, and a backup stored late: the age, taken
   // from the date, shows neither
   let missedBackups: MissedBackups[] | undefined;
+  let nights: EarlierNight[] = [];
+  const known = options.verified ? await options.verified.read() : [];
+  // What is known after this call, of the nights it looks at
+  const verified: VerifiedArchive[] = [];
   if (cfg.dailyBackupScheduled) {
     const grace = graceMs(cfg.warningAgeHours);
-    const earlier = await findEarlierDays(bucket, days);
+    const before = days.slice(1, 1 + MAX_EARLIER_BACKUP_CHECKS);
+    nights = await Promise.all(before.map(date => lookAtNight(bucket, date)));
+    verified.push(...(await verifyNights(bucket, nights, known)));
+    const earlier = findEarlierDays(latestDate, nights, days.length > 1 + before.length);
     missedBackups = [...earlier.days, ...findLateDays(latestDate, now.getTime(), grace)];
     for (const missed of missedBackups) {
       issues.push({ severity: 'warning', message: missedBackupsMessage(missed) });
     }
     if (earlier.stopped !== null) issues.push({ severity: 'warning', message: earlier.stopped });
-
-    // The manifest's own time is when a run last stored this day: the only one,
-    // finishing late, or a second one that replaced an on-time backup
-    const lateBy = manifest ? manifest.timestamp - dueAt(latestDate) : 0;
-    if (lateBy > grace) {
-      issues.push({
-        severity: 'warning',
-        message: `Backup for ${latestDate} was last stored ${(lateBy / HOUR_MS).toFixed(1)} hours after it was due, by a late run or a second one (threshold: ${grace / HOUR_MS}h)`,
-      });
+    for (const { date, archive: stored } of nights.toReversed()) {
+      const message = stored ? lateMessage(date, stored, cfg.warningAgeHours) : null;
+      if (message !== null) issues.push({ severity: 'warning', message });
     }
   }
 
@@ -651,9 +782,12 @@ export async function checkBackupHealth(
   let archiveFile: BackupFileStatus;
   let archive: ArchiveInfo | null = null;
   let run: ArchiveRun | null = null;
+  let archiveObject: R2Object | null = null;
   try {
-    const checked = await checkArchive(bucket, archiveKey, manifest);
+    const checked = await checkArchive(bucket, archiveKey, manifest, known);
     archiveFile = checked.file;
+    archiveObject = checked.object;
+    if (checked.entry) verified.push(checked.entry);
     run = checked.run;
     if (checked.failure) issues.push({ severity: 'critical', message: checked.failure.message });
     if (checked.readError) {
@@ -665,14 +799,6 @@ export async function checkBackupHealth(
     if (checked.scan) {
       const { scan } = checked;
       archive = { records: scan.records, inflatedBytes: scan.inflatedBytes };
-      // A manifest write that failed after the archive was replaced, or two
-      // overlapping runs: the archive is sound, its manifest is stale.
-      if (manifest && scan.countSource === 'archive' && scan.records !== manifest.kv.totalRoutes) {
-        issues.push({
-          severity: 'warning',
-          message: 'Backup manifest is out of date with its archive',
-        });
-      }
     }
   } catch (error) {
     // A fixed integrity message (size limit, count, duplicate key, content)
@@ -693,10 +819,30 @@ export async function checkBackupHealth(
     }
   }
 
+  // Only what is new costs a write. A night that is not looked at any more goes with it
+  if (options.verified && verified.some(entry => !known.includes(entry))) {
+    await options.verified.write(verified);
+  }
+  if (archiveObject && cfg.dailyBackupScheduled) {
+    const message = lateMessage(latestDate, archiveObject, cfg.warningAgeHours);
+    if (message !== null) issues.push({ severity: 'warning', message });
+  }
+  // What a run refuses must not look sound here
+  if (archiveObject && archiveObject.size > 0) {
+    const faults = nightFaults(latestDate, archiveObject, manifest, archive?.records);
+    if (faults.includes('misfit')) {
+      issues.push({ severity: 'critical', message: FILES_DO_NOT_MATCH });
+    }
+    // Without a nightly run no archive is early
+    if (faults.includes('early') && cfg.dailyBackupScheduled) {
+      issues.push({ severity: 'critical', message: ARCHIVE_STORED_EARLY });
+    }
+  }
+
   // One unreadable object is a warning; an unreadable manifest leaves the
   // archive unverified (it is only HEADed, or unreadable too), so nothing
   // can be verified at all, which is critical (v1.40.0)
-  if (manifestFile?.state === 'unknown' && archive === null) {
+  if (manifestFile.state === 'unknown' && archive === null) {
     issues.push({ severity: 'critical', message: HEALTH_UNVERIFIABLE });
   }
 
@@ -707,7 +853,7 @@ export async function checkBackupHealth(
   // unusable as a missing one. A file R2 failed to answer for keeps its row
   // as `unknown` (v1.40.0), so `filesComplete: false` is explained; it is
   // not reported missing.
-  const files = [manifestFile ?? unknownFile(backupManifestKey(latestDate)), archiveFile];
+  const files = [manifestFile, archiveFile];
   const missing = files
     .filter(f => f.state !== 'unknown' && (!f.exists || f.size === 0))
     .map(f => f.key);
@@ -734,6 +880,11 @@ export async function checkBackupHealth(
       severity: 'warning',
       message: `Route count (${routeCount}) below minimum expected (${cfg.minExpectedRoutes})`,
     });
+  }
+
+  if (cfg.dailyBackupScheduled && routeCount !== undefined) {
+    const loss = findRecordLoss(nights, routeCount, cfg.routeDropThreshold);
+    if (loss !== null) issues.push({ severity: 'warning', message: loss });
   }
 
   // Determine overall status

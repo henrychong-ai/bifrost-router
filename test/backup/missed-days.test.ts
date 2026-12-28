@@ -11,7 +11,6 @@ import { BACKUP_CRON } from '../../src/backup/constants';
 import {
   checkBackupHealth,
   EARLIER_CHECK_LIMIT_REACHED,
-  forgetVerifiedArchive,
   HEALTH_R2_ERRORS,
   MAX_EARLIER_BACKUP_CHECKS,
   RUN_IN_PROGRESS_MS,
@@ -42,6 +41,18 @@ interface Day {
 const at = (date: string, value: number | null | undefined) =>
   value === undefined ? due(date) + MINUTE : value;
 
+const manifestOf = (date: string, timestamp: number): string =>
+  JSON.stringify({
+    version: '2.0.0',
+    timestamp,
+    date,
+    kv: {
+      domains: ['example.com'],
+      totalRoutes: ROUTES,
+      file: `daily/${date}/kv-routes.ndjson.gz`,
+    },
+  });
+
 /** A bucket that holds `days`; each is on time and complete unless it says otherwise. */
 function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolean): R2Bucket {
   const read = (key: string) => {
@@ -50,11 +61,12 @@ function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolea
     if (!day) return null;
     const stored = at(date, file === 'manifest.json' ? day.manifestAt : day.archiveAt);
     if (stored === null) return null;
+    const text = file === 'manifest.json' ? manifestOf(date, stored) : '';
     const size =
       file === 'manifest.json'
-        ? (day.manifestSize ?? 300)
+        ? (day.manifestSize ?? text.length)
         : (day.archiveSize ?? archive.byteLength);
-    return { key, size, uploaded: new Date(stored), etag: `${date}-${file}` };
+    return { key, size, uploaded: new Date(stored), etag: `${date}-${file}`, text };
   };
   return {
     list: async () => ({
@@ -69,19 +81,9 @@ function bucketOf(days: Record<string, Day>, headFails?: (key: string) => boolea
     get: async (key: string) => {
       const object = read(key);
       if (!object) return null;
-      const [, date = ''] = key.split('/');
       if (key.endsWith('manifest.json')) {
-        const manifest = {
-          version: '2.0.0',
-          timestamp: object.uploaded.getTime(),
-          date,
-          kv: {
-            domains: ['example.com'],
-            totalRoutes: ROUTES,
-            file: `daily/${date}/kv-routes.ndjson.gz`,
-          },
-        };
-        return { ...object, json: async () => manifest };
+        const { buffer } = new TextEncoder().encode(object.text.slice(0, object.size));
+        return { ...object, arrayBuffer: async () => buffer };
       }
       return { ...object, body: new Response(archive).body };
     },
@@ -96,7 +98,6 @@ beforeEach(async () => {
       JSON.stringify({ key: `example.com:/${i}`, value: { target: 'https://example.com' } }),
     ).join('\n'),
   );
-  forgetVerifiedArchive();
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(new Date('2026-03-10T21:00:00Z'));
 });
@@ -150,6 +151,15 @@ describe('old backups that the bucket removes', () => {
   });
 });
 
+/** What is missed on this day of March, with nothing on the 9th and every other night sound. */
+const missedOn = async (latest: number) => {
+  vi.setSystemTime(due(`202603${latest}`) + 60 * MINUTE);
+  const days = [8, ...Array.from({ length: latest - 9 }, (_, i) => 10 + i)];
+  const stored = days.map(day => [`202603${String(day).padStart(2, '0')}`, {}]);
+  const health = await checkBackupHealth(bucketOf(Object.fromEntries(stored)));
+  return health.missedBackups?.map(({ from, state }) => `${from} ${state}`);
+};
+
 describe('days without a usable backup', () => {
   it('an unbroken row of days is healthy, with nothing missed', async () => {
     const health = await checkBackupHealth(bucketOf({ 20260310: {}, 20260309: {}, 20260308: {} }));
@@ -180,11 +190,13 @@ describe('days without a usable backup', () => {
       bucketOf({ 20260310: {}, 20260309: { manifestAt: null }, 20260307: {}, 20260301: {} }),
     );
     expect(health.missedBackups).toEqual([
+      // It reaches into the week before, though a sound backup followed it (v1.62.0)
+      { from: '20260302', to: '20260306', days: 5, state: 'missing' },
       { from: '20260308', to: '20260308', days: 1, state: 'missing' },
       { from: '20260309', to: '20260309', days: 1, state: 'incomplete' },
     ]);
-    // Older than the sound backup of the 7th: reported on earlier nights
     expect(messages(health)).toEqual([
+      'Daily backups for 20260302 to 20260306 are missing (5 days)',
       'Daily backup for 20260308 is missing',
       'Daily backup for 20260309 is incomplete: no manifest was stored',
     ]);
@@ -208,16 +220,37 @@ describe('days without a usable backup', () => {
     expect(health.missedBackups).toEqual(missed);
   });
 
+  it('names a gap for a week after a sound backup followed it', async () => {
+    for (const latest of [10, 11, 16]) expect(await missedOn(latest)).toEqual(['20260309 missing']);
+    expect(await missedOn(17)).toEqual([]);
+  });
+
+  it('names a backup that was stored late for a week too', async () => {
+    const days = Object.fromEntries(
+      Array.from({ length: 9 }, (_, i) => [`202603${10 + i}`, {} as Day]),
+    );
+    days['20260311'] = { archiveAt: due('20260311') + 14 * 60 * MINUTE };
+    // Just within what a run may take
+    days['20260312'] = { archiveAt: due('20260312') + 75 * MINUTE };
+    vi.setSystemTime(due('20260318') + 60 * MINUTE);
+    expect(messages(await checkBackupHealth(bucketOf(days)))).toEqual([
+      'Backup for 20260311 was stored 14.0 hours after it was due (threshold: 1.25h)',
+    ]);
+    vi.setSystemTime(due('20260319') + 60 * MINUTE);
+    expect(messages(await checkBackupHealth(bucketOf({ ...days, 20260319: {} })))).toEqual([]);
+  });
+
   it('says that a backup was stored late', async () => {
     vi.setSystemTime(new Date('2026-03-11T02:00:00Z'));
     const late = bucketOf({
-      20260310: { manifestAt: due('20260310') + 90 * MINUTE },
+      // The manifest can name any time (v1.62.0): R2's own counts
+      20260310: { archiveAt: due('20260310') + 90 * MINUTE },
       20260309: {},
     });
     const health = await checkBackupHealth(late);
     expect(health).toMatchObject({ status: 'warning', missedBackups: [] });
     expect(messages(health)).toEqual([
-      'Backup for 20260310 was last stored 1.5 hours after it was due, by a late run or a second one (threshold: 1h)',
+      'Backup for 20260310 was stored 1.5 hours after it was due (threshold: 1.25h)',
     ]);
   });
 
@@ -231,12 +264,23 @@ describe('days without a usable backup', () => {
     });
   });
 
-  it('ignores a folder that is not a day, or a day to come', async () => {
+  it('ignores a folder that is not a day, and warns of one for a day to come', async () => {
     const health = await checkBackupHealth(
       bucketOf({ 20269999: {}, 20260230: {}, 20260311: {}, 20260310: {}, 20260309: {} }),
     );
     expect(health.lastBackup?.date).toBe('20260310');
-    expect(health).toMatchObject({ status: 'healthy', missedBackups: [] });
+    expect(health).toMatchObject({ status: 'warning', missedBackups: [] });
+    expect(messages(health)).toEqual([
+      'There is an unexpected folder for 20260311, a day to come: a file in it with the name of a backup file would block the backup of that night',
+    ]);
+    const more = await checkBackupHealth(bucketOf({ 20260312: {}, 20260311: {}, 20260310: {} }));
+    expect(messages(more)).toEqual([
+      'There are 2 unexpected folders for days to come, from 20260311 on: a file in one with the name of a backup file would block the backup of that night',
+    ]);
+    // Also when there is no backup beside them
+    const only = await checkBackupHealth(bucketOf({ 20260311: {} }));
+    expect(only).toMatchObject({ status: 'critical', lastBackup: null });
+    expect(messages(only)).toHaveLength(2);
   });
 
   it('ignores a folder that is no day, also between two backups', async () => {
@@ -245,7 +289,8 @@ describe('days without a usable backup', () => {
     const bucket = bucketOf({ 20260301: {}, 20260230: { manifestAt: null }, 20260228: {} });
     const health = await checkBackupHealth(bucket);
     expect(health).toMatchObject({ status: 'healthy', missedBackups: [] });
-    expect(vi.mocked(bucket.head).mock.calls).toEqual([['daily/20260228/manifest.json']]);
+    // The archive only: the manifest is read (v1.62.0)
+    expect(vi.mocked(bucket.head).mock.calls).toEqual([['daily/20260228/kv-routes.ndjson.gz']]);
   });
 
   it('an earlier day whose manifest is empty is incomplete', async () => {
@@ -280,6 +325,7 @@ describe('days without a usable backup', () => {
     expect(health.missedBackups).toHaveLength(MAX_EARLIER_BACKUP_CHECKS);
     expect(health.missedBackups?.[0]?.from).toBe('20260303');
     expect(messages(health)).toContain(EARLIER_CHECK_LIMIT_REACHED);
+    // The archive of each; its manifest is read (v1.62.0)
     expect(bucket.head).toHaveBeenCalledTimes(MAX_EARLIER_BACKUP_CHECKS);
   });
 
@@ -307,6 +353,17 @@ describe('a backup that is being written', () => {
     expect(health.lastBackup?.date).toBe('20260309');
   });
 
+  it('may carry a time up to 5 minutes before the due time', async () => {
+    const early: Day = { manifestAt: null, archiveAt: due('20260310') - 5 * MINUTE };
+    const bucket = bucketOf({ 20260310: early, 20260309: {} });
+    for (const now of [-5 * MINUTE, MINUTE]) {
+      vi.setSystemTime(due('20260310') + now);
+      expect(await checkBackupHealth(bucket)).toMatchObject({ backupInProgress: '20260310' });
+    }
+    vi.setSystemTime(due('20260310') - 5 * MINUTE - 1);
+    expect(await checkBackupHealth(bucket)).not.toHaveProperty('backupInProgress');
+  });
+
   it('is a warning when it is the first one', async () => {
     vi.setSystemTime(due('20260310') + MINUTE);
     const health = await checkBackupHealth(bucketOf({ 20260310: writing }));
@@ -319,7 +376,11 @@ describe('a backup that is being written', () => {
 
   it.each<[string, number, Day]>([
     ['a run that ended without a manifest', RUN_IN_PROGRESS_MS + 1, writing],
-    ['an archive from before the due time', MINUTE, { ...writing, archiveAt: due('20260310') - 1 }],
+    [
+      'an archive from over 5 minutes before the due time',
+      MINUTE,
+      { ...writing, archiveAt: due('20260310') - 5 * MINUTE - 1 },
+    ],
     ['an empty archive', MINUTE, { ...writing, archiveSize: 0 }],
     ['no archive', MINUTE, { ...writing, archiveAt: null }],
   ])('%s is not one: critical', async (_what, sinceDue, day) => {

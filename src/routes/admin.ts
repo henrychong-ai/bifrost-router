@@ -21,6 +21,7 @@ import { Hono } from 'hono';
 import { HTTPException } from 'hono/http-exception';
 import { isDailyBackupScheduled } from '../backup/constants';
 import { checkBackupHealth } from '../backup/health';
+import { kvVerifiedArchiveStore } from '../backup/verified-archive';
 import type { AuditAction } from '../db/analytics';
 import { recordAuditLog } from '../db/analytics';
 import { logGalleryFailure } from '../gallery/log';
@@ -1869,9 +1870,11 @@ adminRoutes.get('/backups/health', async c => {
     );
   }
 
-  const health = await checkBackupHealth(bucket, {
-    dailyBackupScheduled: isDailyBackupScheduled(c.env.ENVIRONMENT),
-  });
+  const health = await checkBackupHealth(
+    bucket,
+    { dailyBackupScheduled: isDailyBackupScheduled(c.env.ENVIRONMENT) },
+    { verified: kvVerifiedArchiveStore(c.env.ROUTES) },
+  );
 
   // Always return 200 — status conveyed via JSON body field
   // This prevents HTTP error interceptors from hiding the actual health data

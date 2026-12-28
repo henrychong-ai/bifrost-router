@@ -1,24 +1,36 @@
 import type { Bindings } from '../types';
 import { errorName } from '../utils/error-name';
-import { BACKUP_BUCKET_NOT_CONFIGURED } from './constants';
-import { dayOf } from './days';
-import { BACKUP_FAILED_GENERIC, fixedBackupFailure } from './integrity';
-import { backupKV } from './kv';
+import { BACKUP_BUCKET_NOT_CONFIGURED, backupArchiveKey } from './constants';
+import { CLOCK_ALLOWANCE_MS, dayOf, dueAt } from './days';
+import {
+  BACKUP_ERRORS,
+  BACKUP_FAILED_GENERIC,
+  BackupIntegrityError,
+  fixedBackupFailure,
+} from './integrity';
+import { ArchiveExistsError, backupKV } from './kv';
 import { writeManifest } from './manifest';
-import type { BackupResult, BackupStep } from './types';
+import { completeNight } from './night';
+import { isStored } from './store';
+import { withTimeLimits } from './time-limit';
+import type { BackupManifest, BackupResult, BackupStep, KVBackupResult } from './types';
 
 /**
  * Handle scheduled backup event
  *
  * Orchestrates the backup process:
- * 1. Backup KV routes (all domains): verify the archive in memory, then put it once
- * 2. Write manifest file
+ * 1. Backup KV routes (all domains): verify the archive in memory, then create it once
+ * 2. Create the manifest file
+ *
+ * It does nothing before the night is due, less 5 minutes, and it only ever creates
+ * (v1.62.0): the first archive stored for a night stays, and a run that finds one reads
+ * and verifies it, and only makes the manifest it may lack (`completeNight`).
  *
  * D1 analytics are NOT backed up here — Cloudflare D1 Time Travel
  * provides automatic 30-day point-in-time recovery.
  *
- * Backups are kept until somebody deletes them; a lifecycle rule of the bucket can
- * (docs/backup-restore.md).
+ * Nothing here removes a backup: they are kept until somebody deletes them, or a lifecycle
+ * rule of the bucket does (docs/backup-restore.md).
  *
  * @param env - Worker environment bindings
  * @param scheduledTime - When the cron was due (ms). It names the backup, so a
@@ -45,28 +57,57 @@ export async function handleScheduled(
       };
     }
 
-    // Step 1: Backup KV routes. backupKV verifies the archive in memory, then
-    // writes it once with its SHA-256 and record count. A failure throws
-    // here having written nothing, so the previous backup stays in place.
-    console.log(`[Backup] Starting KV backup for ${date}`);
-    const kvResult = await backupKV(env.ROUTES, env.BACKUP_BUCKET, date, undefined, next => {
-      step = next;
-    });
-    console.log(`[Backup] KV backup complete: ${kvResult.totalRoutes} routes`);
+    // Before anything is read: what it would store takes the name of the real backup
+    if (startTime < dueAt(date) - CLOCK_ALLOWANCE_MS) {
+      throw new BackupIntegrityError(BACKUP_ERRORS.notDue);
+    }
 
-    // Step 2: Write the manifest that certifies the verified archive. If this
-    // write fails, the stored archive is still verified and carries its own
-    // count. On a same-day re-run the earlier manifest stays, no longer matches,
-    // and health WARNS; on the day's first run there is no manifest for the
-    // date and health is CRITICAL (manifest missing). Both are deliberate.
-    // Such a failed run has stored (or replaced) the day's archive, so it is
-    // not one that wrote nothing. A re-run is still safe: it verifies its own
-    // archive before its single write, overwrites the archive, then writes the
-    // manifest.
-    step = 'manifest';
-    const manifest = await writeManifest(env.BACKUP_BUCKET, date, kvResult);
-    // The date, never the object key (v1.47.0)
-    console.log(`[Backup] Manifest written for ${date}`);
+    const bucket = withTimeLimits(env.BACKUP_BUCKET);
+    const archiveKey = backupArchiveKey(date);
+    let kvResult: KVBackupResult | null = null;
+    // Null: R2 did not say. The run goes on then, since it only ever creates
+    if (!(await isStored(bucket, archiveKey))) {
+      // Step 1: Backup KV routes. backupKV verifies the archive in memory, then
+      // creates it once with its SHA-256 and record count. A failure throws
+      // here having written nothing.
+      console.log(`[Backup] Starting KV backup for ${date}`);
+      try {
+        kvResult = await backupKV(env.ROUTES, bucket, date, undefined, next => {
+          step = next;
+        });
+      } catch (error) {
+        // Stored by another run since that look, or by this run's own write whose answer
+        // was lost. What this one failed with, a fault in KV for one, does not matter to a
+        // night that has its archive, so it looks again, whatever the first look said
+        if (!(error instanceof ArchiveExistsError || (await isStored(bucket, archiveKey)))) {
+          throw error;
+        }
+      }
+    }
+
+    let manifest: BackupManifest;
+    if (kvResult) {
+      console.log(`[Backup] KV backup complete: ${kvResult.totalRoutes} routes`);
+      // Step 2: Create the manifest that certifies the verified archive. If this
+      // fails, the stored archive is still verified and carries its own counts:
+      // health is CRITICAL (manifest missing) until another run of that night
+      // makes the manifest from it.
+      step = 'manifest';
+      manifest = await writeManifest(bucket, date, kvResult, {
+        ...kvResult,
+        date,
+        routeCount: kvResult.totalRoutes,
+        records: kvResult.totalRoutes,
+      });
+      // The date, never the object key (v1.47.0)
+      console.log(`[Backup] Manifest written for ${date}`);
+    } else {
+      step = 'check';
+      console.log(`[Backup] ${date} already has its archive: nothing stored over it`);
+      manifest = await completeNight(bucket, date, next => {
+        step = next;
+      });
+    }
 
     return {
       success: true,

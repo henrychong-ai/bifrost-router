@@ -98,6 +98,8 @@ export const SkippedRecordsSchema = z.object({
   notJson: z.number(),
   /** Single records over MAX_RECORD_LINE_BYTES (critical) */
   overLineLimit: z.number(),
+  /** Records with a number too large to keep (a warning; v1.62.0, absent before) */
+  largeNumber: z.number().optional(),
   /**
    * Up to 50 of their keys, from the manifest of the same run only. Key
    * names, never a value.
@@ -160,8 +162,9 @@ export type HealthChecks = z.infer<typeof HealthChecksSchema>;
 /**
  * A run of days, both ends included, without a usable daily backup:
  * `missing` (none stored, and a later one was), `late` (due, and none stored
- * since) or `incomplete` (no manifest, which is written last: the run was cut
- * short).
+ * since), `incomplete` (no manifest, which is written last: the run was cut
+ * short) or `unusable` (v1.62.0: its two files do not belong together, one is damaged or
+ * missing, or the archive was stored before it was due).
  */
 export const MissedBackupsSchema = z.object({
   /** First day, YYYYMMDD */
@@ -169,7 +172,7 @@ export const MissedBackupsSchema = z.object({
   /** Last day, YYYYMMDD */
   to: z.string(),
   days: z.number(),
-  state: z.enum(['missing', 'late', 'incomplete']),
+  state: z.enum(['missing', 'late', 'incomplete', 'unusable']),
 });
 
 export type MissedBackups = z.infer<typeof MissedBackupsSchema>;

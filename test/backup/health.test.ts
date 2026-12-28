@@ -1,8 +1,42 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { gzipCompress } from '../../src/backup/compress';
-import { checkBackupHealth } from '../../src/backup/health';
+import { checkBackupHealth as checkBucket } from '../../src/backup/health';
 import { MAX_BACKUP_BYTES } from '../../src/backup/integrity';
 import type { BackupManifest } from '../../src/backup/types';
+
+/** What the fixtures below give of an object. */
+interface Fixture {
+  size: number;
+  json?: () => Promise<unknown>;
+}
+
+/** The bytes of a manifest, as many as its size names. */
+const bytesOf = async ({ json, size }: Fixture): Promise<ArrayBuffer> => {
+  const text = await json?.().then(JSON.stringify, (error: unknown) => {
+    if (error instanceof SyntaxError) return 'not JSON';
+    throw error;
+  });
+  return new TextEncoder().encode((text ?? '').padEnd(size)).buffer;
+};
+
+/**
+ * What R2 answers for every object and the fixtures leave out: when it was stored (seconds
+ * after its night was due), and a manifest's bytes.
+ */
+const complete = (key: string, object: Fixture | null) => {
+  const day = key.split('/')[1]?.replace(/(\d{4})(\d\d)(\d\d)/, '$1-$2-$3');
+  const uploaded = new Date(`${day}T20:00:05Z`);
+  return object && { ...object, uploaded, arrayBuffer: () => bytesOf(object) };
+};
+
+const checkBackupHealth = (bucket: R2Bucket, config?: Parameters<typeof checkBucket>[1]) => {
+  const real = {
+    ...bucket,
+    get: async (key: string) => complete(key, (await bucket.get(key)) as Fixture | null),
+    head: async (key: string) => complete(key, (await bucket.head(key)) as Fixture | null),
+  };
+  return checkBucket(real as unknown as R2Bucket, config);
+};
 
 /**
  * Create a mock R2Bucket for testing
@@ -245,7 +279,7 @@ describe('checkBackupHealth', () => {
     });
 
     it('trusts the archive, not a manifest of another run, and names no keys from it', async () => {
-      // A same-day re-run whose manifest write failed: the manifest is the
+      // A re-run before v1.62.0 whose manifest write failed: the manifest is the
       // earlier run's and says nothing was skipped
       const health = await healthWithRun(runMeta({ runId: 'run-b', skippedOverLineLimit: '1' }), {
         runId: 'run-a',
@@ -257,11 +291,31 @@ describe('checkBackupHealth', () => {
         severity: 'critical',
         message: '1 stored record over the record line limit (MAX_RECORD_LINE_BYTES) not backed up',
       });
+      expect(health.issues).toContainEqual({
+        severity: 'critical',
+        message: expect.stringContaining('do not belong together'),
+      });
       expect(health.lastBackup?.skipped?.overLineLimitKeys).toBeUndefined();
     });
 
+    it('names a number too large to keep in the counts too (v1.62.0)', async () => {
+      const kv = { skippedNotJson: 0, skippedOverLineLimit: 0, runId: 'run-a' };
+      const large = await healthWithRun(runMeta({ skippedLargeNumber: '1' }), {
+        ...kv,
+        skippedLargeNumber: 1,
+      });
+      expect(large.lastBackup?.skipped).toMatchObject({ source: 'archive', largeNumber: 1 });
+      expect(large.issues).toContainEqual({
+        severity: 'warning',
+        message: 'The backup left out 1 record(s) with a number too large to keep',
+      });
+      const before = await healthWithRun(runMeta(), kv);
+      expect(before).toMatchObject({ status: 'healthy' });
+      expect(before.lastBackup?.skipped).not.toHaveProperty('largeNumber');
+    });
+
     it('reads not-JSON skips from the archive too', async () => {
-      const health = await healthWithRun(runMeta({ skippedNotJson: '1' }), { skippedNotJson: 0 });
+      const health = await healthWithRun(runMeta({ skippedNotJson: '1' }), {});
       expect(health.issues).toEqual([
         { severity: 'warning', message: '1 stored record is not JSON and was not backed up' },
       ]);

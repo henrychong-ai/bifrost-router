@@ -1,9 +1,23 @@
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { backupArchiveKey } from '../src/backup/constants';
+import { DAY_MS, dayOf, dueAt } from '../src/backup/days';
 import { SIZE_LOG_MESSAGE } from '../src/db/size-watch';
 import worker from '../src/index';
 import type { Bindings } from '../src/types';
 import { BACKUP_SLACK, SLACK_API, SLACK_TOKEN, slackOk } from './slack-fixture';
+
+/** When the last backup was due: a run for a night to come refuses (v1.62.0). */
+const lastDue = (): number => {
+  const due = dueAt(dayOf(Date.now()));
+  return due <= Date.now() ? due : due - DAY_MS;
+};
+
+// A night has one backup, and each test here makes it anew
+beforeEach(async () => {
+  const { objects } = await env.BACKUP_BUCKET.list();
+  await env.BACKUP_BUCKET.delete(objects.map(({ key }) => key));
+});
 
 /**
  * The Worker's scheduled() entry point: the daily backup cron runs the KV
@@ -15,7 +29,7 @@ import { BACKUP_SLACK, SLACK_API, SLACK_TOKEN, slackOk } from './slack-fixture';
 async function runCron(cron: string, bindings: Bindings): Promise<PromiseSettledResult<unknown>[]> {
   const pending: Promise<unknown>[] = [];
   await worker.scheduled(
-    { cron, scheduledTime: Date.now(), type: 'scheduled' } as unknown as ScheduledEvent,
+    { cron, scheduledTime: lastDue(), type: 'scheduled' } as unknown as ScheduledEvent,
     bindings,
     {
       waitUntil: (p: Promise<unknown>) => {
@@ -120,7 +134,7 @@ describe('scheduled backup cron', () => {
       );
       // v1.40.0: the completed run says at error level that it skipped records
       expect(spies[2]?.mock.calls.map(args => String(args[0]))).toContain(
-        '[Scheduled] Backup skipped 1 record(s): 1 not JSON, 0 over the record line limit',
+        '[Scheduled] Backup skipped 1 record(s): 1 not JSON, 0 over the record line limit, 0 with a number too large to keep',
       );
       expect(logged.join('\n')).not.toContain(secret);
     } finally {
@@ -285,6 +299,24 @@ describe('scheduled backup alerting', () => {
     expect(payload.attachments[0].blocks[2].text.text).toMatch(
       /Route count \(\d+\) below minimum expected \(100\)/,
     );
+  });
+
+  it('fails and alerts when what is stored for the night cannot be its backup (v1.62.0)', async () => {
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const key = backupArchiveKey(dayOf(lastDue()));
+    await env.BACKUP_BUCKET.put(key, 'x', { customMetadata: { routeCount: '1' } });
+
+    const [backup] = await runCron('0 20 * * *', configured());
+
+    const reason =
+      'The archive already stored for this night does not verify: nothing was replaced';
+    expect(((backup as PromiseRejectedResult).reason as Error).message).toBe(
+      `Backup failed: ${reason}`,
+    );
+    const payload = JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body));
+    expect(payload.attachments[0].blocks[1].fields[1].text).toBe(`*Reason:*\n${reason}`);
+    expect(await (await env.BACKUP_BUCKET.get(key))?.text()).toBe('x');
   });
 
   it('awaits the alert before the invocation settles (not fire-and-forget)', async () => {

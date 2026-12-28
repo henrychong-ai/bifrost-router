@@ -305,7 +305,11 @@ describe('the backup jobs', () => {
     const failingKv = {
       list: () => Promise.reject(new RangeError(`KV list failed for links.example.com:/${MARKER}`)),
     } as unknown as KVNamespace;
-    const result = await handleScheduled({ ...env, ROUTES: failingKv } as unknown as Bindings);
+    const result = await handleScheduled(
+      { ...env, ROUTES: failingKv } as unknown as Bindings,
+      // A night that was due
+      0,
+    );
     expect(result.success).toBe(false);
     expect(output.filter(line => line.includes('error'))).toEqual([
       '[Backup] Platform error at step list: RangeError',

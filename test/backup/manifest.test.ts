@@ -1,6 +1,10 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { writeManifest } from '../../src/backup/manifest';
+import {
+  type ArchiveIdentity,
+  isManifestOf,
+  writeManifest as write,
+} from '../../src/backup/manifest';
 import type { BackupManifest, KVBackupResult } from '../../src/backup/types';
 
 /**
@@ -13,6 +17,9 @@ async function clearBackupBucket(): Promise<void> {
   }
 }
 
+const writeManifest = (bucket: R2Bucket, date: string, kv: KVBackupResult) =>
+  write(bucket, date, kv, { ...kv, date, routeCount: 150, records: 150 });
+
 describe('writeManifest', () => {
   const kvResult: KVBackupResult = {
     domains: ['links.example.com', 'example.com'],
@@ -21,6 +28,8 @@ describe('writeManifest', () => {
     skippedNotJson: 0,
     skippedOverLineLimit: 0,
     skippedOverLineLimitKeys: [],
+    skippedLargeNumber: 0,
+    sha256: 'a'.repeat(64),
     runId: 'run-a',
   };
 
@@ -87,5 +96,81 @@ describe('writeManifest', () => {
     const key = `daily/${date}/manifest.json`;
     const obj = await env.BACKUP_BUCKET.head(key);
     expect(obj).not.toBeNull();
+  });
+});
+
+describe('isManifestOf (v1.62.0)', () => {
+  const DATE = '20261231';
+  /** What a run of v1.62.0 names in the manifest and in the archive. */
+  const kv = {
+    domains: [],
+    totalRoutes: 2,
+    file: 'f',
+    skippedNotJson: 0,
+    skippedOverLineLimit: 0,
+    skippedLargeNumber: 0,
+    runId: 'run-a',
+    sha256: 'a',
+  };
+  const archive: ArchiveIdentity = {
+    routeCount: 2,
+    skippedNotJson: 0,
+    skippedOverLineLimit: 0,
+    skippedLargeNumber: 0,
+    runId: 'run-a',
+    sha256: 'a',
+    records: 2,
+  };
+  const fits = (manifest: object, other: ArchiveIdentity) =>
+    isManifestOf({ date: DATE, kv: { ...kv, ...manifest } }, { ...archive, ...other });
+  /** What a version before it left out. */
+  const OLD = { skippedLargeNumber: undefined };
+
+  it.each([
+    ['of today', {}],
+    ['of an earlier version', OLD],
+  ])('takes files %s that name the same', (_what, old) => {
+    expect(fits(old, old)).toBe(true);
+    expect(fits(old, { ...old, date: DATE })).toBe(true);
+    // Nobody counted: the count it names is what there is
+    expect(fits(old, { ...old, records: undefined })).toBe(true);
+  });
+
+  it.each([
+    ['of today', {}],
+    ['of an earlier version', OLD],
+  ])('refuses any difference in files %s', (_what, old) => {
+    for (const other of [
+      { routeCount: 3 },
+      { skippedNotJson: 1 },
+      { skippedOverLineLimit: 1 },
+      { runId: 'run-b' },
+      { sha256: 'b' },
+      { records: 3 },
+      { date: '20261230' },
+    ]) {
+      expect([other, fits(old, { ...old, ...other })]).toEqual([other, false]);
+    }
+    expect(fits({}, { skippedLargeNumber: 1 })).toBe(false);
+  });
+
+  it('takes what one leaves out only when neither file is of today', () => {
+    for (const name of [
+      'routeCount',
+      'skippedNotJson',
+      'skippedOverLineLimit',
+      'runId',
+      'sha256',
+    ] as const) {
+      const without = { [name]: undefined };
+      expect([name, fits({}, without)]).toEqual([name, false]);
+      expect([name, fits(OLD, { ...OLD, ...without })]).toEqual([name, true]);
+      if (name === 'routeCount') continue;
+      expect([name, fits(without, {})]).toEqual([name, false]);
+      expect([name, fits({ ...OLD, ...without }, OLD)]).toEqual([name, true]);
+    }
+    // One of the two is of today: the other must be too
+    expect(fits(OLD, {})).toBe(false);
+    expect(fits({}, OLD)).toBe(false);
   });
 });

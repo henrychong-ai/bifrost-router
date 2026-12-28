@@ -2722,6 +2722,11 @@ components:
                   type: integer
                 overLineLimit:
                   type: integer
+                largeNumber:
+                  type: integer
+                  description: >-
+                    Records with a number too large to keep (v1.62.0; absent
+                    for an older backup).
                 overLineLimitKeys:
                   type: array
                   maxItems: 50
@@ -2779,7 +2784,11 @@ components:
                 type: integer
               state:
                 type: string
-                enum: [missing, late, incomplete]
+                enum: [missing, late, incomplete, unusable]
+                description: >-
+                  `unusable` (v1.62.0): its two files do not belong together,
+                  one is damaged or missing, or the archive was stored before
+                  it was due.
         backupInProgress:
           type: string
           description: >-

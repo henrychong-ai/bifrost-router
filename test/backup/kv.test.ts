@@ -415,4 +415,44 @@ describe('backupKV', () => {
       }),
     ).toEqual([{ key: 'links.example.com:/kept', value: { target: 'x' } }]);
   });
+  // v1.62.0: such a number reads as Infinity, and would come back as null
+  it('leaves out and counts a record with a number too large to keep, however deep', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deep = `${'['.repeat(20_000)}1${']'.repeat(20_000)}`;
+    await env.ROUTES.put('links.example.com:/deep', deep);
+    await env.ROUTES.put('links.example.com:/deep-large', deep.replace('1', '1e999'));
+    await env.ROUTES.put('links.example.com:/large', '{"a":[{"at":1e999}]}');
+    await env.ROUTES.put('links.example.com:/ok', '{"a":[{"at":1e300}]}');
+    const result = await backupKV(env.ROUTES, env.BACKUP_BUCKET, '20260115');
+    expect(result).toMatchObject({ totalRoutes: 2, skippedNotJson: 0, skippedLargeNumber: 2 });
+    expect(warn.mock.calls).toEqual([
+      [
+        '[Backup] Skipped a KV record with a number too large to keep: links.example.com:/deep-large',
+      ],
+      ['[Backup] Skipped a KV record with a number too large to keep: links.example.com:/large'],
+    ]);
+    const archive = await env.BACKUP_BUCKET.head(result.file);
+    expect(archive?.customMetadata).toMatchObject({
+      routeCount: '2',
+      skippedNotJson: '0',
+      skippedLargeNumber: '2',
+    });
+    warn.mockRestore();
+  });
+
+  // v1.62.0: it can be read, but writing it again runs out of stack. With a name that is a
+  // number, V8 goes through the value by calls to itself
+  it('leaves out and counts a record nested too deep to be written', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const deep = `${'{"1":'.repeat(100_000)}1${'}'.repeat(100_000)}`;
+    expect(() => JSON.stringify(JSON.parse(deep))).toThrow(RangeError);
+    await env.ROUTES.put('links.example.com:/deep', deep);
+    await env.ROUTES.put('links.example.com:/ok', '{"a":1}');
+    const result = await backupKV(env.ROUTES, env.BACKUP_BUCKET, '20260115');
+    expect(result).toMatchObject({ totalRoutes: 1, skippedNotJson: 1, skippedLargeNumber: 0 });
+    expect(warn.mock.calls).toEqual([
+      ['[Backup] Skipped a KV record that is not JSON: links.example.com:/deep'],
+    ]);
+    warn.mockRestore();
+  });
 });

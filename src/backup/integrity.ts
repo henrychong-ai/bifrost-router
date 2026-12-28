@@ -35,6 +35,7 @@ import {
   backupArchiveKey,
   MAX_REPORTED_SKIPPED_KEYS,
 } from './constants';
+import { inTime } from './time-limit';
 import type { BackupManifest } from './types';
 
 const ManifestSchema = z.object({
@@ -53,7 +54,14 @@ const ManifestSchema = z.object({
       .array(z.string().min(1).max(512))
       .max(MAX_REPORTED_SKIPPED_KEYS)
       .optional(),
+    // v1.62.0; absent from an older manifest
+    skippedLargeNumber: z.number().int().nonnegative().optional(),
     runId: z.string().min(1).max(64).optional(),
+    // The archive's SHA-256 (v1.62.0; absent before)
+    sha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
   }),
 });
 
@@ -83,6 +91,17 @@ export const BACKUP_ERRORS = {
    * archive cannot be shown to be exactly one gzip member.
    */
   inflaterUnsupported: 'Backup verification cannot count compressed bytes (pako internals changed)',
+  /**
+   * A stored archive is never replaced (v1.62.0), so a person has to look at one that is
+   * damaged, names another night, or cannot be held against any count.
+   */
+  storedArchive: 'The archive already stored for this night does not verify: nothing was replaced',
+  /** A run from before its night was due would store what the real run then finds. */
+  notDue: 'The backup of this night is not due yet: nothing was stored',
+  /** Stored before its night was due: not by the nightly run. */
+  storedEarly: 'The archive of this night was stored before it was due: nothing was replaced',
+  storedManifest:
+    'The manifest already stored for this night does not go with its archive: nothing was replaced',
 } as const;
 
 /** A backup check failure with one of the fixed {@link BACKUP_ERRORS} messages. */
@@ -93,12 +112,19 @@ export class BackupIntegrityError extends Error {
   }
 }
 
+/**
+ * The check itself failed, not the archive (v1.62.0). It reports what it always did, and
+ * health does not take it for a result.
+ */
+export class BackupCheckError extends BackupIntegrityError {}
+
 /** The message of a {@link BackupReadError}: fixed, naming no key. */
 export const BACKUP_READ_FAILED = 'Backup archive could not be read';
 
 /**
- * R2 failed while the stored archive was fetched or streamed (v1.37.1): a
- * storage fault, not a fault in the archive, so it is never reported as
+ * R2 failed while the stored archive was fetched or streamed (v1.37.1), or its body
+ * ended before the object's size (v1.62.0): a storage fault, not a fault in the
+ * archive, so it is never reported as
  * BACKUP_ERRORS.content. The message is fixed; the R2 error is the `cause`,
  * for logs only.
  */
@@ -226,6 +252,13 @@ export const MAX_BACKUP_BYTES = 16 * 1024 * 1024;
  */
 export const MAX_RECORD_LINE_BYTES = 1024 * 1024;
 
+/**
+ * The version of the rules below that an archive is verified by. Raise it with every change
+ * after which a stored archive could be judged differently: health keeps its results
+ * (verified-archive.ts), and one from other rules does not count.
+ */
+export const VERIFICATION_RULES = 1;
+
 /** Output chunk size of the inflater: the most it inflates past a cap. */
 const INFLATE_CHUNK_BYTES = 16 * 1024;
 
@@ -297,15 +330,44 @@ export function parseBackupManifest(value: unknown, date: string): BackupManifes
 export function inflatedInputBytes(inflator: Inflate): number {
   const total = (inflator as unknown as { strm?: { total_in?: unknown } }).strm?.total_in;
   if (typeof total !== 'number' || !Number.isFinite(total)) {
-    throw new BackupIntegrityError(BACKUP_ERRORS.inflaterUnsupported);
+    throw new BackupCheckError(BACKUP_ERRORS.inflaterUnsupported);
   }
   return total;
 }
 
 /**
+ * Whether every number in a value can be kept. One too large for JavaScript (`1e999`) reads
+ * as Infinity, which would be written back as `null`, so another value than the stored one.
+ * Only that: a number with more digits than JavaScript holds is rounded, and kept as every
+ * reader of the record sees it. It goes through the value with a list and does not call
+ * itself: that runs out of stack on a deep value, which is valid and can be stored.
+ */
+export function hasOnlyFiniteNumbers(value: unknown): boolean {
+  const open = [value];
+  while (open.length > 0) {
+    const next = open.pop();
+    if (typeof next === 'number' && !Number.isFinite(next)) return false;
+    if (typeof next === 'object' && next !== null) {
+      for (const field of Object.values(next)) open.push(field);
+    }
+  }
+  return true;
+}
+
+/** Text of an archive's bytes: bytes that are no UTF-8 are damage. */
+function decodeArchive(decoder: TextDecoder, bytes: Uint8Array): string {
+  try {
+    return decoder.decode(bytes);
+  } catch {
+    throw new BackupIntegrityError(BACKUP_ERRORS.content);
+  }
+}
+
+/**
  * Check a gzip NDJSON stream of `size` compressed bytes: every line is a
- * `{key, value}` record with a non-null value, no key repeats, and the count
- * equals `expectedCount`. Only the current line and the key set are held.
+ * `{key, value}` record with a non-null value and no number too large to keep
+ * (v1.62.0), no key repeats, and the count equals `expectedCount`. Only the
+ * current line and the key set are held.
  *
  * Fails with a {@link BackupIntegrityError}; its message names no key or
  * payload. A failure to read the body itself is a {@link BackupReadError}, a
@@ -319,7 +381,7 @@ async function scanArchiveStream(
 ): Promise<ArchiveScan> {
   if (size === 0 || size > maxBytes) {
     // A cancel that rejects must not replace the fixed message (v1.37.1)
-    await body.cancel().catch(() => undefined);
+    await inTime(body.cancel()).catch(() => undefined);
     throw new BackupIntegrityError(
       size === 0 ? BACKUP_ERRORS.missing : BACKUP_ERRORS.compressedSizeLimit,
     );
@@ -335,7 +397,9 @@ async function scanArchiveStream(
       throw new BackupIntegrityError(BACKUP_ERRORS.content);
     }
     const parsed = RecordSchema.safeParse(value);
-    if (!parsed.success) throw new BackupIntegrityError(BACKUP_ERRORS.content);
+    if (!parsed.success || !hasOnlyFiniteNumbers(value)) {
+      throw new BackupIntegrityError(BACKUP_ERRORS.content);
+    }
     if (keys.has(parsed.data.key)) throw new BackupIntegrityError(BACKUP_ERRORS.duplicateKey);
     keys.add(parsed.data.key);
     if (keys.size > expectedCount) throw new BackupIntegrityError(BACKUP_ERRORS.countMismatch);
@@ -355,7 +419,7 @@ async function scanArchiveStream(
     const decodeLine = (bytes: Uint8Array): string => {
       const decoder = firstLine ? firstLineDecoder : lineDecoder;
       firstLine = false;
-      return decoder.decode(bytes);
+      return decodeArchive(decoder, bytes);
     };
     const inflator = new Inflate({ windowBits: 31, chunkSize: INFLATE_CHUNK_BYTES });
     let inflatedBytes = 0;
@@ -382,7 +446,7 @@ async function scanArchiveStream(
       // than one output chunk, so under the line cap)
       const last = chunk.lastIndexOf(0x0a);
       if (last > first) {
-        const text = lineDecoder.decode(chunk.subarray(first + 1, last));
+        const text = decodeArchive(lineDecoder, chunk.subarray(first + 1, last));
         let start = 0;
         let end = text.indexOf('\n');
         while (end !== -1) {
@@ -397,7 +461,7 @@ async function scanArchiveStream(
     for (;;) {
       let next: ReadableStreamReadResult<Uint8Array>;
       try {
-        next = await reader.read();
+        next = await inTime(reader.read());
       } catch (error) {
         // R2 failing to deliver the archive (v1.37.1); the reader is not
         // cancelled until the finally below, so this is never our own stop
@@ -405,6 +469,8 @@ async function scanArchiveStream(
       }
       if (next.done) {
         sourceDone = true;
+        // Fewer bytes than the object has: the read failed, the archive did not
+        if (compressedBytes < size) throw new BackupReadError(new Error('Short read'));
         break;
       }
       const chunk = next.value;
@@ -436,14 +502,14 @@ async function scanArchiveStream(
     if (keys.size !== expectedCount) throw new BackupIntegrityError(BACKUP_ERRORS.countMismatch);
     return { records: keys.size, inflatedBytes };
   } catch (error) {
-    // Our own fixed messages and body read failures pass through. Decoder and
-    // inflater errors can quote archive bytes; report none of them.
+    // Our own fixed messages and body read failures pass through. No other error is
+    // known to come of damaged bytes; it can quote them, so it is not reported
     if (error instanceof BackupIntegrityError || error instanceof BackupReadError) throw error;
-    throw new BackupIntegrityError(BACKUP_ERRORS.content);
+    throw new BackupCheckError(BACKUP_ERRORS.content);
   } finally {
     // An early exit must not keep a large archive streaming. A cancel that
     // rejects must not replace the error being thrown (v1.37.1).
-    if (!sourceDone) await reader.cancel().catch(() => undefined);
+    if (!sourceDone) await inTime(reader.cancel()).catch(() => undefined);
   }
 }
 
@@ -471,15 +537,19 @@ export interface ArchiveRun {
   runId: string;
   skippedNotJson: number;
   skippedOverLineLimit: number;
+  /** Undefined for an archive written before v1.62.0. */
+  skippedLargeNumber?: number | undefined;
 }
 
 /**
  * The archive's `customMetadata`, written in the same put as its bytes
  * (v1.40.0), so what the run skipped cannot disagree with the archive the way
- * a separately written manifest can (a failed manifest write, a same-day
- * re-run). Counts are decimal strings.
+ * a separately written manifest can, and a manifest can be made from the archive alone
+ * (v1.62.0). Counts are decimal strings.
  */
-export function archiveMetadata(run: ArchiveRun & { date: string; routeCount: number }) {
+export function archiveMetadata(
+  run: Required<ArchiveRun> & { date: string; routeCount: number; skippedLargeNumber: number },
+) {
   return {
     date: run.date,
     type: 'kv-routes',
@@ -487,21 +557,28 @@ export function archiveMetadata(run: ArchiveRun & { date: string; routeCount: nu
     runId: run.runId,
     skippedNotJson: String(run.skippedNotJson),
     skippedOverLineLimit: String(run.skippedOverLineLimit),
+    skippedLargeNumber: String(run.skippedLargeNumber),
   };
 }
 
-const decimal = (raw: string | undefined): number | undefined =>
-  raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : undefined;
+/** A count from an archive's own metadata, if well-formed. */
+export function archiveCount(
+  object: R2Object,
+  name: 'routeCount' | 'skippedNotJson' | 'skippedOverLineLimit' | 'skippedLargeNumber',
+): number | undefined {
+  const raw = object.customMetadata?.[name];
+  const count = raw !== undefined && /^\d+$/.test(raw) ? Number(raw) : undefined;
+  return Number.isSafeInteger(count) ? count : undefined;
+}
 
 /**
  * The run an archive's metadata records, or null for an archive written
  * before v1.40.0 (or with metadata that is not well-formed).
  */
 export function archiveRun(object: R2Object): ArchiveRun | null {
-  const meta = object.customMetadata ?? {};
-  const runId = meta['runId'];
-  const skippedNotJson = decimal(meta['skippedNotJson']);
-  const skippedOverLineLimit = decimal(meta['skippedOverLineLimit']);
+  const runId = object.customMetadata?.['runId'];
+  const skippedNotJson = archiveCount(object, 'skippedNotJson');
+  const skippedOverLineLimit = archiveCount(object, 'skippedOverLineLimit');
   if (
     runId === undefined ||
     runId === '' ||
@@ -510,12 +587,8 @@ export function archiveRun(object: R2Object): ArchiveRun | null {
   ) {
     return null;
   }
-  return { runId, skippedNotJson, skippedOverLineLimit };
-}
-
-/** The archive's own record count from its `routeCount` metadata, if well-formed. */
-export function archiveRouteCount(object: R2Object): number | undefined {
-  return decimal(object.customMetadata?.['routeCount']);
+  const skippedLargeNumber = archiveCount(object, 'skippedLargeNumber');
+  return { runId, skippedNotJson, skippedOverLineLimit, skippedLargeNumber };
 }
 
 /**
@@ -529,7 +602,7 @@ export async function verifyArchiveObject(
   fallbackCount: number,
   maxBytes = MAX_BACKUP_BYTES,
 ): Promise<StoredArchiveScan> {
-  const ownCount = archiveRouteCount(object);
+  const ownCount = archiveCount(object, 'routeCount');
   // R2ObjectBody types its body as an untyped ReadableStream; it carries bytes
   const body = object.body as ReadableStream<Uint8Array>;
   const scan = await scanArchiveStream(body, object.size, ownCount ?? fallbackCount, maxBytes);

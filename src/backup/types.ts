@@ -30,13 +30,20 @@ export interface BackupManifest {
      */
     skippedOverLineLimit?: number | undefined;
     skippedOverLineLimitKeys?: string[] | undefined;
-    /** The run that wrote this manifest and its archive (v1.40.0). */
+    /** Records left out for a number too large to keep (`1e999`; v1.62.0, absent before). */
+    skippedLargeNumber?: number | undefined;
+    /** The run that stored the archive (v1.40.0). */
     runId?: string | undefined;
+    /** SHA-256 of the archive, in hex (v1.62.0; absent before). */
+    sha256?: string | undefined;
   };
 }
 
-/** The steps of a backup run, in their order: a failed one is named in the log. */
-export type BackupStep = 'list' | 'read' | 'archive' | 'manifest';
+/**
+ * The steps of a backup run: a failed one is named in the log. `check`: the night has its
+ * archive already, and that one is read.
+ */
+export type BackupStep = 'check' | 'list' | 'read' | 'archive' | 'manifest';
 
 /**
  * Result of a backup operation
@@ -70,6 +77,10 @@ export interface KVBackupResult {
   /** Records over MAX_RECORD_LINE_BYTES, skipped (v1.40.0), and their first keys */
   skippedOverLineLimit: number;
   skippedOverLineLimitKeys: string[];
+  /** Records left out for a number too large to keep (each logged by its key) */
+  skippedLargeNumber: number;
+  /** SHA-256 of the archive, in hex */
+  sha256: string;
   /** The run id, also in the archive's metadata (v1.40.0) */
   runId: string;
 }

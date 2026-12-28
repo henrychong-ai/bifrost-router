@@ -17,6 +17,7 @@ import { checkBackupHealth } from './health';
 import type { BackupHealthResponse } from './health-schemas';
 import { isFixedBackupFailureText } from './integrity';
 import type { BackupResult } from './types';
+import { kvVerifiedArchiveStore } from './verified-archive';
 
 /**
  * Slack notification configuration
@@ -252,7 +253,8 @@ type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
 export async function notifyBackupOutcome(
   env: Bindings,
   result: BackupResult,
-  checkHealth: HealthCheck = checkBackupHealth,
+  checkHealth: HealthCheck = bucket =>
+    checkBackupHealth(bucket, {}, { verified: kvVerifiedArchiveStore(env.ROUTES) }),
 ): Promise<string> {
   const target = slackTarget(env, env.BACKUP_ALERT_SLACK_CHANNEL);
   if (!target) return BACKUP_ALERT_NOT_CONFIGURED;

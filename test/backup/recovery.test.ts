@@ -73,6 +73,8 @@ const records = [
 async function restoreFixture(): Promise<void> {
   for (const record of records) await env.ROUTES.put(record.key, JSON.stringify(record.value));
   const date = '20261005';
+  // A night has one archive, and each test here makes it anew
+  await env.BACKUP_BUCKET.delete(`daily/${date}/kv-routes.ndjson.gz`);
   const kv = await backupKV(env.ROUTES, env.BACKUP_BUCKET, date);
   const manifest = parseBackupManifest({ version: '2.0.0', timestamp: now, date, kv }, date);
   const recovered = await readBackupRecords(env.BACKUP_BUCKET, manifest);
