@@ -614,8 +614,11 @@ const UPDATE_FIELDS = {
 const SEED_FIELDS = { routes: true, acknowledgeCredentialTarget: true };
 const TRANSFER_FIELDS = { ...TransferRouteRequestSchema.shape, acknowledgeCredentialTarget: true };
 
-/** The wording Zod gives an issue that has none of its own: it does not say which field it is about. */
-const UNNAMED_FIELD = /^(?:Invalid (?:input|option)|Too (?:big|small))\b/;
+/**
+ * How Zod words an issue that has no text of its own ("Invalid string: …", "Too big: …"):
+ * it does not say which field it is about. A text of ours that begins so gets the name too.
+ */
+const UNNAMED_FIELD = /^(?:Invalid|Too (?:big|small))\b/;
 
 /**
  * The body of a 400 to a route write whose fields the schema refused. `message` is

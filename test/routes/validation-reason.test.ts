@@ -61,6 +61,13 @@ describe('a refused route write gives its first reason in `message`', () => {
       /^type: /,
     ],
     ['create, a missing field', 'POST', CREATE, { path: '/x', type: 'redirect' }, /^target: /],
+    [
+      'create, a text of the wrong form',
+      'POST',
+      CREATE,
+      { path: 'x', type: 'redirect', target: TARGET },
+      'path: Invalid string: must start with "/"',
+    ],
     ['create, no object', 'POST', CREATE, null, /^Invalid input: expected object/],
     ['update', 'PUT', UPDATE, { statusCode: 200 }, /^statusCode: /],
     ['update, the stamp', 'PUT', UPDATE, { enabled: true, expectedUpdatedAt: 'x' }, STAMP],

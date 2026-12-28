@@ -304,7 +304,9 @@ paths:
           description: >-
             Invalid parameters or body, the same path, a field over its cap, or a
             credential-named target parameter not yet confirmed (`error:
-            ROUTE_TARGET_CREDENTIAL`); nothing moved
+            ROUTE_TARGET_CREDENTIAL`); nothing moved. A field that breaks its rule
+            answers `{ success: false, error: 'Validation failed', message,
+            details }`: `message` is the first reason, `details` every one
         '404':
           description: Route not found at oldPath (also when deleted while the request ran)
         '409':
@@ -371,7 +373,11 @@ paths:
                   data:
                     $ref: '#/components/schemas/RouteConfig'
         '400':
-          description: Invalid parameters (missing fields, invalid domain, same source/destination)
+          description: >-
+            Invalid parameters (missing fields, invalid domain, same
+            source/destination); nothing moved. A field that is missing or of
+            another type answers `{ success: false, error: 'Validation failed',
+            message, details }`: `message` is the first reason, `details` every one
         '404':
           description: Route not found on source domain (also when deleted while the request ran)
         '409':
