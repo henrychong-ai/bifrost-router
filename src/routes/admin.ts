@@ -614,6 +614,30 @@ const UPDATE_FIELDS = {
 const SEED_FIELDS = { routes: true, acknowledgeCredentialTarget: true };
 const TRANSFER_FIELDS = { ...TransferRouteRequestSchema.shape, acknowledgeCredentialTarget: true };
 
+/** The wording Zod gives an issue that has none of its own: it does not say which field it is about. */
+const UNNAMED_FIELD = /^(?:Invalid (?:input|option)|Too (?:big|small))\b/;
+
+/**
+ * The body of a 400 to a route write whose fields the schema refused. `message` is
+ * the first reason as a sentence, which the dashboard and the MCP tools show; every
+ * reason is in `details`.
+ */
+function validationRefusal(
+  issues: ReadonlyArray<{ message: string; path: ReadonlyArray<PropertyKey> }>,
+) {
+  const [first] = issues;
+  const field = first?.path.map(String).join('.');
+  return {
+    success: false,
+    error: 'Validation failed',
+    ...(first && {
+      message:
+        field && UNNAMED_FIELD.test(first.message) ? `${field}: ${first.message}` : first.message,
+    }),
+    details: issues,
+  };
+}
+
 /**
  * POST /api/routes - Create a new route
  */
@@ -642,14 +666,7 @@ adminRoutes.post('/routes', knownRequest(['domain']), routeWriteBodyLimit, async
   // Validate input
   const result = CreateRouteSchema.safeParse(body);
   if (!result.success) {
-    return c.json(
-      {
-        success: false,
-        error: 'Validation failed',
-        details: result.error.issues,
-      },
-      400,
-    );
+    return c.json(validationRefusal(result.error.issues), 400);
   }
 
   // Link-preview fields (v1.48.0) and gallery fields as they will be stored
@@ -798,14 +815,7 @@ adminRoutes.put('/routes', knownRequest(['path', 'domain']), routeWriteBodyLimit
   // an empty patch (and `null` then failed AFTER the write, on the audit step).
   const result = UpdateRouteSchema.safeParse(isRecord(body) ? { ...body, path } : body);
   if (!result.success) {
-    return c.json(
-      {
-        success: false,
-        error: 'Validation failed',
-        details: result.error.issues,
-      },
-      400,
-    );
+    return c.json(validationRefusal(result.error.issues), 400);
   }
   // The schema accepted an object, so its fields can be read for the audit row.
   const fields: Record<string, unknown> = isRecord(body) ? body : {};
@@ -986,16 +996,12 @@ function readExpectedUpdatedAt(
 }
 
 /** The 400 answer to an `expectedUpdatedAt` that is not a non-negative integer. */
-const EXPECTED_UPDATED_AT_REFUSAL = {
-  success: false,
-  error: 'Validation failed',
-  details: [
-    {
-      path: ['expectedUpdatedAt'],
-      message: 'expectedUpdatedAt must be the route updatedAt (a non-negative integer)',
-    },
-  ],
-} as const;
+const EXPECTED_UPDATED_AT_REFUSAL = validationRefusal([
+  {
+    path: ['expectedUpdatedAt'],
+    message: 'expectedUpdatedAt must be the route updatedAt (a non-negative integer)',
+  },
+]);
 
 /**
  * DELETE /api/routes - Delete a route
@@ -1627,10 +1633,7 @@ adminRoutes.post(
         isRecord(body) ? { ...body, path: newPath } : body,
       );
       if (!result.success) {
-        return c.json(
-          { success: false, error: 'Validation failed', details: result.error.issues },
-          400,
-        );
+        return c.json(validationRefusal(result.error.issues), 400);
       }
       const { path: _path, ...fields } = result.data;
       if (Object.values(fields).some(value => value !== undefined)) patch = fields;
@@ -1940,14 +1943,7 @@ adminRoutes.post('/routes/transfer', knownRequest(), routeWriteBodyLimit, async 
   // their own messages for a present-but-unusable value.
   const result = TransferRouteRequestSchema.safeParse(body);
   if (!result.success) {
-    return c.json(
-      {
-        success: false,
-        error: 'Validation failed',
-        details: result.error.issues,
-      },
-      400,
-    );
+    return c.json(validationRefusal(result.error.issues), 400);
   }
 
   const { path, fromDomain, toDomain } = result.data;

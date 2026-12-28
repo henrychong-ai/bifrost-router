@@ -114,6 +114,11 @@ paths:
             `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
         '201':
           description: Created
+        '400':
+          description: >-
+            Refused, nothing written. A field that breaks its rule answers
+            `{ success: false, error: 'Validation failed', message, details }`:
+            `message` is the first reason, `details` every one
         '409':
           description: >-
             A route already exists at the path, or the stored record there cannot be
@@ -148,6 +153,11 @@ paths:
             `{ success: false, error: PAYLOAD_TOO_LARGE, message }`, nothing written
         '200':
           description: Updated
+        '400':
+          description: >-
+            Refused, nothing written. A field that breaks its rule answers
+            `{ success: false, error: 'Validation failed', message, details }`:
+            `message` is the first reason, `details` every one
         '409':
           description: >-
             The stored record cannot be read (`error: ROUTE_RECORD_INVALID`); it is

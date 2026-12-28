@@ -1354,7 +1354,11 @@ bounded by the same 64 KiB, so a larger import is sent as several seeds. A
 refusal is a 400
 `{ success: false, error }` with a fixed message the dashboard shows as it is:
 `Route path is too long for this domain`, `Route record is too large`, or the
-field's own cap. A stored record already over a field cap is served as it
+field's own cap. A field that the schema refuses is
+`{ success: false, error: 'Validation failed', message, details }`: `message` is the
+first reason, with the field's name where Zod's own wording lacks it
+(`validationRefusal`, `src/routes/admin.ts`), and the text that the dashboard and the
+MCP tools show. A stored record already over a field cap is served as it
 is and can still be toggled or have other fields edited; only a record that
 the new `updatedAt` would take past 64 KiB cannot be updated. The path field itself has no cap; only its key is bounded. Route
 lookups (`getRoute`, `lookupRoute`) never ask KV for a key over the limit, so a
