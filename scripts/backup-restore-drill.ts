@@ -10,12 +10,13 @@
  *
  * The number it must hold is the archive's own `routeCount`, which R2 keeps beside the
  * file and a download loses: give it with `--route-count` (Cloudflare's dashboard shows
- * it as custom metadata). Without it the manifest's count is taken, which is wrong only
- * when that night's manifest was not written after its archive.
+ * it as custom metadata). Without it the manifest's count is taken.
  *
- * What the output has under `manifest` is what that file says. When its count is not the
- * archive's, it is of another run, and the rest of it is unverified. An equal count does
- * not prove that both files are of one run: the archive keeps its run's id in R2 only.
+ * With that count no valid manifest is needed (v1.62.0): one that is not there or is
+ * damaged is a warning. A valid one must go with the archive by the rule that the backup
+ * run and the health check use (`isManifestOf`), and a SHA-256 is compared in any manifest
+ * that names one. Files that do not belong together have an exit code of their own (2),
+ * and nothing is unpacked. What only R2 knows of the archive is not judged here.
  *
  * A success leaves the records as PLAINTEXT (route targets, Wi-Fi passwords, contact
  * cards) in a private folder under the system's temporary directory, and says so.
@@ -23,18 +24,22 @@
  * A failure prints a fixed text: a JSON or file error can quote the backup, so it
  * becomes one generic line. How to use it: docs/backup-restore.md.
  */
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
-import { mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { isCalendarDay } from '../src/backup/days';
 import {
+  BACKUP_ERRORS,
   BackupIntegrityError,
   MAX_BACKUP_BYTES,
   parseBackupManifest,
   verifyArchiveObject,
 } from '../src/backup/integrity';
+import { isManifestOf, MAX_MANIFEST_BYTES } from '../src/backup/manifest';
+import type { BackupManifest } from '../src/backup/types';
 import { isRecord } from '../src/utils/boundary';
 import { startedDirectly } from './started-directly.mjs';
 
@@ -47,10 +52,17 @@ export const DRILL_ERRORS = {
   usage: 'Usage: pnpm run backup:drill <folder with the two files of one day> [--route-count N]',
   notFile: 'kv-routes.ndjson.gz is not a file',
   size: 'The archive is over the size limit',
+  notSmallFile: 'manifest.json is not a file of at most 64 KiB',
+  mismatch:
+    'The two files do not belong together: one of them was not stored by the same run. Nothing was unpacked. Compare the times at which they were stored, and the checksum of the archive in R2, before you use it.',
 } as const;
+type DrillErrorText = (typeof DRILL_ERRORS)[keyof typeof DRILL_ERRORS];
+
+/** The exit code for files that do not belong together; any other failure has 1. */
+export const DRILL_MISMATCH_EXIT = 2;
 
 export class DrillError extends Error {
-  constructor(message: (typeof DRILL_ERRORS)[keyof typeof DRILL_ERRORS]) {
+  constructor(message: DrillErrorText) {
     super(message);
     this.name = 'DrillError';
   }
@@ -63,18 +75,18 @@ export interface DrillOptions {
 }
 
 export interface DrillResult {
-  date: string;
+  /** The night the manifest names; null without a valid one. */
+  date: string | null;
   records: number;
   /** Whether the count came from the archive (`--route-count`) or the manifest. */
   countSource: 'archive' | 'manifest';
-  /** What the manifest says. Of this only the count is compared with the archive. */
+  /** What the manifest says; null when there is no valid one. */
   manifest: {
-    records: number;
     /** What the backup job left out that night. */
-    skipped: { notJson: number; overLineLimit: number };
-    /** It counts other records than the archive holds: then it is of another run. */
-    isStale: boolean;
-  };
+    skipped: { notJson: number; overLineLimit: number; largeNumber: number };
+    /** True: it names the archive's checksum. Null: it names none (before v1.62.0). */
+    sha256Matches: true | null;
+  } | null;
   destination: string;
 }
 
@@ -92,18 +104,51 @@ export function parseDrillArgs(args: readonly string[]): DrillOptions {
 }
 
 /**
- * The bytes of the archive. Its type and size are those of the file that is read, not
- * of the path. O_NONBLOCK: the open of a named pipe would wait for a writer.
+ * The bytes of a file. Its type and size are those of the file that is read, not of the
+ * path. O_NONBLOCK: the open of a named pipe would wait for a writer.
  */
-async function readArchive(path: string): Promise<Uint8Array<ArrayBuffer>> {
+async function readRegular(
+  path: string,
+  maxBytes: number,
+  { notFile, size }: { notFile: DrillErrorText; size: DrillErrorText },
+): Promise<Uint8Array<ArrayBuffer>> {
   const handle = await open(path, constants.O_RDONLY | constants.O_NONBLOCK);
   try {
     const info = await handle.stat();
-    if (!info.isFile()) throw new DrillError(DRILL_ERRORS.notFile);
-    if (info.size > MAX_BACKUP_BYTES) throw new DrillError(DRILL_ERRORS.size);
+    if (!info.isFile()) throw new DrillError(notFile);
+    if (info.size > maxBytes) throw new DrillError(size);
     return Uint8Array.from(await handle.readFile());
   } finally {
     await handle.close();
+  }
+}
+
+/** The SHA-256 a manifest names, whatever else is wrong with it. */
+function namedSha256(manifest: unknown): string | undefined {
+  const kv = isRecord(manifest) ? manifest['kv'] : undefined;
+  const sha256 = isRecord(kv) ? kv['sha256'] : undefined;
+  return typeof sha256 === 'string' && /^[0-9a-f]{64}$/.test(sha256) ? sha256 : undefined;
+}
+
+/** The manifest, or why it cannot be used, and the SHA-256 it names in either case. */
+async function readManifest(
+  directory: string,
+): Promise<{ manifest: BackupManifest | null; fault?: unknown; sha256: string | undefined }> {
+  const { notSmallFile } = DRILL_ERRORS;
+  let value: unknown;
+  try {
+    const path = join(directory, 'manifest.json');
+    const texts = { notFile: notSmallFile, size: notSmallFile };
+    value = JSON.parse(
+      new TextDecoder().decode(await readRegular(path, MAX_MANIFEST_BYTES, texts)),
+    );
+    // It has to name its own day's archive, as in the bucket
+    const date = isRecord(value) && typeof value['date'] === 'string' ? value['date'] : '';
+    const manifest = parseBackupManifest(value, date);
+    if (!isCalendarDay(date)) throw new Error('The manifest names no day');
+    return { manifest, sha256: namedSha256(value) };
+  } catch (fault) {
+    return { manifest: null, fault, sha256: namedSha256(value) };
   }
 }
 
@@ -112,18 +157,38 @@ export async function runRestoreDrill(
   { directory, routeCount }: DrillOptions,
   root = tmpdir(),
 ): Promise<DrillResult> {
-  const stored: unknown = JSON.parse(await readFile(join(directory, 'manifest.json'), 'utf8'));
-  // It has to name its own day's archive, as in the bucket
-  const date = isRecord(stored) && typeof stored['date'] === 'string' ? stored['date'] : '';
-  const { kv } = parseBackupManifest(stored, date);
-  if (!isCalendarDay(date)) throw new Error('The manifest names no day');
-  const bytes = await readArchive(join(directory, 'kv-routes.ndjson.gz'));
+  const { manifest, fault, sha256: named } = await readManifest(directory);
+  const bytes = await readRegular(
+    join(directory, 'kv-routes.ndjson.gz'),
+    MAX_BACKUP_BYTES,
+    DRILL_ERRORS,
+  );
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  const isOther = named !== undefined && named !== sha256;
+  const expected = routeCount ?? manifest?.kv.totalRoutes;
+  // Nothing names a count, so there is no more to check
+  if (expected === undefined) throw isOther ? new DrillError(DRILL_ERRORS.mismatch) : fault;
+
   const object = {
     size: bytes.byteLength,
     body: new Response(bytes).body,
     customMetadata: routeCount === undefined ? {} : { routeCount: String(routeCount) },
   } as unknown as R2ObjectBody;
-  const { records, countSource } = await verifyArchiveObject(object, kv.totalRoutes);
+  const { records, countSource } = await verifyArchiveObject(object, expected).catch(
+    (error: unknown) => {
+      // The count of another archive's manifest says nothing of this one; damage does
+      const isOtherCount =
+        routeCount === undefined &&
+        error instanceof BackupIntegrityError &&
+        error.message === BACKUP_ERRORS.countMismatch;
+      throw isOther && isOtherCount ? new DrillError(DRILL_ERRORS.mismatch) : error;
+    },
+  );
+  // What else the archive names is in R2 only: that much is taken from the manifest
+  const archive = { ...manifest?.kv, routeCount: records, records, sha256 };
+  if (isOther || (manifest && !isManifestOf(manifest, archive))) {
+    throw new DrillError(DRILL_ERRORS.mismatch);
+  }
 
   const destination = await mkdtemp(join(root, 'bifrost-restore-'));
   try {
@@ -137,13 +202,16 @@ export async function runRestoreDrill(
     throw error;
   }
   return {
-    date,
+    date: manifest?.date ?? null,
     records,
     countSource,
-    manifest: {
-      records: kv.totalRoutes,
-      skipped: { notJson: kv.skippedNotJson ?? 0, overLineLimit: kv.skippedOverLineLimit ?? 0 },
-      isStale: kv.totalRoutes !== records,
+    manifest: manifest && {
+      skipped: {
+        notJson: manifest.kv.skippedNotJson ?? 0,
+        overLineLimit: manifest.kv.skippedOverLineLimit ?? 0,
+        largeNumber: manifest.kv.skippedLargeNumber ?? 0,
+      },
+      sha256Matches: named === undefined ? null : true,
     },
     destination,
   };
@@ -161,9 +229,11 @@ async function main(): Promise<void> {
   console.log(JSON.stringify(result));
   // On stderr, so that stdout is the one JSON line
   console.error(
-    result.manifest.isStale
-      ? `The manifest counts ${result.manifest.records} records and the archive holds ${result.records}: the manifest is of another run. The archive is what counts, and what it says was left out (\`skipped\`) is unverified.`
-      : 'What was left out (`skipped`) is what the manifest says. An equal count does not prove that both files are of one run.',
+    result.manifest === null
+      ? 'There is no valid manifest: the archive was checked by the count you gave alone, and what was left out that night is not known.'
+      : result.manifest.sha256Matches
+        ? "The manifest names this archive's checksum."
+        : 'The manifest names no checksum of the archive (Bifrost before v1.62.0 wrote none). An equal count does not prove that both files are of one run.',
   );
   console.error(
     `The records are now PLAINTEXT, with route targets and Wi-Fi passwords. Delete them when you are done: rm -r '${result.destination}'`,
@@ -173,6 +243,7 @@ async function main(): Promise<void> {
 if (startedDirectly(import.meta.url)) {
   main().catch((error: unknown) => {
     console.error(drillFailureMessage(error));
-    process.exitCode = 1;
+    const isMismatch = error instanceof DrillError && error.message === DRILL_ERRORS.mismatch;
+    process.exitCode = isMismatch ? DRILL_MISMATCH_EXIT : 1;
   });
 }

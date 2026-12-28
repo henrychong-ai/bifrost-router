@@ -5,6 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -51,12 +52,20 @@ const RECORDS = {
   [`qr:${DOMAIN}:invented-code`]: code,
 };
 
-/** A folder with a downloaded backup of `records`, whose manifest counts `count`. */
-async function download(name, records, { count, manifest = {} } = {}) {
+/** What a run of v1.62.0 names, beside the checksum. */
+const NAMED = { skippedNotJson: 0, skippedOverLineLimit: 0, skippedLargeNumber: 0, runId: 'run' };
+
+/**
+ * A folder with a downloaded backup of `records`, whose manifest counts `count`. `kv`: more
+ * for the manifest; a `sha256: true` in it is that of the archive.
+ */
+async function download(name, records, { count, manifest = {}, kv = {} } = {}) {
   const directory = join(root, name);
   await mkdir(directory);
   const lines = Object.entries(records).map(([key, value]) => JSON.stringify({ key, value }));
-  await writeFile(join(directory, 'kv-routes.ndjson.gz'), gzipSync(lines.join('\n')));
+  const bytes = gzipSync(lines.join('\n'));
+  const sha256 = createHash('sha256').update(bytes).digest('hex');
+  await writeFile(join(directory, 'kv-routes.ndjson.gz'), bytes);
   await writeFile(
     join(directory, 'manifest.json'),
     JSON.stringify({
@@ -67,6 +76,8 @@ async function download(name, records, { count, manifest = {} } = {}) {
         domains: [DOMAIN],
         totalRoutes: count ?? lines.length,
         file: `daily/${DAY}/kv-routes.ndjson.gz`,
+        ...kv,
+        ...(kv.sha256 === true && { sha256 }),
       },
       ...manifest,
     }),
@@ -97,17 +108,19 @@ const restores = async () =>
   (await readdir(root)).filter(name => name.startsWith('bifrost-restore-'));
 
 test('a backup is checked, unpacked into a private folder, and then serves', async () => {
-  const checked = runDrill(await download('whole', RECORDS));
+  const checked = runDrill(await download('whole', RECORDS, { kv: { ...NAMED, sha256: true } }));
   assert.equal(checked.status, 0, checked.stderr);
   const { destination, ...result } = JSON.parse(checked.stdout);
   assert.deepEqual(result, {
     date: DAY,
     records: 3,
     countSource: 'manifest',
-    manifest: { records: 3, skipped: { notJson: 0, overLineLimit: 0 }, isStale: false },
+    manifest: {
+      skipped: { notJson: 0, overLineLimit: 0, largeNumber: 0 },
+      sha256Matches: true,
+    },
   });
-  // Equal counts are all that it can compare
-  assert.match(checked.stderr, /does not prove that both files are of one run/);
+  assert.match(checked.stderr, /^The manifest names this archive's checksum\.\n/);
   // It says that the plaintext stays, and where
   assert.match(checked.stderr, /PLAINTEXT/);
   assert.ok(checked.stderr.includes(`rm -r '${destination}'`));
@@ -126,28 +139,87 @@ test('a backup is checked, unpacked into a private folder, and then serves', asy
   assert.deepEqual(await readdir(destination), ['kv-records.ndjson']);
 });
 
-test('the count of the archive decides, and a manifest that is out of date is named', async () => {
+const mismatch = { message: drill.DRILL_ERRORS.mismatch };
+
+test('the count of the archive decides, and a manifest that does not go with it is refused', async () => {
   const directory = await download('stale', RECORDS, { count: 2 });
   const refused = runDrill(directory);
   assert.deepEqual(
     [refused.status, refused.stdout, refused.stderr],
     [1, '', 'Backup record count does not match\n'],
   );
+  const before = await restores();
   const { status, stdout, stderr } = runDrill(directory, '--route-count', '3');
-  assert.equal(status, 0, stderr);
-  assert.partialDeepStrictEqual(JSON.parse(stdout), {
-    records: 3,
-    countSource: 'archive',
-    manifest: { records: 2, isStale: true },
-  });
-  assert.match(stderr, /^The manifest counts 2 records and the archive holds 3/);
-  assert.match(stderr, /what it says was left out \(`skipped`\) is unverified/);
-  assert.doesNotMatch(stderr, /does not prove/);
+  assert.deepEqual([status, stdout, stderr], [2, '', `${drill.DRILL_ERRORS.mismatch}\n`]);
+  assert.deepEqual(await restores(), before, 'nothing is unpacked');
   // The right manifest does not help a wrong archive
   await assert.rejects(
     drill.runRestoreDrill({ directory: await download('short', RECORDS), routeCount: 4 }, root),
     { message: 'Backup record count does not match' },
   );
+});
+
+test('a checksum that the manifest names is compared, whatever else is wrong with it', async () => {
+  const other = { ...NAMED, sha256: 'a'.repeat(64) };
+  const directory = await download('sha-other', RECORDS, { kv: other });
+  for (const options of [{}, { routeCount: 3 }]) {
+    await assert.rejects(drill.runRestoreDrill({ directory, ...options }, root), mismatch);
+  }
+  const counts = await download('sha-count', RECORDS, { count: 5, kv: other });
+  await assert.rejects(drill.runRestoreDrill({ directory: counts }, root), mismatch);
+  // A damaged archive is named as that
+  await writeFile(archive('sha-count'), 'broken');
+  await assert.rejects(drill.runRestoreDrill({ directory: counts }, root), {
+    message: 'Backup content verification failed',
+  });
+  const invalid = await download('sha-invalid', RECORDS, {
+    kv: other,
+    manifest: { version: '1.0.0' },
+  });
+  for (const options of [{}, { routeCount: 3 }]) {
+    await assert.rejects(drill.runRestoreDrill({ directory: invalid, ...options }, root), mismatch);
+  }
+});
+
+test('a manifest of today that leaves something out is refused, one of an earlier version is not', async () => {
+  const full = { ...NAMED, sha256: true };
+  for (const name of ['sha256', 'runId', 'skippedNotJson', 'skippedOverLineLimit']) {
+    const without = { ...full, [name]: undefined };
+    const today = await download(`today-${name}`, RECORDS, { kv: without });
+    await assert.rejects(drill.runRestoreDrill({ directory: today }, root), mismatch, name);
+    const old = await download(`old-${name}`, RECORDS, {
+      kv: { ...without, skippedLargeNumber: undefined },
+    });
+    assert.equal((await drill.runRestoreDrill({ directory: old }, root)).records, 3, name);
+  }
+});
+
+test('no valid manifest is needed when the count of the archive is given', async () => {
+  const spoil = {
+    missing: file => rm(file),
+    damaged: file => writeFile(file, `{"password":"${PLANTED}"`),
+    folder: file => rm(file).then(() => mkdir(file)),
+    large: async file => writeFile(file, (await readFile(file, 'utf8')).padEnd(64 * 1024 + 1)),
+    pipe: file => rm(file).then(() => assert.equal(spawnSync('mkfifo', [file]).status, 0)),
+  };
+  for (const [what, change] of Object.entries(spoil)) {
+    const directory = await download(`manifest-${what}`, RECORDS);
+    await change(join(directory, 'manifest.json'));
+    const { destination, ...result } = await drill.runRestoreDrill(
+      { directory, routeCount: 3 },
+      root,
+    );
+    assert.deepEqual(result, { date: null, records: 3, countSource: 'archive', manifest: null });
+    assert.ok(destination.startsWith(root));
+    // The count still decides, and without one there is nothing to check against
+    await assert.rejects(drill.runRestoreDrill({ directory, routeCount: 4 }, root), {
+      message: 'Backup record count does not match',
+    });
+    await assert.rejects(drill.runRestoreDrill({ directory }, root), what);
+  }
+  const { status, stderr } = runDrill(join(root, 'manifest-missing'), '--route-count', '3');
+  assert.equal(status, 0);
+  assert.match(stderr, /^There is no valid manifest: /);
 });
 
 test('it says what the backup job left out that night', async () => {
@@ -158,9 +230,12 @@ test('it says what the backup job left out that night', async () => {
     skippedNotJson: 1,
     skippedOverLineLimit: 2,
   };
-  const directory = await download('skipped', RECORDS, { manifest: { kv } });
+  const directory = await download('skipped', RECORDS, { kv });
   const { manifest } = await drill.runRestoreDrill({ directory }, root);
-  assert.deepEqual(manifest.skipped, { notJson: 1, overLineLimit: 2 });
+  assert.deepEqual(manifest, {
+    skipped: { notJson: 1, overLineLimit: 2, largeNumber: 0 },
+    sha256Matches: null,
+  });
 });
 
 test('what is no backup is refused with a fixed text, and leaves nothing unpacked', async () => {
