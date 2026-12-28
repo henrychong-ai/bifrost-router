@@ -281,6 +281,11 @@ skip a slow test or add retries.
 The only active workflow is `.github/workflows/ci.yml`, which is CI-only. The
 repository includes `.github/workflows/ci-cd.yml.example` as an opt-in template;
 self-hosters must review, configure, and enable it for their own infrastructure.
+Its jobs `ci` and `dashboard-container` are those of `ci.yml`, step by step: change
+both files together. `scripts/check-ci-triggers.test.mjs` fails when the example lacks
+a step of `ci.yml`, when it could deploy anything but a version tag (or `main`, by
+hand), or when a run that can deploy could be cancelled. Action versions may differ,
+because Dependabot raises them in `ci.yml` only: raise them in the example too.
 
 ### Cloudflare Resources
 
@@ -2127,7 +2132,7 @@ D1 analytics are **not** backed up to R2. Cloudflare D1 Time Travel provides aut
 
 ### Database migrations (v1.41.0)
 
-This template applies D1 migrations by hand, file by file, with `wrangler d1 execute --file` (README "Run Database Migrations", the `db:migrate:*` scripts in `package.json`); it keeps no `d1_migrations` ledger and CI applies none. **Apply a release's migration to an environment before deploying that release's Worker to it**, so the Worker never ships ahead of its table. `drizzle/0013_qr_recent.sql` (v1.41.0) is additive and idempotent (`IF NOT EXISTS`): `pnpm run db:migrate:v13:prod` for production and `pnpm run db:migrate:v13:dev` for the `dev` environment's own database (`[[env.dev.d1_databases]]`, `--env dev`), or `wrangler d1 execute <database> --remote --file=./drizzle/0013_qr_recent.sql`; a second apply changes nothing, and a Worker rolled back to v1.40.x ignores the table. The opt-in `.github/workflows/ci-cd.yml.example` carries a commented step that applies it before `wrangler deploy`. `test/db/qr-recent.test.ts` applies the real file and checks its columns, key, index (against the Drizzle declaration) and idempotency. The one-shot `0012` is the exception to "apply before deploy" (see Feedback Work-Queue).
+This template applies D1 migrations by hand, file by file, with `wrangler d1 execute --file` (README "Run Database Migrations", the `db:migrate:*` scripts in `package.json`); it keeps no `d1_migrations` ledger and CI applies none. **Apply a release's migration to an environment before deploying that release's Worker to it**, so the Worker never ships ahead of its table. `drizzle/0013_qr_recent.sql` (v1.41.0) is additive and idempotent (`IF NOT EXISTS`): `pnpm run db:migrate:v13:prod` for production and `pnpm run db:migrate:v13:dev` for the `dev` environment's own database (`[[env.dev.d1_databases]]`, `--env dev`), or `wrangler d1 execute <database> --remote --file=./drizzle/0013_qr_recent.sql`; a second apply changes nothing, and a Worker rolled back to v1.40.x ignores the table. The opt-in `.github/workflows/ci-cd.yml.example` carries a commented step that applies a release's migration before `wrangler deploy`. `test/db/qr-recent.test.ts` applies the real file and checks its columns, key, index (against the Drizzle declaration) and idempotency. The one-shot `0012` is the exception to "apply before deploy" (see Feedback Work-Queue).
 
 **Restore via CLI:**
 ```bash

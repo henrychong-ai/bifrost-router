@@ -492,11 +492,16 @@ See [`mcp/README.md`](./mcp/README.md) for full setup and the 30-tool reference.
 
 A GitHub Actions template is provided at `.github/workflows/ci-cd.yml.example`.
 
-1. Rename to `ci-cd.yml`
+It runs the checks of `ci.yml` and then deploys, but only a version tag (`v1.2.3`), or a manual run of `main` or of a version tag. A manual run of another branch runs the checks and stops. A running deployment is never cancelled by a later one.
+
+1. Copy it to `ci-cd.yml` and keep the example: a test compares it with `ci.yml`. Then switch off the workflow "CI" on GitHub's Actions page, or every push is checked twice.
 2. Add repository secrets:
    - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Workers Edit scope
    - `CLOUDFLARE_ACCOUNT_ID` — Your Cloudflare account ID
+   - `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` — for the last job, which reaches your server over Tailscale. It deploys nothing until you write your server's command into it; remove it if you deploy the dashboard another way
    - The dashboard image takes no build argument: set `API_PROXY_ORIGIN` and `ADMIN_API_KEY` in the container's environment on the server (for the Tailscale image, in `admin/auth.env`)
+
+**When you add a check to `ci.yml`,** add it to the example, and to your copy, too: `pnpm run test:gates` fails while the example lacks a step.
 
 The active CI pipeline (`.github/workflows/ci.yml`) runs secret and public-sanitisation
 scans, lint/format/type checks, tests with locked coverage floors, the dashboard
@@ -511,7 +516,8 @@ pushes (v1.2.3) are skipped, and other tags still run it. It does not deploy.
 private values. If your fork is public, keep them. If it is a private
 deployment that commits its real Cloudflare identifiers, its own binary files
 or ticket keys in `TODO.md` or `CHANGELOG.md`, the check fails by design:
-remove those two steps from your `.github/workflows/ci.yml`.
+remove those two steps from your `.github/workflows/ci.yml`, and from `ci-cd.yml`
+if you use it.
 
 ### Optional: External R2 operations audit capture (v1.28.0)
 

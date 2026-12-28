@@ -1,5 +1,11 @@
 # CI/CD Pipeline for Bifrost
-# CI runs on branch pushes (except Dependabot's), and on PRs to main. Deployment only on version tags (v*) or manual dispatch.
+# The checks run on branch pushes (except Dependabot's), PRs to main, version tags
+# (v1.2.3) and manual runs. Only a version tag deploys, and a manual run of main
+# or of a version tag; a manual run of any other branch checks and stops there.
+#
+# The jobs `ci` and `dashboard-container` are those of ci.yml, step by step.
+# scripts/check-ci-triggers.test.mjs fails when a step of ci.yml is missing here:
+# change both files together.
 #
 # Required Repository Secrets (Settings > Secrets and variables > Actions):
 #   CLOUDFLARE_API_TOKEN    - Cloudflare API token with Workers Edit permission
@@ -16,19 +22,25 @@ on:
   push:
     # As in ci.yml: a Dependabot branch is checked by its pull request. '**' stays first.
     branches: ['**', '!dependabot/**']
-    tags: ['v*']
+    tags: ['v[0-9]*']
   pull_request:
     branches: [main]
   workflow_dispatch:
 
+# As in ci.yml: a newer push cancels the older run of the same branch, never a run
+# of main. Nor is a run of a tag or a manual one cancelled or replaced: each has a
+# group of its own, because it can be deploying. The deployment jobs have groups
+# too, so that two of them never overlap: a later one waits for the one that runs.
+# Only one can wait; when a third comes, it takes the place of the waiting one.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  group: ci-cd-${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') || github.event_name == 'workflow_dispatch') && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') && github.event_name != 'workflow_dispatch' }}
 
 permissions:
   contents: read
 
 env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   REGISTRY: ghcr.io
   IMAGE_NAME: ${{ github.repository_owner }}/bifrost-dashboard
 
@@ -39,23 +51,29 @@ jobs:
     timeout-minutes: 10
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          # No later step talks to the repository: its token is not left on disk
           persist-credentials: false
 
       - name: Secret scan (gitleaks)
-        uses: gitleaks/gitleaks-action@v2
+        uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Global [[allowlists]] requires a newer scanner than the action default.
+          GITLEAKS_VERSION: '8.30.1'
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           check-latest: true
           package-manager-cache: false
 
+      # pnpm comes through Corepack, as in the dashboard images and on a
+      # developer's machine: the version and hash package.json pins. --force:
+      # another tool of the image may already have put a yarn command there.
       - name: Setup pnpm
         run: sh scripts/install-corepack.sh
 
@@ -66,7 +84,17 @@ jobs:
         run: pnpm -C shared build
 
       - name: Lint
-        run: pnpm run lint
+        run: pnpm run redaction:check && pnpm run lint
+
+      # Reads across a trust or storage boundary are parsed as unknown and
+      # validated (scripts/check-boundary-reads.mjs)
+      - name: Boundary-read gate
+        run: pnpm run boundary:check
+
+      # Lookup tables keyed by a name that arrives at run time are read by own
+      # entries only (scripts/check-name-keyed-reads.mjs)
+      - name: Name-keyed read gate
+        run: pnpm run names:check
 
       - name: Lint admin
         run: pnpm -C admin run lint
@@ -79,27 +107,135 @@ jobs:
           pnpm run typecheck
           pnpm run -r typecheck
 
-      # Mirrors ci.yml: root, shared, admin, and mcp run under coverage.
+      # Root, shared, admin, and mcp run once, here, under coverage
+      # (`test:coverage:all`); a plain run as well would repeat the same tests.
+      # scripts/check-ci-test-coverage.test.mjs fails when a package with tests
+      # is run by neither this step nor a plain `pnpm -C <dir> test` step.
       - name: Tests + coverage gates
         run: pnpm run test:coverage:all
 
+      # Left out of the coverage run above, where the decoder is several times
+      # slower and measures nothing
       - name: QR decoder tests
         run: pnpm run test:qr-scan
 
-  deploy-worker:
-    name: Deploy Worker
-    needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+      - name: Public sanitization gate
+        run: pnpm run public:check
+
+      # The commits this push or pull request adds (never the whole history,
+      # which predates the rule): their messages, and the files each one
+      # changes, against the generic rules. CI has no extra terms file. Author and committer emails are
+      # checked only when the repository variable PUBLIC_CHECK_COMMIT_EMAILS
+      # is set to noreply (a fork without it is unaffected). Needs the full
+      # history above (fetch-depth: 0).
+      - name: Commit sanitization gate
+        env:
+          PUBLIC_CHECK_COMMIT_EMAILS: ${{ vars.PUBLIC_CHECK_COMMIT_EMAILS }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: node scripts/check-public-sanitization.mjs --ci-commits
+
+      - name: Script regression gates
+        run: pnpm run test:gates
+
+      # Runtime-types freshness gate: `wrangler types --check` asserts the committed
+      # worker-configuration.d.ts still matches the Worker's wrangler.toml
+      # (compatibility_date + flags). A compat-date bump or binding change that is not
+      # regenerated fails HERE rather than silently typechecking against a stale runtime
+      # surface. Listed explicitly because this job enumerates commands inline and does
+      # NOT invoke `pnpm run check`.
+      - name: Generated changelog freshness gate
+        # The Worker serves src/generated/changelog-text.ts, so a CHANGELOG.md
+        # edit without `pnpm run changelog:generate` ships a stale document.
+        # Must be listed here as well as in `check` — this job enumerates its
+        # commands inline and does NOT invoke `check`.
+        run: pnpm run changelog:check
+
+      - name: Runtime types check (root)
+        run: pnpm run types:check
+
+      - name: Build admin dashboard
+        run: pnpm -C admin build
+
+      - name: Changelog-not-bundled gate
+        # The built dashboard assets are served with no credential check, so a
+        # `?raw` re-import of CHANGELOG.md republishes every release note.
+        # Runs against the freshly built admin/dist, immediately after the build.
+        run: pnpm run check:changelog-bundle
+
+      - name: Changelog chunk ceiling
+        run: pnpm run check:changelog-chunk
+
+      - name: Dashboard size gate
+        # Start-up code and on-demand files under their ceilings, and the
+        # pdf.js data directory the PDF preview image needs (v1.49.0)
+        run: pnpm run check:dashboard-size
+
+      # Information only: what a request and the summary cost is counted in the
+      # root tests (test/performance/*-work.test.ts), without a clock
+      - name: Analytics summary time
+        run: pnpm run benchmark:analytics
+
+      - name: Route lookup time
+        run: pnpm run benchmark:routing
+
+      - name: Unified analytics dormant-path gate
+        run: pnpm run benchmark:unified-disabled
+
+      - name: Production and development Wrangler dry-runs
+        run: pnpm run wrangler:check
+
+  # The dashboard image on the wire (v1.40.0): builds admin/Dockerfile and
+  # admin/Dockerfile.tailscale and checks the nginx proxy, headers, refusals
+  # and logs against a stand-in Worker (scripts/check-dashboard-container.mjs).
+  # Its own job: it needs Docker and openssl (both on the hosted Ubuntu
+  # runner) and no workspace install, and a failure here names the image
+  # rather than the code gates. Everything it creates is removed at the end.
+  dashboard-container:
+    name: Dashboard container check
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
       - name: Setup Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: '.nvmrc'
+          check-latest: true
+          package-manager-cache: false
+
+      - name: Docker and openssl are available
+        run: docker version && openssl version
+
+      - name: Dashboard container check
+        # Not through pnpm: this job installs nothing, and pnpm starts no script
+        # before an install (verifyDepsBeforeRun)
+        run: node scripts/check-dashboard-container.mjs
+
+  deploy-worker:
+    name: Deploy Worker
+    needs: [ci, dashboard-container]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: deploy-worker
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
         with:
           node-version-file: '.nvmrc'
           check-latest: true
@@ -148,8 +284,11 @@ jobs:
 
   build-and-push-container:
     name: Build & Push Container
-    needs: ci
-    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    needs: [ci, dashboard-container]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: deploy-container-image
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -160,7 +299,7 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           persist-credentials: false
 
@@ -197,6 +336,10 @@ jobs:
   deploy-to-vps:
     name: Deploy to VPS
     needs: [deploy-worker, build-and-push-container]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    concurrency:
+      group: deploy-dashboard
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
