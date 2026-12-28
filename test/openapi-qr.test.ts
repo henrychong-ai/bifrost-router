@@ -13,6 +13,7 @@ import openapiSource from '../openapi/bifrost-api.yaml?raw';
 interface Schema {
   $ref?: string;
   type?: string;
+  nullable?: boolean;
   enum?: string[];
   const?: string;
   properties?: Record<string, Schema>;
@@ -35,12 +36,13 @@ const bodyOf = (path: string, method: string): Schema =>
 
 /** Every field under `schema`, as `design.fg`, with its kind and the values it may have. */
 function fields(schema: Schema, at = '', found = new Map<string, Set<string>>()) {
-  const { type, items, properties, oneOf = [], anyOf = [], ...rest } = resolve(schema);
+  const { type, nullable, items, properties, oneOf = [], anyOf = [], ...rest } = resolve(schema);
   if (at) {
     const kinds = found.get(at) ?? new Set();
     found.set(at, kinds);
-    // `null` is the one thing the two write differently
-    if (type && type !== 'null') kinds.add(type);
+    if (type) kinds.add(type);
+    // The Worker's schema writes this as one more kind
+    if (nullable) kinds.add('null');
     const values = rest.enum ?? (rest.const === undefined ? [] : [rest.const]);
     for (const value of values) kinds.add(`"${value}"`);
   }

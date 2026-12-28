@@ -14,13 +14,18 @@ test('two of them fit the smallest plan', () => {
   assert.ok(2 * Buffer.byteLength(schemaToUpload(source)) < SMALLEST_PLAN_BYTES);
 });
 
+/**
+ * What OpenAPI 3.0 has for readers only. Written out here, not taken from the script: a key
+ * that it drops wrongly has to fail.
+ */
+const ANNOTATIONS = ['description', 'summary', 'example', 'examples', 'externalDocs'];
+
 /** Whether the keys at `path` are names that the document chose. */
 const isNamed = path =>
   /(?:^|\/)(?:properties|schemas|parameters|responses|paths)$/.test(path) &&
   !/(?:^|\/)(?:properties|schemas)\/(?:properties|schemas|parameters|responses|paths)$/.test(path);
 
 test('only texts are missing: every path, parameter, field and rule is there', () => {
-  const missing = new Set();
   const compare = (from, to, path) => {
     if (typeof from !== 'object' || from === null) {
       // The one text that OpenAPI asks for is there, and empty
@@ -34,13 +39,11 @@ test('only texts are missing: every path, parameter, field and rule is there', (
       if (Object.hasOwn(to, key)) compare(value, to[key], at);
       else {
         assert.ok(!isNamed(path), at);
-        assert.equal(typeof value, 'string', at);
-        missing.add(key);
+        assert.ok(ANNOTATIONS.includes(key), at);
       }
     }
   };
   compare(document, uploaded, '');
-  assert.deepEqual([...missing].toSorted(), ['description', 'summary']);
   // Fields that share their name with a text
   for (const name of ['CreateQrInput', 'UpdateQrInput']) {
     assert.deepEqual(uploaded.components.schemas[name].properties.description, { type: 'string' });

@@ -115,10 +115,7 @@ paths:
         '201':
           description: Created
         '400':
-          description: >-
-            Refused, nothing written. A field that breaks its rule answers
-            `{ success: false, error: 'Validation failed', message, details }`:
-            `message` is the first reason, `details` every one
+          $ref: '#/components/responses/RouteWriteRefused'
         '409':
           description: >-
             A route already exists at the path, or the stored record there cannot be
@@ -154,10 +151,7 @@ paths:
         '200':
           description: Updated
         '400':
-          description: >-
-            Refused, nothing written. A field that breaks its rule answers
-            `{ success: false, error: 'Validation failed', message, details }`:
-            `message` is the first reason, `details` every one
+          $ref: '#/components/responses/RouteWriteRefused'
         '409':
           description: >-
             The stored record cannot be read (`error: ROUTE_RECORD_INVALID`); it is
@@ -304,9 +298,8 @@ paths:
           description: >-
             Invalid parameters or body, the same path, a field over its cap, or a
             credential-named target parameter not yet confirmed (`error:
-            ROUTE_TARGET_CREDENTIAL`); nothing moved. A field that breaks its rule
-            answers `{ success: false, error: 'Validation failed', message,
-            details }`: `message` is the first reason, `details` every one
+            ROUTE_TARGET_CREDENTIAL`); nothing moved. The reason is where the 400
+            of a create has it
         '404':
           description: Route not found at oldPath (also when deleted while the request ran)
         '409':
@@ -375,9 +368,8 @@ paths:
         '400':
           description: >-
             Invalid parameters (missing fields, invalid domain, same
-            source/destination); nothing moved. A field that is missing or of
-            another type answers `{ success: false, error: 'Validation failed',
-            message, details }`: `message` is the first reason, `details` every one
+            source/destination); nothing moved. The reason is where the 400 of a
+            create has it
         '404':
           description: Route not found on source domain (also when deleted while the request ran)
         '409':
@@ -1975,6 +1967,17 @@ components:
       name: X-Admin-Key
 
   responses:
+    RouteWriteRefused:
+      description: >-
+        Refused, nothing written. Where the reason is depends on what refused it.
+        A body whose fields do not have the right form: `{ success: false, error:
+        'Validation failed', message, details }`, `message` with the first reason
+        and `details` with every one. A refusal with a code, such as
+        `UNKNOWN_FIELD`, `INVALID_FIELD` or `ROUTE_TARGET_CREDENTIAL`: `{ success:
+        false, error, message }`, the code in `error`. A rule that is checked
+        afterwards, such as the size of the record, and a missing or unknown
+        domain: `{ success: false, error }`, the reason in `error`. A body that is
+        no JSON can be answered as plain text.
     FeedbackUnreadable:
       description: >-
         The database could not be read: `{ success: false, error:
