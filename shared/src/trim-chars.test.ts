@@ -25,11 +25,12 @@ describe('trimEndChars and trimStartChars', () => {
   });
 
   it('control: the growth check flags a quadratic regex', () => {
-    // About 64 for a quadratic scan; small sizes keep the control quick
+    // Near 64 for a quadratic scan. At 1,000 characters the start of each match took half
+    // the time and the ratio fell to about 30; at this size it is near 50
     const ratio = growthRatio(
       value => value.replace(/[-.]+$/, ''),
       n => `${'-'.repeat(n)}a`,
-      1000,
+      5000,
     );
     expect(ratio).toBeGreaterThan(LINEAR_GROWTH_LIMIT);
   });
