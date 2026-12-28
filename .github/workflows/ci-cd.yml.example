@@ -1,7 +1,7 @@
 # CI/CD Pipeline for Bifrost
-# The checks run on branch pushes (except Dependabot's), PRs to main, version tags
-# (v1.2.3) and manual runs. Only a version tag deploys, and a manual run of main
-# or of a version tag; a manual run of any other branch checks and stops there.
+# The checks run on branch pushes (except Dependabot's), PRs to main, tags that begin
+# with v and a digit, and manual runs. Only a version tag (v1.2.3) deploys, and a
+# manual run of main or of a version tag; every other run checks and stops there.
 #
 # The jobs `ci` and `dashboard-container` are those of ci.yml, step by step.
 # scripts/check-ci-triggers.test.mjs fails when a step of ci.yml is missing here:
@@ -219,10 +219,36 @@ jobs:
         # before an install (verifyDepsBeforeRun)
         run: node scripts/check-dashboard-container.mjs
 
+  # The one place that decides what is deployed: a version tag in its complete form
+  # (v1.2.3), pushed or chosen for a manual run, or main by a manual run. The tag
+  # filter above and the condition here only spare runs. Every deployment job asks
+  # for the answer; when this job is skipped or fails, they are skipped too.
+  may-deploy:
+    name: May this run deploy?
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      answer: ${{ steps.decide.outputs.answer }}
+    steps:
+      - name: Decide by the ref
+        id: decide
+        shell: bash
+        run: |
+          number='(0|[1-9][0-9]*)'
+          answer=no
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v$number\.$number\.$number$ ]]; then
+            answer=yes
+          elif [[ "$GITHUB_REF" == refs/heads/main && "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            answer=yes
+          fi
+          echo "answer=$answer" >> "$GITHUB_OUTPUT"
+          echo "Deploy $GITHUB_REF: $answer"
+
   deploy-worker:
     name: Deploy Worker
-    needs: [ci, dashboard-container]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [ci, dashboard-container, may-deploy]
+    if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
       group: deploy-worker
       cancel-in-progress: false
@@ -284,8 +310,8 @@ jobs:
 
   build-and-push-container:
     name: Build & Push Container
-    needs: [ci, dashboard-container]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [ci, dashboard-container, may-deploy]
+    if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
       group: deploy-container-image
       cancel-in-progress: false
@@ -335,8 +361,8 @@ jobs:
 
   deploy-to-vps:
     name: Deploy to VPS
-    needs: [deploy-worker, build-and-push-container]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: [may-deploy, deploy-worker, build-and-push-container]
+    if: needs.may-deploy.outputs.answer == 'yes'
     concurrency:
       group: deploy-dashboard
       cancel-in-progress: false

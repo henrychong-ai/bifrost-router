@@ -4,8 +4,10 @@
  * `ci.yml`, and only `main` or a version tag.
  */
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import { matchesGlob, resolve } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, matchesGlob, resolve } from 'node:path';
 import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import { parse } from 'yaml';
@@ -46,7 +48,10 @@ const CHECKS = {
   ci: 'lint-format-typecheck-and-test',
   'dashboard-container': 'dashboard-container',
 };
-const DEPLOYMENTS = Object.keys(example.jobs).filter(name => !Object.hasOwn(CHECKS, name));
+const DECISION = 'may-deploy';
+const DEPLOYMENTS = Object.keys(example.jobs).filter(
+  name => name !== DECISION && !Object.hasOwn(CHECKS, name),
+);
 
 /** The value of a workflow expression, with or without its `${{ }}`: the operators are JavaScript's. */
 const evaluate = (expression, github) =>
@@ -93,32 +98,71 @@ test('both pin the version of the secret scanner', () => {
   }
 });
 
-test('the example deploys only main, by hand, or a version tag, and only after the checks', () => {
+/** The answer of the job that decides, run as GitHub runs it; `undefined` when it is skipped. */
+function decision(github) {
+  const { if: condition, outputs, steps } = example.jobs[DECISION];
+  if (!evaluate(condition, github)) return undefined;
+  assert.deepEqual(outputs, { answer: `\${{ steps.${steps[0].id}.outputs.answer }}` });
+  assert.equal(steps.length, 1);
+  assert.equal(steps[0].shell, 'bash');
+  const folder = mkdtempSync(join(tmpdir(), 'may-deploy-'));
+  try {
+    const output = join(folder, 'output');
+    writeFileSync(output, '');
+    const { status, stderr } = spawnSync('bash', ['-eo', 'pipefail', '-c', steps[0].run], {
+      encoding: 'utf8',
+      env: {
+        PATH: process.env.PATH,
+        GITHUB_OUTPUT: output,
+        GITHUB_REF: github.ref,
+        GITHUB_EVENT_NAME: github.event_name,
+      },
+    });
+    assert.equal(status, 0, stderr);
+    return /^answer=(.*)\n$/.exec(readFileSync(output, 'utf8'))?.[1];
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+test('one job decides: a complete version tag, or main by hand', () => {
+  for (const [github, deploys] of [
+    [event('push', 'refs/tags/v1.2.3'), true],
+    [event('push', 'refs/tags/v0.10.0'), true],
+    [event('workflow_dispatch', 'refs/tags/v1.2.3'), true],
+    [event('workflow_dispatch', 'refs/heads/main'), true],
+    // Tags that only begin like a version, pushed or chosen by hand
+    ...['v1draft', 'v1', 'v1.2', 'v1.2.3.4', 'v1.2.3-rc.1', 'v01.2.3', 'v1.2.3x', 'vnext', '1.2.3']
+      .flatMap(tag => ['push', 'workflow_dispatch'].map(name => event(name, `refs/tags/${tag}`)))
+      .map(refused => [refused, false]),
+    // Branches named like one
+    [event('workflow_dispatch', 'refs/heads/v1.2.3'), false],
+    [event('workflow_dispatch', 'refs/heads/feature/a'), false],
+    [event('workflow_dispatch', 'refs/heads/main2'), false],
+    [event('push', 'refs/heads/main'), false],
+    [event('push', 'refs/heads/feature/a'), false],
+    [event('pull_request', 'refs/pull/1/merge'), false],
+  ]) {
+    assert.equal(decision(github) === 'yes', deploys, JSON.stringify(github));
+  }
+  // It spares runs, and decides nothing: `v1draft` runs the checks and stops
+  assert.deepEqual(example.on.push.tags, ['v[0-9]*']);
+});
+
+test('every deployment job asks for that answer, and waits for the checks', () => {
   assert.deepEqual(DEPLOYMENTS, ['deploy-worker', 'build-and-push-container', 'deploy-to-vps']);
   /** Every job that has to succeed before `name` starts. */
   const before = name =>
     [example.jobs[name].needs ?? []].flat().flatMap(need => [need, ...before(need)]);
   for (const name of DEPLOYMENTS) {
-    const { if: condition, steps } = example.jobs[name];
-    // `always()` and the like would start it after a failed check
-    assert.doesNotMatch(condition, /always|failure|cancelled/, name);
+    const { if: condition, needs, steps } = example.jobs[name];
+    // Nothing beside it: `always()` would start the job after a failed check
+    assert.equal(condition, `needs.${DECISION}.outputs.answer == 'yes'`, name);
+    // Asked directly: the answer of a job that is not named here is empty
+    assert.ok(needs.includes(DECISION), name);
     for (const check of Object.keys(CHECKS)) assert.ok(before(name).includes(check), name);
-    for (const [github, deploys] of [
-      [event('push', 'refs/tags/v1.2.3'), true],
-      [event('workflow_dispatch', 'refs/tags/v1.2.3'), true],
-      [event('workflow_dispatch', 'refs/heads/main'), true],
-      [event('workflow_dispatch', 'refs/heads/feature/a'), false],
-      [event('workflow_dispatch', 'refs/heads/v2'), false],
-      [event('push', 'refs/heads/main'), false],
-      [event('push', 'refs/heads/feature/a'), false],
-      [event('pull_request', 'refs/pull/1/merge'), false],
-    ]) {
-      assert.equal(evaluate(condition, github), deploys, `${name}: ${JSON.stringify(github)}`);
-    }
     for (const step of steps) assert.equal(step['continue-on-error'], undefined, step.name);
   }
-  // No other tag starts a run: `vnext` is no version
-  assert.deepEqual(example.on.push.tags, ['v[0-9]*']);
 });
 
 test('no run that can deploy is cancelled by a later one, or put in its place', () => {

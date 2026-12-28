@@ -493,14 +493,19 @@ See [`mcp/README.md`](./mcp/README.md) for full setup and the 30-tool reference.
 
 A GitHub Actions template is provided at `.github/workflows/ci-cd.yml.example`.
 
-It runs the checks of `ci.yml` and then deploys, but only a version tag (`v1.2.3`), or a manual run of `main` or of a version tag. A manual run of another branch runs the checks and stops. A running deployment is never cancelled by a later one.
+It runs the checks of `ci.yml` and then deploys, but only a version tag in its complete form (`v1.2.3`), or a manual run of `main` or of such a tag. Any other run, also of a tag such as `v1draft`, runs the checks and stops. A running deployment is never cancelled by a later one. One that is still waiting can be: only one can wait, and a newer one takes its place.
 
-1. Copy it to `ci-cd.yml` and keep the example: a test compares it with `ci.yml`. Then switch off the workflow "CI" on GitHub's Actions page, or every push is checked twice.
+1. Copy it to `ci-cd.yml` and keep the example: a test compares it with `ci.yml`. Then switch off the workflow "CI" on GitHub's Actions page, or every push is checked twice. From then on a tag that does not begin with `v` and a digit starts no run at all: `ci.yml` checked those.
 2. Add repository secrets:
    - `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Workers Edit scope
    - `CLOUDFLARE_ACCOUNT_ID` — Your Cloudflare account ID
    - `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` — for the last job, which reaches your server over Tailscale. It deploys nothing until you write your server's command into it; remove it if you deploy the dashboard another way
    - The dashboard image takes no build argument: set `API_PROXY_ORIGIN` and `ADMIN_API_KEY` in the container's environment on the server (for the Tailscale image, in `admin/auth.env`)
+
+**Protect it before you use it.** Whoever can push a version tag or start a run can deploy.
+
+- Let only the people who release create, move and delete tags like `v*` (Settings → Rules → Rulesets, a tag ruleset). Or add `environment: production` to the three deployment jobs, move the secrets into that environment, and ask for a review there; in a private repository that needs a paid GitHub plan.
+- Pin the actions that are not GitHub's own (`gitleaks/…`, `docker/…`, `tailscale/…`) to a full commit, with the version as a comment: a tag such as `@v4` can be moved to other code, which then runs with your secrets.
 
 **When you add a check to `ci.yml`,** add it to the example, and to your copy, too: `pnpm run test:gates` fails while the example lacks a step.
 

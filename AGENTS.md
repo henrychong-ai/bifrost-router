@@ -283,8 +283,10 @@ repository includes `.github/workflows/ci-cd.yml.example` as an opt-in template;
 self-hosters must review, configure, and enable it for their own infrastructure.
 Its jobs `ci` and `dashboard-container` are those of `ci.yml`, step by step: change
 both files together. `scripts/check-ci-triggers.test.mjs` fails when the example lacks
-a step of `ci.yml`, when it could deploy anything but a version tag (or `main`, by
-hand), or when a run that can deploy could be cancelled. Action versions may differ,
+a step of `ci.yml`, when it could deploy anything but a complete version tag (or `main`,
+by hand), or when a run that can deploy could be cancelled. The job `may-deploy` is the
+one place that decides this; every deployment job asks for its answer, and a new one has
+to as well. Action versions may differ,
 because Dependabot raises them in `ci.yml` only: raise them in the example too.
 
 ### Cloudflare Resources
