@@ -38,11 +38,11 @@ test('an imported module is not the script that was started', () => {
 test('no script has a start guard of its own', () => {
   const guarded = [];
   for (const name of readdirSync(SCRIPTS)) {
-    if (!name.endsWith('.mjs') || name.endsWith('.test.mjs')) continue;
+    if (!/\.(?:mjs|ts)$/.test(name) || name.endsWith('.test.mjs')) continue;
     if (name === 'started-directly.mjs') continue;
     const text = readFileSync(join(SCRIPTS, name), 'utf8');
     assert.doesNotMatch(text, /process\.argv\[1\]|import\.meta\.main/, name);
     if (text.includes('if (startedDirectly(import.meta.url))')) guarded.push(name);
   }
-  assert.equal(guarded.length, 11, guarded.join(', '));
+  assert.equal(guarded.length, 13, guarded.join(', '));
 });

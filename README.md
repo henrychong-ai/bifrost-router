@@ -578,6 +578,10 @@ They take effect without a redeploy. To turn a notice off, delete its channel (`
 
 A channel that is not an id, or a token that is not a bot token, logs one line and sends nothing. A failed delivery logs one line with the HTTP status or a fixed word such as `not_in_channel` or `timeout`, never the token, the channel or Slack's answer. A failed delivery never changes the outcome of a backup or a submission. The backup alert is sent before the outcome is logged, so a slow Slack delays that line by up to 10 seconds; a submission does not wait for its notice.
 
+### Check that a backup can be used
+
+The nightly backup holds every route and QR code. `pnpm run backup:drill` checks a downloaded one, and `pnpm run backup:try` serves it on your own computer: [docs/backup-restore.md](docs/backup-restore.md). No command writes a backup back into the live store, and there is no tested procedure for it.
+
 ### Optional: Backup failure alerts
 
 With `BACKUP_ALERT_SLACK_CHANNEL` set, the nightly KV backup posts when a run fails, or when the health check it then runs after a successful backup reports a warning or critical result. The first alert can come with the next nightly run (8 PM UTC).

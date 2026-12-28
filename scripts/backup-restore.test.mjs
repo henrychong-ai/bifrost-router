@@ -1,0 +1,302 @@
+/**
+ * The two commands of docs/backup-restore.md, on invented records: a downloaded backup
+ * is checked and unpacked, then served by the Worker on this computer. The scan of the
+ * archive itself is tested in test/backup/integrity.test.ts.
+ */
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { after, test } from 'node:test';
+import { gzipSync } from 'node:zlib';
+import { tsImport } from 'tsx/esm/api';
+
+// TypeScript sources without extensions: Node alone does not resolve them
+const drill = await tsImport('./backup-restore-drill.ts', import.meta.url);
+const local = await tsImport('./backup-local-restore-check.ts', import.meta.url);
+
+const root = await mkdtemp(join(tmpdir(), 'backup-restore-test-'));
+after(() => rm(root, { recursive: true, force: true }));
+
+const DAY = '20261005';
+const PLANTED = 'planted-secret';
+const times = { createdAt: 1_760_000_000_000, updatedAt: 1_760_000_000_000 };
+const redirect = {
+  path: '/invented',
+  type: 'redirect',
+  target: 'https://example.com/invented-target?a=1',
+  statusCode: 301,
+  enabled: true,
+  ...times,
+};
+const code = {
+  id: 'invented-code',
+  domain: 'links.example.com',
+  type: 'wifi',
+  payload: { ssid: 'Invented', auth: 'WPA', password: PLANTED },
+  design: {},
+  createdBy: 'test',
+  ...times,
+};
+const RECORDS = {
+  'links.example.com:/invented': redirect,
+  'links.example.com:/file': { ...redirect, path: '/file', type: 'r2', target: 'a.pdf' },
+  'qr:links.example.com:invented-code': code,
+};
+
+/** A folder with a downloaded backup of `records`, whose manifest counts `count`. */
+async function download(name, records, { count, manifest = {} } = {}) {
+  const directory = join(root, name);
+  await mkdir(directory);
+  const lines = Object.entries(records).map(([key, value]) => JSON.stringify({ key, value }));
+  await writeFile(join(directory, 'kv-routes.ndjson.gz'), gzipSync(lines.join('\n')));
+  await writeFile(
+    join(directory, 'manifest.json'),
+    JSON.stringify({
+      version: '2.0.0',
+      timestamp: 1,
+      date: DAY,
+      kv: {
+        domains: ['links.example.com'],
+        totalRoutes: count ?? lines.length,
+        file: `daily/${DAY}/kv-routes.ndjson.gz`,
+      },
+      ...manifest,
+    }),
+  );
+  return directory;
+}
+
+const archive = name => join(root, name, 'kv-routes.ndjson.gz');
+
+/** Starts one of the scripts as `pnpm run` does. */
+function run(script, args, env = {}) {
+  const { status, stdout, stderr } = spawnSync(
+    process.execPath,
+    ['--import', 'tsx', join(import.meta.dirname, script), ...args],
+    {
+      cwd: resolve(import.meta.dirname, '..'),
+      encoding: 'utf8',
+      env: { PATH: process.env.PATH, HOME: root, TMPDIR: root, ...env },
+    },
+  );
+  return { status, stdout, stderr };
+}
+const runDrill = (...args) => run('backup-restore-drill.ts', args);
+const runTrial = (args, env) => run('backup-local-restore-check.ts', args, env);
+const unpacked = async (name, records) =>
+  (await drill.runRestoreDrill({ directory: await download(name, records) }, root)).destination;
+const restores = async () =>
+  (await readdir(root)).filter(name => name.startsWith('bifrost-restore-'));
+
+test('a backup is checked, unpacked into a private folder, and then serves', async () => {
+  const checked = runDrill(await download('whole', RECORDS));
+  assert.equal(checked.status, 0, checked.stderr);
+  const { destination, ...result } = JSON.parse(checked.stdout);
+  assert.deepEqual(result, {
+    date: DAY,
+    records: 3,
+    countSource: 'manifest',
+    manifestCount: 3,
+    skipped: { notJson: 0, overLineLimit: 0 },
+  });
+  // It says that the plaintext stays, and where
+  assert.match(checked.stderr, /PLAINTEXT/);
+  assert.ok(checked.stderr.includes(`rm -r '${destination}'`));
+  assert.doesNotMatch(checked.stdout + checked.stderr, new RegExp(PLANTED));
+  const file = join(destination, 'kv-records.ndjson');
+  assert.equal((await stat(destination)).mode & 0o777, 0o700);
+  assert.equal((await stat(file)).mode & 0o777, 0o600);
+  const lines = (await readFile(file, 'utf8')).split('\n').map(line => JSON.parse(line));
+  assert.deepEqual(Object.fromEntries(lines.map(({ key, value }) => [key, value])), RECORDS);
+
+  const tried = runTrial([destination]);
+  assert.equal(tried.status, 0, tried.stderr);
+  // One line of counts and fixed words, and the stores with the plaintext are gone
+  assert.equal(tried.stdout, `${JSON.stringify({ records: 3, redirect: 'works', qr: 'works' })}\n`);
+  assert.equal(tried.stderr, '');
+  assert.deepEqual(await readdir(destination), ['kv-records.ndjson']);
+});
+
+test('the count of the archive decides, and a manifest that is out of date is named', async () => {
+  const directory = await download('stale', RECORDS, { count: 2 });
+  const refused = runDrill(directory);
+  assert.deepEqual(
+    [refused.status, refused.stdout, refused.stderr],
+    [1, '', 'Backup record count does not match\n'],
+  );
+  const { status, stdout, stderr } = runDrill(directory, '--route-count', '3');
+  assert.equal(status, 0, stderr);
+  assert.partialDeepStrictEqual(JSON.parse(stdout), { countSource: 'archive', manifestCount: 2 });
+  assert.match(stderr, /^The manifest counts 2 records and the archive holds 3/);
+  // The right manifest does not help a wrong archive
+  await assert.rejects(
+    drill.runRestoreDrill({ directory: await download('short', RECORDS), routeCount: 4 }, root),
+    { message: 'Backup record count does not match' },
+  );
+});
+
+test('it says what the backup job left out that night', async () => {
+  const kv = {
+    domains: [],
+    totalRoutes: 3,
+    file: `daily/${DAY}/kv-routes.ndjson.gz`,
+    skippedNotJson: 1,
+    skippedOverLineLimit: 2,
+  };
+  const directory = await download('skipped', RECORDS, { manifest: { kv } });
+  const { skipped } = await drill.runRestoreDrill({ directory }, root);
+  assert.deepEqual(skipped, { notJson: 1, overLineLimit: 2 });
+});
+
+test('what is no backup is refused with a fixed text, and leaves nothing unpacked', async () => {
+  const before = await restores();
+  const cases = {
+    'no folder': [join(root, 'not-there'), drill.DRILL_FAILED],
+    'a manifest that is not JSON': [await download('bad-json', RECORDS), drill.DRILL_FAILED],
+    "another day's manifest": [
+      await download('other-day', RECORDS, { manifest: { date: '20261006' } }),
+      drill.DRILL_FAILED,
+    ],
+    'a cut archive': [await download('cut', RECORDS), 'Backup content verification failed'],
+    'a folder in place of the archive': [
+      await download('folder', RECORDS),
+      drill.DRILL_ERRORS.notFile,
+    ],
+    'an archive over the limit': [await download('large', RECORDS), drill.DRILL_ERRORS.size],
+  };
+  await writeFile(join(root, 'bad-json', 'manifest.json'), `{"password":"${PLANTED}"`);
+  await truncate(archive('cut'), 40);
+  await rm(archive('folder'));
+  await mkdir(archive('folder'));
+  await truncate(archive('large'), 17 * 1024 * 1024);
+  for (const [name, [directory, message]] of Object.entries(cases)) {
+    await assert.rejects(drill.runRestoreDrill({ directory }, root), error => {
+      assert.equal(drill.drillFailureMessage(error), message, name);
+      return true;
+    });
+  }
+  const { status, stdout, stderr } = runDrill(join(root, 'bad-json'));
+  assert.deepEqual([status, stdout, stderr], [1, '', `${drill.DRILL_FAILED}\n`]);
+  assert.deepEqual(await restores(), before);
+});
+
+test('the drill reads its arguments strictly', () => {
+  assert.deepEqual(drill.parseDrillArgs(['/d']), { directory: '/d' });
+  assert.deepEqual(drill.parseDrillArgs(['/d', '--route-count', '120']), {
+    directory: '/d',
+    routeCount: 120,
+  });
+  for (const args of [
+    [],
+    ['--route-count', '1'],
+    ['/d', '--route-count'],
+    ['/d', '--route-count', '-1'],
+    ['/d', '--route-count', '1e3'],
+    ['/d', '--count', '1'],
+    ['/d', '--route-count', '1', 'extra'],
+  ]) {
+    assert.throws(() => drill.parseDrillArgs(args), { message: drill.DRILL_ERRORS.usage });
+  }
+});
+
+test('records that one request cannot judge are passed over, never counted as a proof', async () => {
+  const at = (path, record = {}, domain = 'links.example.com') => ({
+    [`${domain}:${path}`]: { ...redirect, path, ...record },
+  });
+  const passedOver = {
+    ...at('/off', { enabled: false }),
+    // Answered or refused by the Worker itself, whatever the record says
+    ...at('/health'),
+    ...at('/api/x'),
+    ...at('/.git/x'),
+    // A target that no redirect may lead to
+    ...at('/a-program', { target: 'ms-word:ofe|u|https://example.com/a.docx' }),
+    // Never looked up under this key, or more than one address
+    ...at('/Invented'),
+    ...at('/a?b'),
+    ...at('/many/*'),
+    ...at('/proxied', { type: 'proxy', target: 'https://example.com' }),
+    'links.example.com:/unreadable': { type: 'redirect' },
+    // A domain that this checkout does not serve, and a record that cannot be read
+    'qr:gone.example.org:invented-code': { ...code, domain: 'gone.example.org' },
+    'qr:links.example.com:unreadable': { id: 'unreadable' },
+  };
+  const count = Object.keys(passedOver).length;
+  const none = runTrial([await unpacked('nothing-to-try', passedOver)]);
+  assert.equal(none.status, 1);
+  assert.deepEqual(JSON.parse(none.stdout), {
+    records: count,
+    redirect: 'none to try',
+    qr: 'none to try',
+  });
+  assert.match(none.stderr, /^Not proven: /);
+
+  // With one good record behind them; a backup without a QR code is no failure
+  const one = { ...passedOver, 'links.example.com:/invented': redirect };
+  const { status, stdout, stderr } = runTrial([await unpacked('one-to-try', one)]);
+  assert.equal(status, 0, stderr);
+  assert.deepEqual(JSON.parse(stdout), {
+    records: count + 1,
+    redirect: 'works',
+    qr: 'none to try',
+  });
+});
+
+test('the trial takes no option, and refuses an environment that names an account', () => {
+  for (const args of [[], ['--remote'], [root, '--remote'], ['--remote', root]]) {
+    assert.throws(() => local.parseCheckArgs(args, {}), /^Error: Usage: /);
+  }
+  for (const name of ['CLOUDFLARE_API_TOKEN', 'CLOUDFLARE_ACCOUNT_ID', 'CF_API_TOKEN']) {
+    const { status, stdout, stderr } = runTrial([join(root, 'not-there')], { [name]: PLANTED });
+    assert.deepEqual(
+      [status, stdout, stderr],
+      [1, '', `This check is local only. Unset ${name} and run it again.\n`],
+    );
+  }
+  assert.equal(local.parseCheckArgs([root], { PATH: 'x' }), root);
+});
+
+test('a file that the drill did not write gives a fixed text', async () => {
+  for (const text of [PLANTED, '{"key":1,"value":2}', `{"key":"${PLANTED}"}`, 'null']) {
+    assert.throws(() => local.parseRecords(text), {
+      message: 'A line of kv-records.ndjson is not a record of the drill',
+    });
+  }
+  assert.throws(() => local.parseRecords(''), /holds no records/);
+  assert.throws(
+    () => local.parseRecords('{"key":"a","value":1}\n{"key":"a","value":2}'),
+    /repeats a key/,
+  );
+  await assert.rejects(local.checkLocalRestore(join(root, 'not-there')), error => {
+    assert.match(local.checkFailureMessage(error), /^The local check could not run\./);
+    return true;
+  });
+});
+
+const fails = text => async () => {
+  throw new Error(text);
+};
+const stop = async () => {};
+
+test('the local stores are removed when the runtime fails to start, to run or to stop', async () => {
+  const folder = await mkdtemp(join(root, 'stores-'));
+  const stores = [];
+  const runtime = dispose => state => {
+    stores.push(state);
+    writeFileSync(join(state, 'plaintext'), 'x');
+    return { dispose };
+  };
+  const start = state => {
+    runtime(stop)(state);
+    throw new Error('start');
+  };
+  assert.equal(await local.withLocalStores(folder, runtime(stop), async () => 'result'), 'result');
+  await assert.rejects(local.withLocalStores(folder, start, stop), /start/);
+  await assert.rejects(local.withLocalStores(folder, runtime(stop), fails('use')), /use/);
+  await assert.rejects(local.withLocalStores(folder, runtime(fails('stop')), stop), /stop/);
+  assert.equal(new Set(stores).size, 4);
+  assert.deepEqual(await readdir(folder), []);
+});

@@ -56,6 +56,8 @@
     "prepare": "husky",
     "types:generate": "wrangler types --include-env=false",
     "types:check": "wrangler types --include-env=false --check",
+    "backup:drill": "tsx scripts/backup-restore-drill.ts",
+    "backup:try": "tsx scripts/backup-local-restore-check.ts",
     "redaction:check": "node scripts/check-credential-redaction.mjs"
   },
   "keywords": [
