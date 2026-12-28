@@ -48,4 +48,4 @@ admin/tailscale/
 # Keep them outside the checkout (docs/backup-restore.md); this is for a slip.
 *.ndjson
 *.ndjson*.gz
-*backup-*/
+/*backup-*/

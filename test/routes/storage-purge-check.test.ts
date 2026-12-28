@@ -100,7 +100,14 @@ describe('the check of the purge key', () => {
     ['a key without the permission', () => refusal(403)],
     ['the same in a 200', () => refusal(200)],
     ['a key it does not know', () => refusal(403, 9109)],
-    ['a key that is cut off', () => refusal(400, 6003)],
+    [
+      'a key, with a general code beside its own',
+      () =>
+        Response.json(
+          { success: false, errors: [{ code: 6003 }, { code: 9109 }] },
+          { status: 400 },
+        ),
+    ],
     ['no key it can read', () => refusal(400, 9106)],
     ['a zone id that is none', () => refusal(404, 7003)],
   ])('names the one zone that refuses %s, and logs it', async (_what, answer) => {
@@ -111,10 +118,20 @@ describe('the check of the purge key', () => {
     ]);
   });
 
+  it('names every domain of a zone that refuses', async () => {
+    setZones({ 'example.com': 'zone-one', 'example.net': 'zone-two', 'example.org': 'zone-two' });
+    answers(() => refusal(403));
+    const zones = ['example.net', 'example.org'];
+    expect((await check()).data).toEqual({ status: 'refused', zones });
+    expect(cloudflare).toHaveBeenCalledTimes(2);
+  });
+
   it.each<[string, () => Response | Promise<Response>]>([
     ['a rate limit', () => refusal(429, 971)],
     ['a rate limit in a 200', () => refusal(200, 971)],
     ['a code that nobody here knows', () => refusal(400, 1234)],
+    // "Invalid request headers": of which one it does not say
+    ['invalid headers alone', () => refusal(400, 6003)],
     ['a timeout', () => refusal(408)],
     ['an outage', () => refusal(503)],
     ['no answer', () => Promise.reject(new TypeError('network'))],

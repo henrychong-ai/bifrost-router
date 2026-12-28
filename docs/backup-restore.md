@@ -17,7 +17,6 @@ line, and `manifest.json`, which describes it.
 
 - **It can leave a record out:** one that is not JSON, or is longer than 1 MiB as a line.
   The manifest counts them, and the backup health says so.
-
 - **Not in it:** the files of your storage buckets, and the database (visits, audit
   log, feedback). Cloudflare can take the database back to any minute of the last 30
   days, or 7 on the free plan (D1 Time Travel).

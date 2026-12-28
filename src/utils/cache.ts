@@ -265,9 +265,9 @@ const REFUSAL_CODES: ReadonlySet<number> = new Set([
   10_000,
   // No credentials that can be read (Wrangler's own AUTHENTICATION_ERROR_CODES)
   9106,
-  // "Invalid access token", and "Invalid request headers" for one that is cut off (the
-  // hints of certbot's Cloudflare plugin, certbot_dns_cloudflare)
-  9109, 6003,
+  // "Invalid access token" (the hint of certbot's Cloudflare plugin, certbot_dns_cloudflare).
+  // Not 6003, "Invalid request headers": it does not say which header
+  9109,
   // "No route for the URI": the zone id is none (Cloudflare's API reference, the errors of
   // /zones/{zone_id}/purge_cache)
   7003,
@@ -323,22 +323,24 @@ export async function checkPurgeKey(
   env: Pick<Bindings, 'CLOUDFLARE_API_TOKEN' | 'ENVIRONMENT'>,
 ): Promise<PurgeKeyCheck> {
   // Without a zone id no purge is ever sent, whatever the key; an empty one is none
-  const zones = new Map(
-    Object.entries(CLOUDFLARE_ZONE_IDS)
-      .filter(([, id]) => id)
-      .map(([domain, id]) => [id, domain]),
-  );
+  const configured = Object.entries(CLOUDFLARE_ZONE_IDS).filter(([, id]) => id);
+  const zones = new Map(configured.map(([domain, id]) => [id, domain]));
   const token = env.CLOUDFLARE_API_TOKEN;
   if (zones.size === 0) return { status: 'off' };
   if (!token) return { status: env.ENVIRONMENT === 'development' ? 'off' : 'missing' };
-  const answers = await Promise.all(
-    [...zones].map(async ([zoneId, domain]) => ({
-      domain,
-      answer: await checkPurgeKeyForZone(token, domain, zoneId),
-    })),
+  const answers = new Map(
+    await Promise.all(
+      [...zones].map(
+        async ([zoneId, domain]) =>
+          [zoneId, await checkPurgeKeyForZone(token, domain, zoneId)] as const,
+      ),
+    ),
   );
   for (const status of ['refused', 'unknown'] as const) {
-    const named = answers.filter(({ answer }) => answer === status).map(({ domain }) => domain);
+    // Every domain of the zone, though it is asked once
+    const named = configured
+      .filter(([, id]) => answers.get(id) === status)
+      .map(([domain]) => domain);
     if (named.length === 0) continue;
     if (status === 'refused') {
       console.error(

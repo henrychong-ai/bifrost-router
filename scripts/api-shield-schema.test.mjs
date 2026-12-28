@@ -29,7 +29,7 @@ test('only texts are missing: every path, parameter, field and rule is there', (
   const compare = (from, to, path) => {
     if (typeof from !== 'object' || from === null) {
       // The one text that OpenAPI asks for is there, and empty
-      if (/\/responses\/\w+\/description$/.test(path)) assert.equal(to, '', path);
+      if (/\/responses\/[^/]+\/description$/.test(path)) assert.equal(to, '', path);
       else assert.equal(to, from, path);
       return;
     }
@@ -102,4 +102,22 @@ components:
       },
     },
   });
+});
+
+test('a document that cannot be read is named by its place, never by its text', () => {
+  for (const [text, place] of [
+    ['openapi: 3.0.3\ninfo: "planted-text\n', / line \d+, column \d+$/],
+    ['openapi: 3.0.3\n  planted-text: [\n', / line \d+, column \d+$/],
+    // The parser gives no place for this one
+    ['info: *planted-text\n', /cannot be read as YAML$/],
+  ]) {
+    assert.throws(
+      () => schemaToUpload(text),
+      error => {
+        assert.match(error.message, place);
+        assert.doesNotMatch(`${error.stack}${error.cause ?? ''}`, /planted/);
+        return true;
+      },
+    );
+  }
 });

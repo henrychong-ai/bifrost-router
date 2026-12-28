@@ -21,10 +21,9 @@ const local = await tsImport('./backup-local-restore-check.ts', import.meta.url)
 const root = await mkdtemp(join(tmpdir(), 'backup-restore-test-'));
 after(() => rm(root, { recursive: true, force: true }));
 
-/** A domain of this copy, whatever a fork calls its own; and one that it does not serve. */
+/** A domain of this copy, whatever a fork calls its own; and one that nobody can have (RFC 2606). */
 const [DOMAIN] = SUPPORTED_DOMAINS;
-const UNSERVED = `gone.${DOMAIN}`;
-assert.ok(!SUPPORTED_DOMAINS.includes(UNSERVED));
+const UNSERVED = 'unserved.invalid';
 
 const DAY = '20261005';
 const PLANTED = 'planted-secret';
@@ -242,7 +241,7 @@ test('records that one request cannot judge are passed over, never counted as a 
     ...at('/a-program', { target: 'ms-word:ofe|u|https://example.com/a.docx' }),
     // Never looked up under this key, or more than one address
     ...at('/Invented'),
-    ...at('/a?b'),
+    ...at('/half-\ud800'),
     ...at('/capitals', {}, DOMAIN.toUpperCase()),
     ...at('/many/*'),
     ...at('/proxied', { type: 'proxy', target: 'https://example.com' }),
@@ -262,7 +261,8 @@ test('records that one request cannot judge are passed over, never counted as a 
   assert.match(none.stderr, /^Not proven: /);
 
   // With one good record behind them; a backup without a QR code is no failure
-  const one = { ...passedOver, [`${DOMAIN}:/invented`]: redirect };
+  // Its path ends with a space, which its address needs in an encoded form
+  const one = { ...passedOver, ...at('/invented ') };
   const { status, stdout, stderr } = runTrial([await unpacked('one-to-try', one)]);
   assert.equal(status, 0, stderr);
   assert.deepEqual(JSON.parse(stdout), {
@@ -294,6 +294,34 @@ test('the trial takes no option, and refuses an environment that names an accoun
     );
   }
   assert.equal(local.parseCheckArgs([root], { PATH: 'x' }), root);
+});
+
+test('a link is asked for at its address as a browser sends it', () => {
+  for (const [path, sent] of [
+    ['/promo ', '/promo%20'],
+    ['/caf\u00e9/a', '/caf%C3%A9/a'],
+    ['/a?b', '/a%3Fb'],
+    ['/a%2fb', '/a%252fb'],
+  ]) {
+    const records = new Map([[`${DOMAIN}:${path}`, { ...redirect, path }]]);
+    assert.equal(local.findRedirect(records)?.url, `https://${DOMAIN}${sent}`, path);
+  }
+});
+
+test('the local Worker runs with the settings of wrangler.toml, however they are quoted', () => {
+  const flags = 'compatibility_flags = [\n  "nodejs_compat", # why\n  \'other_flag\',\n]\n';
+  for (const quote of ['"', "'"]) {
+    const date = `compatibility_date = ${quote}2026-07-22${quote} # why\n`;
+    assert.deepEqual(local.runtimeSettings(date), {
+      compatibilityDate: '2026-07-22',
+      compatibilityFlags: [],
+    });
+    assert.deepEqual(local.runtimeSettings(`${date}# compatibility_flags = ["no"]\n${flags}`), {
+      compatibilityDate: '2026-07-22',
+      compatibilityFlags: ['nodejs_compat', 'other_flag'],
+    });
+  }
+  assert.throws(() => local.runtimeSettings('name = "x"'), /has no compatibility_date/);
 });
 
 test('a byte order mark before the first record is dropped, as the check of the archive does', async () => {

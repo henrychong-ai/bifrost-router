@@ -60,6 +60,8 @@ shared/dist
 **/.dev.vars.*
 admin/auth.env
 **/auth.env
+# Backups, which hold Wi-Fi passwords and every link's target
+**/*.ndjson*
 # Tailscale node state (machine key) the compose file mounts at admin/tailscale
 admin/tailscale/
 

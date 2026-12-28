@@ -48,10 +48,23 @@ function withoutNotes(node, isNamed) {
   return kept;
 }
 
+/** `source` parsed. What the parser says about a fault quotes the line, so only its place is passed on. */
+function read(source) {
+  let place;
+  try {
+    return parse(source);
+  } catch (error) {
+    place = error?.linePos?.[0];
+  }
+  throw new Error(
+    `The schema cannot be read as YAML${place ? `: line ${place.line}, column ${place.col}` : ''}`,
+  );
+}
+
 /**
  * The OpenAPI document `source` (YAML or JSON) as it is uploaded: compact JSON without the
  * texts for readers, which are most of it. What a request is checked against is the same.
  */
 export function schemaToUpload(source) {
-  return JSON.stringify(withoutNotes(parse(source), false));
+  return JSON.stringify(withoutNotes(read(source), false));
 }

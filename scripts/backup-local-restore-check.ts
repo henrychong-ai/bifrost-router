@@ -110,15 +110,12 @@ export function findRedirect(records: Records): Redirect | undefined {
     if (!isRouteKey(key) || !isStoredRoute(route)) continue;
     if (route.type !== 'redirect' || route.enabled === false) continue;
     const [domain, path] = parseRouteKey(key);
-    const url = `https://${domain}${path}`;
-    if (path.includes('*') || !URL.canParse(url)) continue;
-    const { hostname, pathname, search } = new URL(url);
-    if (
-      hostname !== domain ||
-      search ||
-      normalizePath(pathname) !== path ||
-      isSensitivePath(pathname)
-    )
+    // An unpaired surrogate has no address
+    if (path.includes('*') || !path.isWellFormed()) continue;
+    const url = `https://${domain}${path.split('/').map(encodeURIComponent).join('/')}`;
+    if (!URL.canParse(url)) continue;
+    const { hostname, pathname } = new URL(url);
+    if (hostname !== domain || normalizePath(pathname) !== path || isSensitivePath(pathname))
       continue;
     if (/^\/(?:health|api|api\/.*|\.well-known\/security\.txt)$/.test(path)) continue;
     const destination = redirectDestination(route, new URL(url));
@@ -183,12 +180,17 @@ export async function withLocalStores<M extends { dispose(): Promise<void> }, R>
   }
 }
 
-/** The compatibility date that the Worker is deployed with. */
-async function compatibilityDate(): Promise<string> {
-  const config = await readFile(join(ROOT, 'wrangler.toml'), 'utf8');
-  const date = /^compatibility_date\s*=\s*"(\d{4}-\d{2}-\d{2})"/m.exec(config)?.[1];
+/** What the Worker is deployed with, from the text of wrangler.toml. */
+export function runtimeSettings(toml: string) {
+  const date = /^compatibility_date\s*=\s*["'](\d{4}-\d{2}-\d{2})["']/m.exec(toml)?.[1];
   if (!date) throw new LocalRestoreError('wrangler.toml has no compatibility_date');
-  return date;
+  const flags = /^compatibility_flags\s*=\s*\[([^\]]*)\]/m.exec(toml)?.[1] ?? '';
+  return {
+    compatibilityDate: date,
+    compatibilityFlags: [...flags.replace(/#.*$/gm, '').matchAll(/["']([^"']+)["']/g)].map(
+      ([, flag]) => flag,
+    ),
+  };
 }
 
 async function outcome<T>(
@@ -206,14 +208,14 @@ export async function checkLocalRestore(directory: string): Promise<LocalRestore
   const wranglerRequire = createRequire(require.resolve('wrangler/package.json'));
   const { Miniflare, NoOpLog, convertV4MiniflareOptions } = wranglerRequire('miniflare');
   const script = await bundleWorker(wranglerRequire);
-  const date = await compatibilityDate();
+  const settings = runtimeSettings(await readFile(join(ROOT, 'wrangler.toml'), 'utf8'));
   const adminKey = randomBytes(32).toString('hex');
   const start = (state: string) =>
     new Miniflare(
       convertV4MiniflareOptions({
         modules: true,
         script,
-        compatibilityDate: date,
+        ...settings,
         log: new NoOpLog(),
         // The Worker's own log lines are not this check's output
         handleStructuredLogs: () => {},
