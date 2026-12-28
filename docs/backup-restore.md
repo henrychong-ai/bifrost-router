@@ -38,30 +38,39 @@ good, usually within a day. Download first what you want to keep. Choose more da
 you to notice a mistake: a link that somebody deleted by accident is only in the backups
 from before. Less than a week is too little.
 
-**The backup health stays right.** It looks at the newest backup and goes back only to
-the next sound one, so a day that the rule removed is not reported as missing. If no
-backup runs for longer than the rule keeps them, none is left, and the health is
-critical. It does not name those days any more once a new backup has run.
+**The backup health stays right.** It checks the newest backup. Then it goes back, over
+at most seven, to the first earlier one that has its manifest, and names the days
+missing on the way. A day that the rule removed lies further back and is not reported.
+If no backup runs for longer than the rule keeps them, none is left: the health is
+critical, as it was from 26 hours after the last one on. Once a new backup has run, it
+is the only one, and the days without one are no longer named.
 
 ## 1. Download both files of one day
 
+⚠️ **Not into your checkout.** The files hold Wi-Fi passwords and the targets of all
+links, and a folder in the checkout is soon committed. Take a folder outside it that
+only you can read, and delete it when you are done.
+
 On the Storage page choose the bucket `bifrost-backups` and open the folder of the day.
-Or with Wrangler:
+Or with Wrangler, from the checkout:
 
 ```bash
-mkdir backup-20261005 && cd backup-20261005
-wrangler r2 object get bifrost-backups/daily/20261005/kv-routes.ndjson.gz --file kv-routes.ndjson.gz --remote
-wrangler r2 object get bifrost-backups/daily/20261005/manifest.json --file manifest.json --remote
+BACKUP=~/bifrost-backup-20261005
+mkdir -m 700 "$BACKUP"
+pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/kv-routes.ndjson.gz --remote --file "$BACKUP/kv-routes.ndjson.gz"
+pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/manifest.json --remote --file "$BACKUP/manifest.json"
 ```
 
 Keep the names of the files. A read with Wrangler leaves no row in the audit log.
+`.gitignore` names the archive, the unpacked records and folders like `backup-…/`, for
+the day somebody forgets.
 
 ## 2. Check it
 
 In your checkout, after `pnpm install` and `pnpm -C shared build`:
 
 ```bash
-pnpm run backup:drill /path/to/backup-20261005
+pnpm run backup:drill "$BACKUP"
 ```
 
 It runs the same scan as the health check (one whole gzip file, its checksum, no
@@ -69,14 +78,21 @@ repeated key, the exact number of records) and unpacks the records into a new pr
 folder. It prints one line, for example:
 
 ```json
-{"date":"20261005","records":120,"countSource":"manifest","manifestCount":120,"skipped":{"notJson":0,"overLineLimit":0},"destination":"/tmp/bifrost-restore-AbC123"}
+{"date":"20261005","records":120,"countSource":"manifest","manifest":{"records":120,"skipped":{"notJson":0,"overLineLimit":0},"isStale":false},"destination":"/tmp/bifrost-restore-AbC123"}
 ```
 
-- `skipped` counts the records that the backup had to leave out that night.
+- `records` is counted in the archive. **What is under `manifest` is what that file says:**
+  its own count, and in `skipped` the records that the backup had to leave out that night.
+- `isStale` is true when the two counts differ. The manifest is then of another run, and
+  the rest of it is unverified. **An equal count does not prove that both files are of one
+  run:** the archive keeps the id of its run beside it in Cloudflare only (`runId` in its
+  custom metadata), and the manifest has it as `kv.runId`. Compare the two if it matters.
 - **`Backup record count does not match`** can mean that only the manifest is out of
   date. The archive has its own count: open the file in Cloudflare's dashboard, look for
   `routeCount` in its custom metadata, and give it: `--route-count 120`.
-- Any other failure means that this backup cannot be used. Take another day.
+- **Any other failure: check the download first.** Are both files there, under their own
+  names, of the same day, and as large as in the bucket? Download them again. If it fails
+  again, this backup cannot be used: take another day.
 
 ⚠️ The unpacked records are plain text. The command prints the line that deletes them.
 After a run that you interrupted, look for `bifrost-restore-*` in your temporary folder.

@@ -13,6 +13,10 @@
  * it as custom metadata). Without it the manifest's count is taken, which is wrong only
  * when that night's manifest was not written after its archive.
  *
+ * What the output has under `manifest` is what that file says. When its count is not the
+ * archive's, it is of another run, and the rest of it is unverified. An equal count does
+ * not prove that both files are of one run: the archive keeps its run's id in R2 only.
+ *
  * A success leaves the records as PLAINTEXT (route targets, Wi-Fi passwords, contact
  * cards) in a private folder under the system's temporary directory, and says so.
  *
@@ -62,9 +66,14 @@ export interface DrillResult {
   records: number;
   /** Whether the count came from the archive (`--route-count`) or the manifest. */
   countSource: 'archive' | 'manifest';
-  manifestCount: number;
-  /** What the backup job left out that night, by the manifest. */
-  skipped: { notJson: number; overLineLimit: number };
+  /** What the manifest says. Of this only the count is compared with the archive. */
+  manifest: {
+    records: number;
+    /** What the backup job left out that night. */
+    skipped: { notJson: number; overLineLimit: number };
+    /** It counts other records than the archive holds: then it is of another run. */
+    isStale: boolean;
+  };
   destination: string;
 }
 
@@ -129,8 +138,11 @@ export async function runRestoreDrill(
     date,
     records,
     countSource,
-    manifestCount: kv.totalRoutes,
-    skipped: { notJson: kv.skippedNotJson ?? 0, overLineLimit: kv.skippedOverLineLimit ?? 0 },
+    manifest: {
+      records: kv.totalRoutes,
+      skipped: { notJson: kv.skippedNotJson ?? 0, overLineLimit: kv.skippedOverLineLimit ?? 0 },
+      isStale: kv.totalRoutes !== records,
+    },
     destination,
   };
 }
@@ -146,11 +158,11 @@ async function main(): Promise<void> {
   const result = await runRestoreDrill(parseDrillArgs(process.argv.slice(2)));
   console.log(JSON.stringify(result));
   // On stderr, so that stdout is the one JSON line
-  if (result.records !== result.manifestCount) {
-    console.error(
-      `The manifest counts ${result.manifestCount} records and the archive holds ${result.records}: the manifest is out of date, the archive is what counts.`,
-    );
-  }
+  console.error(
+    result.manifest.isStale
+      ? `The manifest counts ${result.manifest.records} records and the archive holds ${result.records}: the manifest is of another run. The archive is what counts, and what it says was left out (\`skipped\`) is unverified.`
+      : 'What was left out (`skipped`) is what the manifest says. An equal count does not prove that both files are of one run.',
+  );
   console.error(
     `The records are now PLAINTEXT, with route targets and Wi-Fi passwords. Delete them when you are done: rm -r '${result.destination}'`,
   );

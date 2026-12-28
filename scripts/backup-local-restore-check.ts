@@ -30,6 +30,7 @@ import { normalizePath } from '../src/kv/lookup';
 import { isRouteKey, parseQRKey, parseRouteKey, QR_KV_NAMESPACE } from '../src/kv/schema';
 import { isStoredRoute } from '../src/kv/stored-route';
 import { isSensitivePath } from '../src/middleware/sensitive-paths';
+import { RESERVED_QR_IDS } from '../src/routes/qr';
 import { isValidDomain } from '../src/types';
 import { isRecord } from '../src/utils/boundary';
 import { RECORDS_FILE } from './backup-restore-drill';
@@ -115,14 +116,17 @@ export function findRedirect(records: Records): Redirect | undefined {
   return undefined;
 }
 
-/** A QR code that can be read, of a domain that this checkout still serves. */
+/**
+ * A QR code that can be read, of a domain that this checkout still serves, and whose
+ * address is its own: `/api/qr/from-route` answers something else.
+ */
 export function findQR(records: Records): { url: string; record: unknown } | undefined {
   for (const [key, value] of records) {
     if (!key.startsWith(QR_KV_NAMESPACE)) continue;
     const parsed = StoredQRCodeSchema.safeParse(value);
     if (!parsed.success) continue;
     const [domain, id] = parseQRKey(key);
-    if (!isValidDomain(domain)) continue;
+    if (!isValidDomain(domain) || RESERVED_QR_IDS.has(id)) continue;
     const url = `https://${ADMIN_HOST}/api/qr/${encodeURIComponent(id)}?domain=${domain}`;
     return { url, record: JSON.parse(JSON.stringify(parsed.data)) as unknown };
   }

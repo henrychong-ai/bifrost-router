@@ -99,9 +99,10 @@ test('a backup is checked, unpacked into a private folder, and then serves', asy
     date: DAY,
     records: 3,
     countSource: 'manifest',
-    manifestCount: 3,
-    skipped: { notJson: 0, overLineLimit: 0 },
+    manifest: { records: 3, skipped: { notJson: 0, overLineLimit: 0 }, isStale: false },
   });
+  // Equal counts are all that it can compare
+  assert.match(checked.stderr, /does not prove that both files are of one run/);
   // It says that the plaintext stays, and where
   assert.match(checked.stderr, /PLAINTEXT/);
   assert.ok(checked.stderr.includes(`rm -r '${destination}'`));
@@ -129,8 +130,14 @@ test('the count of the archive decides, and a manifest that is out of date is na
   );
   const { status, stdout, stderr } = runDrill(directory, '--route-count', '3');
   assert.equal(status, 0, stderr);
-  assert.partialDeepStrictEqual(JSON.parse(stdout), { countSource: 'archive', manifestCount: 2 });
+  assert.partialDeepStrictEqual(JSON.parse(stdout), {
+    records: 3,
+    countSource: 'archive',
+    manifest: { records: 2, isStale: true },
+  });
   assert.match(stderr, /^The manifest counts 2 records and the archive holds 3/);
+  assert.match(stderr, /what it says was left out \(`skipped`\) is unverified/);
+  assert.doesNotMatch(stderr, /does not prove/);
   // The right manifest does not help a wrong archive
   await assert.rejects(
     drill.runRestoreDrill({ directory: await download('short', RECORDS), routeCount: 4 }, root),
@@ -147,8 +154,8 @@ test('it says what the backup job left out that night', async () => {
     skippedOverLineLimit: 2,
   };
   const directory = await download('skipped', RECORDS, { manifest: { kv } });
-  const { skipped } = await drill.runRestoreDrill({ directory }, root);
-  assert.deepEqual(skipped, { notJson: 1, overLineLimit: 2 });
+  const { manifest } = await drill.runRestoreDrill({ directory }, root);
+  assert.deepEqual(manifest.skipped, { notJson: 1, overLineLimit: 2 });
 });
 
 test('what is no backup is refused with a fixed text, and leaves nothing unpacked', async () => {
@@ -243,6 +250,16 @@ test('records that one request cannot judge are passed over, never counted as a 
     redirect: 'works',
     qr: 'none to try',
   });
+});
+
+test('a QR code with a name of the API is no sample: its address answers something else', async () => {
+  const reserved = { 'qr:links.example.com:from-route': { ...code, id: 'from-route' } };
+  assert.equal(local.findQR(new Map(Object.entries(reserved))), undefined);
+  const { status, stdout, stderr } = runTrial([
+    await unpacked('reserved', { ...reserved, ...RECORDS }),
+  ]);
+  assert.equal(status, 0, stdout + stderr);
+  assert.deepEqual(JSON.parse(stdout), { records: 4, redirect: 'works', qr: 'works' });
 });
 
 test('the trial takes no option, and refuses an environment that names an account', () => {
