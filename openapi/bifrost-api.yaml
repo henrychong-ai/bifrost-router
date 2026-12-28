@@ -490,7 +490,9 @@ paths:
         together, a listing of the backups that fails, and a latest manifest
         that cannot be read, because nothing can be checked then. A warning:
         an archive, or a file of an earlier backup, that R2 fails to hand
-        over. 503 when the BACKUP_BUCKET binding is missing.
+        over. One call reads the content of the latest backup and of at most
+        two earlier ones, and does not say which were not read yet. 503 when
+        the BACKUP_BUCKET binding is missing.
       responses:
         '200':
           description: Health status (check `status` field for healthy/warning/critical)

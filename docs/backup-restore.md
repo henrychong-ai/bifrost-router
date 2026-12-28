@@ -51,12 +51,18 @@ backups.
 
 **The backup health stays right.** It looks at the newest backup and at the seven stored
 before it, however old they are. A day that the rule removed is not among them, if the rule
-keeps ten days or more. If no backup runs for longer than the rule keeps them, none is left: the health is critical, as it was from 26
-hours after the last one on. Once a new backup has run, it is the only one, and the days
-without one are no longer named. ⚠️ Nothing here checks that the rule is there, or that it
+keeps ten days or more and a backup was stored every day. After an interruption an old day can
+be among them while the rule removes it, and is then named for a day when one of its two
+files is gone first. If no backup runs for longer than the rule keeps them, none is left: the
+health is critical, as it was from 26 hours after the last one on. Once a new backup has run,
+it is the only one, and the days without one are no longer named. ⚠️ Nothing here checks that the rule is there, or that it
 works, **and nothing notices when older backups were deleted,** by hand or by a rule with too
 few days: with only the newest one left the health has no complaint. Look at the oldest
 folder in the bucket now and then.
+
+**One look reads the content of the newest backup and of at most two earlier ones** that it
+does not know yet. Until the others are read, after an upgrade for one, the answer does not say
+so: a damaged one among them shows only after a few looks.
 
 ### Optional: a lock, so that nobody changes a backup
 
@@ -93,11 +99,14 @@ On the Storage page choose the bucket `bifrost-backups` and open the folder of t
 Or with Wrangler, from the checkout:
 
 ```bash
-BACKUP=~/bifrost-backup-20261005
-mkdir -m 700 "$BACKUP"
-pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/kv-routes.ndjson.gz --remote --file "$BACKUP/kv-routes.ndjson.gz"
-pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/manifest.json --remote --file "$BACKUP/manifest.json"
+BACKUP=$(mktemp -d ~/bifrost-backup-20261005-XXXXXX) &&
+  pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/kv-routes.ndjson.gz --remote --file "$BACKUP/kv-routes.ndjson.gz" &&
+  pnpm exec wrangler r2 object get bifrost-backups/daily/20261005/manifest.json --remote --file "$BACKUP/manifest.json" &&
+  echo "Both files are in $BACKUP"
 ```
+
+Each download goes into a new, empty folder, and the commands stop at the first error, so one
+that fails cannot empty a copy you have. Without the last line the download is not complete.
 
 Keep the names of the files. A read with Wrangler leaves no row in the audit log.
 `.gitignore` names the archive, the unpacked records and folders like `backup-…/`, for
@@ -120,7 +129,7 @@ folder. It prints one line, for example:
 ```
 
 - `records` is counted in the archive. `skipped` is what the manifest says: the records that
-  the backup had to leave out that night.
+  the backup had to leave out that night, or `null` for a kind that it does not name.
 - `sha256Matches` is `true` when the manifest names the checksum of this archive: then the
   archive has exactly the bytes that the manifest describes. It is `null` when the manifest
   names none, as those from before v1.62.0. **Neither that nor an equal count proves that
@@ -179,8 +188,8 @@ delete an archive because its manifest is missing or wrong:** it can be used wit
 | `The archive already stored for this night does not verify: nothing was replaced` | The line before it in the log says why: it is damaged. Without such a line it names no count, or another night, or less than a run writes: check it with the drill and `--route-count`. Else use the day before |
 | `The archive of this night was stored before it was due: nothing was replaced` | Somebody else, or a run by hand on an older Bifrost, stored it. Rely on the day before |
 | `The backup of this night is not due yet: nothing was stored` | Start the run after the time the backup is due (20:00 UTC, or your own hour), or at most 5 minutes before |
-| `Daily backup for … is incomplete` | That run was cut short. If its archive is there, the drill can check it with `--route-count` |
-| `Daily backup for … is unusable` | One of the first three cases, for an earlier day |
+| `Daily backup for … is incomplete` | That run was cut short. If its archive is there, the drill can check it with `--route-count`. Or it is an old day of which your lifecycle rule has removed one file: then nothing is wrong |
+| `Daily backup for … is unusable` | One of the first three cases, for an earlier day. Or an old day of which your lifecycle rule has removed the archive first. Or a backup from before v1.37.2 with a record of more than 1 MiB |
 | `The latest backup holds … records, and that of … …` | It holds less than half of an earlier one. Look whether links were lost, before the older backups are removed |
 | `There is an unexpected folder for …, a day to come` | A file in it with the name of a backup file would block the backup of that night. Remove that file only when its day is later than tomorrow (UTC), or it was not stored at the time your backup runs: else it can be the backup itself. Under a bucket lock: lift the lock, delete only that file, and set the lock again. Then change the key it was written with |
 
@@ -190,7 +199,9 @@ each time.
 **After you moved the hour of the backup** to an earlier one, look once whether the first night
 at the new hour was stored. No backup is due on the day of the move if the new hour had passed,
 so a first night that never ran can go unreported. And when an older Bifrost ran in between,
-one day can be named as missing although no backup was due.
+or you moved the hour in the week before you upgraded to v1.62.0, one day can be named as
+missing although no backup was due. Let one night be stored under the new hour before you move
+it again: else the health can call the last backup too old.
 
 **What this cannot notice.** Since v1.62.0 a run writes the number of records it left out for
 a large number (`skippedLargeNumber`) into both files. If one of the two names it, both must
