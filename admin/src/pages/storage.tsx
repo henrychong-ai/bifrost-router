@@ -1396,6 +1396,24 @@ export function StoragePage() {
   const data = isPending ? undefined : listing.data;
   const deleteObject = useDeleteObject();
   const meta = data?.meta;
+  // How many entries this folder had when it was last read: a page that cannot be read
+  // keeps the paging, which is the way back from it. Rows that stay while another folder
+  // loads say nothing about that one.
+  const scope = JSON.stringify([selectedBucket, prefix]);
+  const [lastRead, setLastRead] = useState({ scope, total: 0 });
+  if (
+    meta &&
+    !listing.isPlaceholderData &&
+    (lastRead.scope !== scope || lastRead.total !== meta.total)
+  ) {
+    setLastRead({ scope, total: meta.total });
+  }
+  const knownTotal = lastRead.scope === scope ? lastRead.total : 0;
+  const paging =
+    meta ??
+    (!data && knownTotal > 0
+      ? { total: knownTotal, hasMore: offset + limit < knownTotal }
+      : undefined);
   // The folder holds more direct entries than one listing materialises, so
   // `meta.total` is a floor and paging stops at it. `capped` is the older
   // signal, kept so a server without `meta.totalIsExact` still shows the notice.
@@ -1907,12 +1925,12 @@ export function StoragePage() {
             </Table>
           )}
 
-          {meta && (
+          {paging && (
             <PaginationControls
               offset={offset}
               limit={limit}
-              total={meta.total}
-              hasMore={meta.hasMore}
+              total={paging.total}
+              hasMore={paging.hasMore}
               onOffsetChange={setOffset}
               onLimitChange={handleLimitChange}
             />

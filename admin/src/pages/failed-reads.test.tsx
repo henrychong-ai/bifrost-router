@@ -735,6 +735,44 @@ describe('a list that cannot be refreshed', () => {
     },
   );
 
+  it('Storage keeps the way back from a page that cannot be read', async () => {
+    const { path, answer, at } = lists.Storage;
+    const page = (key: string, delimitedPrefixes: string[] = []): Answer => ({
+      body: {
+        success: true,
+        data: {
+          ...answer.body.data,
+          objects: [{ ...answer.body.data.objects[0], key }],
+          delimitedPrefixes,
+          meta: { total: 120, count: 50, offset: 0, limit: 50, hasMore: true },
+        },
+      },
+    });
+    const first = page('first.pdf', ['docs/']);
+    answers[path] = first;
+    await show(<StoragePage />, at);
+    await shows('first.pdf');
+
+    answers[path] = failed;
+    await act(async () => button('Next').click());
+    await shows('The files could not be read.');
+    expect(text()).not.toContain('first.pdf');
+    expect(text()).toContain('Page 2 of 3');
+    // The page after it may be readable
+    expect(button('Next').disabled).toBe(false);
+    answers[path] = first;
+    await act(async () => button('Previous').click());
+    await shows('first.pdf');
+    expect(text()).not.toContain('could not be read');
+
+    // The size of this folder says nothing about another one
+    answers[path] = failed;
+    const folder = [...document.querySelectorAll('td')].find(cell => cell.textContent === 'docs/');
+    await act(async () => folder?.click());
+    await shows('The files could not be read.');
+    expect(text()).not.toContain('Page 1 of 3');
+  });
+
   it('Storage does not say that there are no buckets when their list failed', async () => {
     answers['/api/storage/buckets'] = failed;
     await show(<StoragePage />, '/storage');
