@@ -48,7 +48,7 @@ None open.
 
 ## P3 — tidy-ups
 
-- **One test measures time and can fail on a busy machine.** `control: the growth check flags a quadratic regex` (`shared/src/trim-chars.test.ts`) wants a growth above 32 and measured about 29 under load. Count steps in place of time, or give the control larger inputs.
+- **Three tests compare one call with a fixed second,** so a busy machine can fail them (`test/utils/og-parser.test.ts`, `test/backup/integrity.test.ts`). Compare a long input with a shorter one instead, as `growthRatio` does (`shared/src/linear.test-support.ts`).
 - **Most tests name the domains of this template.** 110 test files write `links.example.com`, and many of them fail in a fork that has put its own domains into `SUPPORTED_DOMAINS`. Take them from that list, as `scripts/backup-restore.test.mjs` does.
 - **Hono 5.** A major upgrade, as its own change.
 - **Turn on `noUncheckedIndexedAccess` for the Worker.** `pnpm exec tsc --noEmit -p . --noUncheckedIndexedAccess` reports 12 errors in 6 files under `src/`. One is in `src/utils/credential-redaction.ts`: change it together with its tests and its pin (`credential-redaction.json`, `pnpm run redaction:check`).
