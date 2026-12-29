@@ -82,6 +82,9 @@ export const HEALTH_R2_ERRORS = {
 export const HEALTH_UNVERIFIABLE =
   'Backup cannot be verified: the manifest could not be read and the archive was not verified';
 
+/** The check after a run does not find what the run stored (v1.62.1). */
+export const NIGHT_IS_GONE = 'The backup that was just stored is not there';
+
 /** Two files that no run since v1.62.0 leaves side by side (`nightFaults`). */
 const FILES_DO_NOT_MATCH =
   'The two files of the backup do not belong together, or are of another night: check it with the restore drill before relying on it';
@@ -212,8 +215,8 @@ export const EARLIER_CHECK_LIMIT_REACHED = `The ${MAX_EARLIER_BACKUP_CHECKS} bac
 interface EarlierNight {
   date: string;
   /**
-   * `unread`: its metadata is right, and its content was not read back yet. `unknown`: R2 did
-   * not answer for one of the files (logged).
+   * `unread`: its metadata is right, and its content was not read back yet, or nobody looked
+   * at it. `unknown`: R2 did not answer for one of the files (logged).
    */
   state: 'sound' | 'unread' | 'unknown' | 'incomplete' | 'unusable';
   /** How many records were found in its archive; 0 while it is not known to be sound. */
@@ -227,6 +230,15 @@ interface EarlierNight {
 /** Whether R2's answer names no checksum, though the manifest does: it left something out. */
 const lacksChecksum = (manifest: BackupManifest, archive: R2Object): boolean =>
   manifest.kv.sha256 !== undefined && archive.checksums?.toJSON().sha256 === undefined;
+
+/** A night of which nothing but its folder is known (`onlyNight`). */
+const unreadNight = (date: string): EarlierNight => ({
+  date,
+  state: 'unread',
+  records: 0,
+  archive: undefined,
+  manifest: null,
+});
 
 async function lookAtNight(bucket: R2Bucket, date: string): Promise<EarlierNight> {
   const [{ read, file }, archive] = await Promise.all([
@@ -574,6 +586,14 @@ export interface BackupHealthOptions {
    * every call reads those it looks at.
    */
   verified?: VerifiedArchiveStore;
+  /**
+   * Judge this night (YYYYMMDD) and the gaps before it, and nothing else (v1.62.1): for the
+   * check after the run that stored it. Beyond the list of the folders it asks R2 for that
+   * night's two files only, and later folders are left out of account. A Worker can wait for
+   * six answers at a time, and the reads of other nights would hold back the alert when they
+   * hang. Those are for the full check, `GET /api/backups/health`.
+   */
+  onlyNight?: string;
 }
 
 /**
@@ -686,6 +706,7 @@ export async function checkBackupHealth(
   options: BackupHealthOptions = {},
 ): Promise<BackupHealthResponse> {
   const cfg = { ...DEFAULT_HEALTH_CONFIG, ...config };
+  const { onlyNight } = options;
   const bucket = withTimeLimits(backupBucket);
   const now = new Date();
   const issues: HealthIssue[] = [];
@@ -697,7 +718,7 @@ export async function checkBackupHealth(
   try {
     const listed = await listBackupDays(bucket, now.getTime());
     days = listed.days;
-    if (cfg.dailyBackupScheduled && listed.ahead.length > 0) {
+    if (cfg.dailyBackupScheduled && onlyNight === undefined && listed.ahead.length > 0) {
       issues.push({ severity: 'warning', message: aheadMessage(listed.ahead) });
     }
   } catch (error) {
@@ -712,6 +733,15 @@ export async function checkBackupHealth(
     return noBackupReport(now, 'critical', [{ severity: 'critical', message }]);
   }
 
+  const nightIsGone = () =>
+    noBackupReport(now, 'critical', [{ severity: 'critical', message: NIGHT_IS_GONE }]);
+  if (onlyNight !== undefined) {
+    days = days.filter(day => day <= onlyNight);
+    if (days[0] !== onlyNight) return nightIsGone();
+  }
+  // The next night is due already: that says nothing of the one an old run was repeated for
+  const isOldNight = onlyNight !== undefined && now.getTime() >= dueAt(onlyNight) + DAY_MS;
+
   // Fetch and validate the latest manifest. An R2 failure is reported as such, not as a
   // missing or invalid manifest.
   let latest = days[0] === undefined ? null : await fetchManifest(bucket, days[0]);
@@ -721,6 +751,8 @@ export async function checkBackupHealth(
     state.dailyBackupScheduled = false;
     if (days.length === 0) return noBackupReport(now, 'healthy', issues, state);
   } else if (
+    // After a run nothing is being written any more
+    onlyNight === undefined &&
     days[0] !== undefined &&
     latest?.file.state === 'missing' &&
     (await isRunInProgress(bucket, days[0]))
@@ -806,6 +838,9 @@ export async function checkBackupHealth(
     }
   }
 
+  const isGone = manifestFile.state === 'missing' && archiveFile.state === 'missing';
+  if (onlyNight !== undefined && isGone) return nightIsGone();
+
   // Check backup age, from the due time, or from the manifest's own time when
   // that is earlier: a run by hand before 20:00 UTC, which v1.62.0 and later refuse, is older
   // than its day says
@@ -815,7 +850,8 @@ export async function checkBackupHealth(
     dated = await bucket.head(archiveKey).catch(() => null);
   }
   // Without an answer the hour is not known, and the storage fault is all there is to say
-  const judgesAge = cfg.dailyBackupScheduled && (dated !== null || archiveFile.state !== 'unknown');
+  const judgesAge =
+    cfg.dailyBackupScheduled && !isOldNight && (dated !== null || archiveFile.state !== 'unknown');
   const latestDue = dated ? ownDueAt(latestDate, dated) : undefined;
   const backupTime = new Date(
     Math.min(latestDue ?? dueAt(latestDate), manifest?.timestamp ?? Infinity),
@@ -848,8 +884,12 @@ export async function checkBackupHealth(
   let nights: EarlierNight[] = [];
   if (cfg.dailyBackupScheduled) {
     const grace = graceMs(cfg.warningAgeHours);
-    nights = await Promise.all(before.map(date => lookAtNight(bucket, date)));
-    await verifyNights(bucket, nights, known);
+    if (onlyNight !== undefined) {
+      nights = before.map(unreadNight);
+    } else {
+      nights = await Promise.all(before.map(date => lookAtNight(bucket, date)));
+      await verifyNights(bucket, nights, known);
+    }
     const hasMore = days.length > 1 + before.length;
     const earlier = findEarlierDays(latestDate, latestDue, nights, hasMore);
     const nextDay = firstDayAfter(latestDate, latestDue, dueAt(dayOf(now.getTime())));
@@ -868,7 +908,7 @@ export async function checkBackupHealth(
   await known.save();
 
   issues.push(...archiveIssues);
-  if (archiveObject && cfg.dailyBackupScheduled) {
+  if (archiveObject && cfg.dailyBackupScheduled && !isOldNight) {
     const message = lateMessage(latestDate, archiveObject, cfg.warningAgeHours);
     if (message !== null) issues.push({ severity: 'warning', message });
   }

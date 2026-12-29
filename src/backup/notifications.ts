@@ -17,7 +17,6 @@ import { checkBackupHealth } from './health';
 import type { BackupHealthResponse } from './health-schemas';
 import { isFixedBackupFailureText } from './integrity';
 import type { BackupResult } from './types';
-import { kvVerifiedArchiveStore } from './verified-archive';
 
 /**
  * Slack notification configuration
@@ -240,8 +239,9 @@ type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
  * and sends nothing. When set:
  *  - a failed run sends ONE "FAILED" alert whose reason is a fixed failure
  *    text or a fixed placeholder (`backupFailureReason`);
- *  - a successful run is followed by the same health check as
- *    `GET /api/backups/health`, and a warning or critical result sends ONE
+ *  - a successful run is followed by the health check of its own night and of
+ *    the gaps before it (`onlyNight`; other nights are for
+ *    `GET /api/backups/health`), and a warning or critical result sends ONE
  *    alert with the status, date, age, route count and the fixed issue
  *    messages (this includes the skipped-record issues); a healthy result
  *    sends nothing. A health check that throws, or takes longer than
@@ -253,8 +253,9 @@ type HealthCheck = (bucket: R2Bucket) => Promise<BackupHealthResponse>;
 export async function notifyBackupOutcome(
   env: Bindings,
   result: BackupResult,
+  // A run that succeeded always names its night
   checkHealth: HealthCheck = bucket =>
-    checkBackupHealth(bucket, {}, { verified: kvVerifiedArchiveStore(env.ROUTES) }),
+    checkBackupHealth(bucket, {}, { onlyNight: result.manifest?.date ?? '' }),
 ): Promise<string> {
   const target = slackTarget(env, env.BACKUP_ALERT_SLACK_CHANNEL);
   if (!target) return BACKUP_ALERT_NOT_CONFIGURED;

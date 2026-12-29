@@ -1207,6 +1207,13 @@ describe('the hour of the backup is moved', () => {
     expect((await health()).issues).toContain('Daily backup for 20270110 is late or missing');
     await storeNights(DAY);
     expect(await healthAt('2027-01-10T21:01Z', '2027-01-11T20:30Z')).toEqual([GOOD, GOOD]);
+    // The check after a run knows the names of the folders only, not when a night was due
+    vi.setSystemTime(DUE + 60_000);
+    const config = { minExpectedRoutes: 0 };
+    const afterRun = await checkBackupHealth(bucketOn(store), config, { onlyNight: DAY });
+    expect(afterRun.issues.map(({ message }) => message)).toEqual([
+      'Daily backup for 20270109 is missing',
+    ]);
   });
 
   it('asks a HEAD for the hour of an archive that cannot be read, and is quiet without one', async () => {

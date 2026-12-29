@@ -8,6 +8,7 @@ import { DAY_MS, dayOf, dueAt } from '../../src/backup/days';
 import { MAX_BACKUP_BYTES, VERIFICATION_RULES } from '../../src/backup/integrity';
 import { notifyBackupOutcome } from '../../src/backup/notifications';
 import { handleScheduled } from '../../src/backup/scheduled';
+import type { BackupManifest } from '../../src/backup/types';
 import { kvVerifiedArchiveStore, VERIFIED_ARCHIVE_KEY } from '../../src/backup/verified-archive';
 import worker from '../../src/index';
 import type { Bindings } from '../../src/types';
@@ -105,12 +106,13 @@ describe('the callers of the check', () => {
     expect(await known()).toEqual(own);
   });
 
-  it('so does the check after a run', async () => {
+  it('the check after a run does not', async () => {
     vi.stubGlobal('fetch', async () => slackOk());
     await notifyBackupOutcome({ ...env, ...BACKUP_SLACK } as unknown as Bindings, {
       success: true,
       duration: 1,
+      manifest: { date: dayOf(due) } as BackupManifest,
     });
-    expect(await known()).toEqual(own);
+    expect(await known()).toEqual([]);
   });
 });

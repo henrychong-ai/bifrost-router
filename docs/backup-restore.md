@@ -200,7 +200,8 @@ each time.
 at the new hour was stored. No backup is due on the day of the move if the new hour had passed,
 so a first night that never ran can go unreported. And when an older Bifrost ran in between,
 or you moved the hour in the week before you upgraded to v1.62.0, one day can be named as
-missing although no backup was due. Let one night be stored under the new hour before you move
+missing although no backup was due. The Slack alert, if you use it, does not know the old hour: it
+can name the day of the move as missing until seven later backups are stored. Let one night be stored under the new hour before you move
 it again: else the health can call the last backup too old.
 
 **What this cannot notice.** Since v1.62.0 a run writes the number of records it left out for
