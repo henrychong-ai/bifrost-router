@@ -606,7 +606,7 @@ The nightly backup holds the routes and QR codes, but for a record that is not J
 
 ### Optional: Backup failure alerts
 
-With `BACKUP_ALERT_SLACK_CHANNEL` set, the nightly KV backup posts when a run fails, or when the health check it then runs after a successful backup reports a warning or critical result. The first alert can come with the next nightly run (8 PM UTC). That check looks at the backup just stored and at days without one. ⚠️ A loss of records, and faults of earlier backups, are named by `GET /api/backups/health` only: poll it once a day.
+With `BACKUP_ALERT_SLACK_CHANNEL` set, the nightly KV backup posts when a run fails, or when the health check it then runs after a successful backup reports a warning or critical result. The first alert can come with the next nightly run (8 PM UTC). That check looks at the backup just stored and at days without one. ⚠️ A loss of records, and faults of earlier backups, are named by `GET /api/backups/health` only: poll it once a day, and read `status` in its JSON answer (`healthy`, `warning` or `critical`). The HTTP status is 200 for a critical backup too.
 
 The alert of a failed run carries the status and the reason. That of a backup that is not healthy carries the status, the issues, and the last backup's date, age and route count. Neither carries a route key or a stored value. The health check warns when the backup holds fewer than 100 routes (`minExpectedRoutes`), so a small deployment gets that warning every night once alerting is on.
 

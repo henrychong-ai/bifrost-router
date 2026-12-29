@@ -6,6 +6,25 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.62.1 (2026-12-29) — The backup alert no longer waits for the backups before
+
+**Why:** earlier backups that the storage did not hand over could keep the Slack alert after a backup from being sent. PATCH under the Versioning rule: fixes, and tests that measure better. **No migration;** no new secret, variable or permission. Deploy the Worker; the dashboard and the MCP server need no rebuild.
+
+### Changed
+
+- **The Slack alert after a backup is about that backup, and about days without one.** ⚠️ It no longer names a drop in the number of records, nor another backup that is damaged, incomplete, or stored late, nor a folder for a day to come. The dashboard and `GET /api/backups/health` still name all of these, so **poll that endpoint once a day** if you rely on alerts. A run that is repeated for an older day is judged by that day alone, and a backup that is gone right after the run is an alert of its own.
+- **After you move the hour of the backup to an earlier one,** the alert can name the day of the move as missing until seven later backups are stored, although none was due. `GET /api/backups/health` does not.
+
+### Fixed
+
+- **The alert could stay unsent because of the backups before.** The health check after the nightly run also looked at those 7 backups. When the storage gave no answer for three or more of them, nothing else could leave the Worker, the alert included. When calls of the backup itself get no answer, the alert can still stay unsent (`TODO.md`).
+- **`backup:drill` runs on a fresh checkout** after `pnpm install`. It needed `pnpm -C shared build` too.
+
+### Operations
+
+- **A busy computer hardly makes the speed tests fail any more.** They compare how the time grows with the length of a text. They catch growth that is clearly faster than the text's, not a small excess. For the backup archive they count how much is read.
+- Dashboard start-up code: 622.3 KiB gzip (ceiling 672.0 KiB); on-demand files 2347.6 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.62.0 (2026-12-28) — Backups are only added
 
 **Why:** a repeated run replaced the backup of its day, so a later and poorer one could take the place of a good one, and nothing could be locked against changes. MINOR under the Versioning rule: new behaviour of the backup run and new warnings of the health check. **No migration;** no new secret, variable or permission.

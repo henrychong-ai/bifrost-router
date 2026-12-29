@@ -7,6 +7,7 @@
  * places. The run's own calls answer here: when they hang, the alert can still be held back
  * (TODO.md).
  */
+import { SUPPORTED_DOMAINS } from '@bifrost/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { backupArchiveKey, backupManifestKey } from '../../src/backup/constants';
 import { DAY_MS, dayOf, dueAt } from '../../src/backup/days';
@@ -90,7 +91,7 @@ const linksIn = () =>
   ({
     list: async ({ prefix }: KVNamespaceListOptions) => ({
       keys:
-        prefix === 'example.com:'
+        prefix === `${SUPPORTED_DOMAINS[0]}:`
           ? Array.from({ length: links }, (_, i) => ({ name: `${prefix}/${i}` }))
           : [],
       list_complete: true,

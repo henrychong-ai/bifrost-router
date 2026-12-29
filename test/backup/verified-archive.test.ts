@@ -1,6 +1,6 @@
 /**
  * What health knows of archives it read back (v1.62.0): a record that is broken, old or
- * impossible counts as none, and both callers of the check hand it over.
+ * impossible counts as none. The endpoint hands it to the check; the check after a run has none.
  */
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
