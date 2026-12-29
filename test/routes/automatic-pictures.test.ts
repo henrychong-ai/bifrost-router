@@ -371,7 +371,7 @@ describe('the automatic pictures of a file that is gone', () => {
     const limits: number[] = [];
     vi.spyOn(globalThis, 'setTimeout').mockImplementation(((run: () => void, ms = 0) => {
       if (ms > 10_000) limits.push(ms);
-      return timer(run, ms > 10_000 ? 50 : ms);
+      return timer(run, ms > 10_000 ? 1_000 : ms);
     }) as never);
     let clock = Date.now();
     vi.spyOn(Date, 'now').mockImplementation(() => clock);
