@@ -28,7 +28,8 @@
 
 import { Inflate, Z_SYNC_FLUSH } from 'pako';
 import { z } from 'zod';
-import { isRecord } from '../utils/boundary';
+// The source, not `@bifrost/shared`: the restore drill loads this file where nothing is built
+import { isRecord } from '../../shared/src/guards';
 import {
   BACKUP_BUCKET_NOT_CONFIGURED,
   BACKUP_LISTING_CURSOR_INVALID,

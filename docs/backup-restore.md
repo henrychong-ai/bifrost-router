@@ -114,7 +114,8 @@ the day somebody forgets.
 
 ## 2. Check it
 
-In your checkout, after `pnpm install` and `pnpm -C shared build`:
+In your checkout, after `pnpm install`. This command needs no build; the next one,
+`backup:try`, needs `pnpm -C shared build` first:
 
 ```bash
 pnpm run backup:drill "$BACKUP"

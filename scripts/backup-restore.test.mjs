@@ -139,6 +139,43 @@ test('a backup is checked, unpacked into a private folder, and then serves', asy
   assert.deepEqual(await readdir(destination), ['kv-records.ndjson']);
 });
 
+// Whoever needs a backup back may have nothing but a fresh checkout, where `@bifrost/shared`
+// is not built. So the drill runs once where nobody can load what its build makes
+test('the drill runs after a plain install, without a build of the shared package', async () => {
+  const directory = await download('no-build', RECORDS);
+  const hook = `
+    import { registerHooks } from 'node:module';
+    registerHooks({
+      resolve(name, context, next) {
+        if (/^@bifrost[/]shared|[/]shared[/]dist[/]/.test(name)) throw new Error('Needs a build');
+        return next(name, context);
+      },
+    });`;
+  const start = (...args) =>
+    spawnSync(
+      process.execPath,
+      ['--import', 'tsx', '--import', `data:text/javascript,${encodeURIComponent(hook)}`, ...args],
+      {
+        cwd: resolve(import.meta.dirname, '..'),
+        encoding: 'utf8',
+        env: { PATH: process.env.PATH, HOME: root, TMPDIR: root },
+      },
+    );
+  const checked = start(join(import.meta.dirname, 'backup-restore-drill.ts'), directory);
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(JSON.parse(checked.stdout).records, 3);
+  // The control: each way of asking for it is refused there
+  for (const source of [
+    "import '@bifrost/shared';",
+    "await import('@bifrost/shared');",
+    "await import('./shared/dist/index.js');",
+  ]) {
+    const { status, stderr } = start('--input-type=module', '--eval', source);
+    assert.notEqual(status, 0, source);
+    assert.match(stderr, /Needs a build/, source);
+  }
+});
+
 const mismatch = { message: drill.DRILL_ERRORS.mismatch };
 
 test('the count of the archive decides, and a manifest that does not go with it is refused', async () => {

@@ -30,6 +30,8 @@ import { mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
+// The source, not `@bifrost/shared`: the drill has to run where nothing is built yet
+import { isRecord } from '../shared/src/guards';
 import { isCalendarDay } from '../src/backup/days';
 import {
   BACKUP_ERRORS,
@@ -40,7 +42,6 @@ import {
 } from '../src/backup/integrity';
 import { isManifestOf, MAX_MANIFEST_BYTES } from '../src/backup/manifest';
 import type { BackupManifest } from '../src/backup/types';
-import { isRecord } from '../src/utils/boundary';
 import { startedDirectly } from './started-directly.mjs';
 
 export const RECORDS_FILE = 'kv-records.ndjson';
