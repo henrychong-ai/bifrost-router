@@ -272,7 +272,12 @@ time and not on behaviour. `test/vitest-time-limits-config.test.ts` pins the
 values and fails if a `retry` setting is added. A test sets no limit of its own,
 because a lower one would take effect; the exceptions are tests that write
 thousands of stored entries (`120_000`), and a limit that a test is about. Never
-skip a slow test or add retries.
+skip a slow test or add retries. Whether a function stays quick on a long text is
+asked with `growth` (`shared/src/linear.test-support.ts`), which compares one
+long input with its 16 parts. It catches growth clearly faster than linear (16
+times the input takes over 48 times as long, so from about n^1.4 on), not
+n log n. Its one fixed time, 5 s for a call, only refuses what is far too slow
+all the same.
 
 **The tests of every suite are kept off the network.** A TCP or TLS connection, a `fetch` or a DNS look-up by name is refused, and fails its test also when the code under test swallows the refusal. `shared` and `mcp` (`test-support/network/node-setup.ts`) and the Node tests under `scripts/` (`node-tests.ts`, loaded by `test:gates`) use the dashboard's transport guard, described next. The root suite runs in the Workers runtime: `worker-guard.ts` refuses `fetch`, `WebSocket`, `EventSource` and `node:net` there, `worker-sockets.ts` stands in for `cloudflare:sockets`, and `outbound.ts` is the Workers' outbound service, which refuses whatever still leaves and then fails the run. No guard prints an address. A test that needs an answer stubs `fetch` itself. `scripts/network-guards.test.mjs` runs a fixture under each suite's own settings, so a suite that loses its guard fails there. **Not covered:** UDP (`node:dgram`), `dns.resolve*` and `dns.Resolver`, worker threads, processes that a test starts itself, `process.getBuiltinModule('cloudflare:sockets')` in the root suite, and a request that starts after a file's last hook. Do not use them to reach a host in a test.
 

@@ -810,6 +810,62 @@ describe('decompression bomb', () => {
   });
 });
 
+/** The length of a text, or of a view of bytes. */
+const whole = (self: unknown) => (ArrayBuffer.isView(self) ? self.byteLength : String(self).length);
+
+/**
+ * How many characters and bytes are gone through while `run` runs: by the methods that
+ * search, split, trim, decode, or parse. A search counts up to what it finds; a cut, what it
+ * gives. ⚠️ A scan by index (`text[i]`, `bytes[i]`) calls no method, so one that goes through
+ * the buffer again for each piece is not counted, and passes.
+ */
+async function readDuring(run: () => Promise<unknown>): Promise<number> {
+  let read = 0;
+  const undo: (() => void)[] = [];
+  /** `count` gets the text or the bytes, the arguments, and the result of each call. */
+  const watch = (
+    owner: object,
+    names: readonly PropertyKey[],
+    count: (self: unknown, args: unknown[], result: unknown) => number,
+  ) => {
+    for (const name of names) {
+      const own = Object.getOwnPropertyDescriptor(owner, name);
+      if (typeof own?.value !== 'function') throw new Error(`No ${String(name)}`);
+      const method: (...args: unknown[]) => unknown = own.value;
+      const value = function (this: unknown, ...args: unknown[]) {
+        const result = Reflect.apply(method, this, args);
+        read += count(this, args, result);
+        return result;
+      };
+      Object.defineProperty(owner, name, { ...own, value });
+      undo.push(() => Object.defineProperty(owner, name, own));
+    }
+  };
+  const upToFound = (self: unknown, [, from]: unknown[], found: unknown) => {
+    const end = typeof found === 'number' && found !== -1 ? found + 1 : whole(self);
+    return Math.max(0, end - Number(from ?? 0));
+  };
+  const text = String.prototype;
+  watch(text, ['indexOf', 'includes'], upToFound);
+  watch(text, ['lastIndexOf', 'split', 'search', 'match', 'matchAll'], whole);
+  watch(text, ['replace', 'replaceAll', 'trim', 'trimStart', 'trimEnd', 'endsWith'], whole);
+  watch(text, ['slice', 'substring'], (_self, _args, piece) => String(piece).length);
+  watch(text, ['at', 'charAt', 'charCodeAt', 'codePointAt'], () => 1);
+  watch(text, [Symbol.iterator], whole);
+  watch(RegExp.prototype, ['exec', 'test'], (_self, [input]) => String(input).length);
+  watch(JSON, ['parse'], (_self, [input]) => String(input).length);
+  const bytes: object = Object.getPrototypeOf(Uint8Array.prototype);
+  watch(bytes, ['indexOf', 'includes'], upToFound);
+  watch(bytes, ['lastIndexOf', 'slice', Symbol.iterator], whole);
+  watch(TextDecoder.prototype, ['decode'], (_self, [input]) => (input ? whole(input) : 0));
+  try {
+    await run();
+  } finally {
+    for (const restore of undo) restore();
+  }
+  return read;
+}
+
 /**
  * A record line of exactly `bytes` UTF-8 bytes. {"key":"k","value":"…"} is 22
  * bytes around the value; 'é' is two bytes, so a cap counted in characters
@@ -827,24 +883,50 @@ function recordLineOf(bytes: number): string {
 // capped at MAX_RECORD_LINE_BYTES of UTF-8, so an archive with no newline is
 // neither rescanned on every chunk nor held whole.
 describe('record lines', () => {
-  it('rejects a 16 MiB archive of one newline-free line, quickly', async () => {
+  it('rejects a 16 MiB archive of one newline-free line at the line cap', async () => {
     const line = await gzipRepeated(new TextEncoder().encode('a'), MAX_BACKUP_BYTES);
     expect(line.byteLength).toBeLessThan(MAX_BACKUP_BYTES / 64);
-    let elapsed = 0;
-    const sizes = await decodedBytesDuring(async () => {
-      const started = performance.now();
-      const outcome = await verifyArchiveBytes(line, 1).then(
-        () => 'resolved',
-        (error: unknown) => (error as Error).message,
-      );
-      elapsed = performance.now() - started;
-      expect(outcome).toBe(BACKUP_ERRORS.content);
-    });
-    expect(elapsed).toBeLessThan(1000);
-    // Stopped at the line cap, long before the inflated cap
-    const decoded = sizes.reduce((sum, size) => sum + size, 0);
-    expect(decoded).toBeLessThanOrEqual(MAX_RECORD_LINE_BYTES);
+    const pieces = vi.spyOn(RecordLineBuffer.prototype, 'append');
+    await expect(verifyArchiveBytes(line, 1)).rejects.toThrow(BACKUP_ERRORS.content);
+    const inflated = pieces.mock.calls.reduce((sum, [piece]) => sum + piece.byteLength, 0);
+    pieces.mockRestore();
+    // Stopped at the line cap, one output piece past it at most, long before the inflated cap
+    expect(inflated).toBeGreaterThan(MAX_RECORD_LINE_BYTES);
+    expect(inflated).toBeLessThanOrEqual(MAX_RECORD_LINE_BYTES + 16 * 1024);
     expect(MAX_RECORD_LINE_BYTES).toBe(1024 * 1024);
+  });
+
+  // Counted, not timed: beside the inflating, going through the line again costs too little
+  // to show in a time. With each of its 64 pieces it would be 32 times the line
+  it('does not go through the line so far again for each piece of it', async () => {
+    const limit = MAX_RECORD_LINE_BYTES * 8;
+    const endless = await gzipRepeated(new TextEncoder().encode('a'), MAX_RECORD_LINE_BYTES * 2);
+    const refused = await readDuring(async () => {
+      await expect(verifyArchiveBytes(endless, 1)).rejects.toThrow(BACKUP_ERRORS.content);
+    });
+    expect(refused).toBeGreaterThan(0);
+    expect(refused).toBeLessThan(limit);
+
+    const line = recordLineOf(MAX_RECORD_LINE_BYTES);
+    const accepted = await gzipBytes(`${line}\n{"key":"b","value":1}`);
+    const read = await readDuring(async () => {
+      expect(await verifyArchiveBytes(accepted, 2)).toMatchObject({ records: 2 });
+    });
+    // Searched for its end, decoded, trimmed, and parsed
+    expect(read).toBeGreaterThan(MAX_RECORD_LINE_BYTES * 3);
+    expect(read).toBeLessThan(limit);
+
+    // The control: a scan that does begin again with each piece, on text and on bytes
+    const prefixes = Array.from({ length: 64 }, (_, i) => line.slice(0, (i + 1) * 16 * 1024));
+    const again = await readDuring(async () => {
+      for (const prefix of prefixes) prefix.indexOf('\n');
+    });
+    expect(again).toBeGreaterThan(limit * 2);
+    const inBytes = new TextEncoder().encode(line);
+    const againInBytes = await readDuring(async () => {
+      for (let size = 1; size <= 64; size += 1) inBytes.subarray(0, size * 16 * 1024).indexOf(10);
+    });
+    expect(againInBytes).toBeGreaterThan(limit * 2);
   });
 
   it.each([

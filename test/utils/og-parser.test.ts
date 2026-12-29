@@ -1,6 +1,7 @@
 import { env } from 'cloudflare:test';
 import { Hono } from 'hono';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { growth, LINEAR_LIMIT } from '../../shared/src/linear.test-support';
 import { adminRoutes } from '../../src/routes/admin';
 import type { AppEnv } from '../../src/types';
 import {
@@ -47,12 +48,11 @@ async function previewOfHtml(html: string) {
   return parseOpenGraph('https://example.com/page');
 }
 
-/** `html`'s preview, and how long parsing it took. */
-async function timed(html: string) {
-  const started = performance.now();
-  const preview = await previewOfHtml(html);
-  return { preview, elapsed: performance.now() - started };
-}
+/** Just under the 1 MB response cap. */
+const PAGE_BYTES = 1_000_000;
+/** How the time to parse grows with a page that repeats `unit`; `end` closes the page. */
+const growthOf = (unit: string, end: string) =>
+  growth(PAGE_BYTES, size => unit.repeat(Math.floor(size / unit.length)) + end, previewOfHtml);
 
 /** A response body that records whether it was cancelled. */
 function trackedBody(): { body: ReadableStream; cancelled: () => boolean } {
@@ -581,20 +581,16 @@ describe('parseOpenGraph', () => {
       ['open title tags', '<title'],
       ['title tags with no text', '<title>'],
       ['meta openers alone', '<meta '],
-    ])('parses 1 MB of %s in well under a second', async (_label, unit) => {
-      const html = unit.repeat(Math.floor(1_000_000 / unit.length));
-      for (const page of [html, `${html}>`, `${html}<title>Kept</title>`]) {
-        const { elapsed } = await timed(page);
-        expect(elapsed).toBeLessThan(1000);
-      }
+    ])('parses 1 MB of %s in linear time', async (_label, unit) => {
       // Still finds a real tag after the adversarial run (an open <title>
       // element is RCDATA, so it is closed first)
       const closer = unit === '<title>' ? '</title>' : '';
-      const { preview, elapsed } = await timed(
-        `${html.slice(0, 500_000)}>${closer}<meta property="og:description" content="Found">`,
-      );
-      expect(elapsed).toBeLessThan(1000);
-      expect(preview.description).toBe('Found');
+      const tag = `>${closer}<meta property="og:description" content="Found">`;
+      for (const end of ['', '>', '<title>Kept</title>', tag]) {
+        expect(await growthOf(unit, end)).toBeLessThan(LINEAR_LIMIT);
+      }
+      const run = unit.repeat(PAGE_BYTES / unit.length).slice(0, 500_000);
+      expect((await previewOfHtml(run + tag)).description).toBe('Found');
     });
 
     it('reads content before or after property, in either quote style', async () => {

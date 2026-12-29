@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { growth, LINEAR_LIMIT } from './linear.test-support.js';
 import { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments';
 
 /** What a server sees: the URL a client builds, its path decoded per segment. */
@@ -54,7 +55,9 @@ describe('pathSegments', () => {
     expect(pathSegments('.hidden/a..b/...')).toBe('.hidden/a..b/...');
   });
 
-  it('scans a long run of leading slashes in linear time', () => {
+  it('scans a long run of leading slashes in linear time', async () => {
+    const times = await growth(200_000, n => `${'/'.repeat(n)}x`, pathSegments);
+    expect(times).toBeLessThan(LINEAR_LIMIT);
     expect(pathSegments(`${'/'.repeat(100_000)}x`)).toBe('x');
   });
 });

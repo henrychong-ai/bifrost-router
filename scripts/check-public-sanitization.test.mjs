@@ -13,9 +13,9 @@ import {
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import { performance } from 'node:perf_hooks';
 import test, { after } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { growth, LINEAR_LIMIT } from '../shared/src/linear.test-support.ts';
 import {
   ALLOWED_IDENTIFIER_LINES,
   CheckSettingError,
@@ -389,27 +389,35 @@ test('findings never echo the matched value', () => {
   }
 });
 
-test('stays linear on adversarial input', () => {
+/** A unit, and a text of about `size` characters that repeats it after `start`. */
+const repeated = (unit, start = '') => [
+  unit,
+  size => start + unit.repeat(Math.floor(size / unit.length)),
+];
+
+test('stays linear on adversarial input', async () => {
   const inputs = [
-    'ab.'.repeat(70_000),
-    'a'.repeat(200_000),
-    'a@b.'.repeat(50_000),
-    'x.ts.'.repeat(40_000),
-    glue('/', 'Users').repeat(30_000),
-    glue('/', 'home').repeat(40_000),
-    'a-'.repeat(100_000),
-    '%2'.repeat(70_000),
-    glue(BS, 'u00').repeat(40_000),
-    'https'.repeat(40_000),
-    glue('id ', glue(CLOUD_HEX, ' ').repeat(6_000)),
-    glue('id ', glue(CLOUD_UUID, ' ').repeat(5_000)),
-    'a_id '.repeat(40_000),
-    'hidden-nam'.repeat(20_000),
+    repeated('ab.'),
+    repeated('a'),
+    repeated('a@b.'),
+    repeated('x.ts.'),
+    repeated(glue('/', 'Users')),
+    repeated(glue('/', 'home')),
+    repeated('a-'),
+    repeated('%2'),
+    repeated(glue(BS, 'u00')),
+    repeated('https'),
+    repeated(glue(CLOUD_HEX, ' '), 'id '),
+    repeated(glue(CLOUD_UUID, ' '), 'id '),
+    repeated('a_id '),
+    repeated('hidden-nam'),
   ];
-  const started = performance.now();
-  for (const input of inputs) contentFindings(input, { extraTerms: TERMS });
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 1000, `took ${Math.round(elapsed)} ms`);
+  for (const [unit, inputOf] of inputs) {
+    const times = await growth(200_000, inputOf, text =>
+      contentFindings(text, { extraTerms: TERMS }),
+    );
+    assert.ok(times < LINEAR_LIMIT, `${unit}: ${times} times as long as its parts`);
+  }
 });
 
 test('the scanner and this test pass their own scan', () => {

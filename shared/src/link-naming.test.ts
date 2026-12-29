@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allStrings, growthRatio, LINEAR_GROWTH_LIMIT } from './linear.test-support.js';
+import { allStrings, growth, LINEAR_LIMIT } from './linear.test-support.js';
 import {
   LINK_NAMING_HINT,
   type LinkNamingIssueCode,
@@ -152,20 +152,18 @@ describe('stem and lastSegment', () => {
     expect(stem('\n.pdf')).toBe('\n.pdf');
   });
 
-  it('are linear on long runs of dots and slashes (growth ratio, not wall-clock)', () => {
+  it('are linear on long runs of dots and slashes', async () => {
     expect(stem('.'.repeat(1000))).toBe('.'.repeat(999));
     expect(stem(`x${'.a'.repeat(500)}`)).toBe(`x${'.a'.repeat(499)}`);
     expect(lastSegment(`${'/'.repeat(1000)}x`)).toBe('x');
     expect(lastSegment(`x${'/'.repeat(1000)}`)).toBe('x');
-    // About 8 for a linear scan when the input grows 8 times, about 64 for a
-    // quadratic one
     for (const [fn, input] of [
       [stem, (n: number) => `x${'.a'.repeat(n / 2)}`],
       [stem, (n: number) => '.'.repeat(n)],
       [lastSegment, (n: number) => `${'/'.repeat(n)}x`],
       [lastSegment, (n: number) => `x${'/'.repeat(n)}`],
     ] as const) {
-      expect(growthRatio(fn, input)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+      expect(await growth(200_000, input, fn)).toBeLessThan(LINEAR_LIMIT);
     }
   });
 });

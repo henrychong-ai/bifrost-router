@@ -6,6 +6,7 @@
  * detection keys on the product token, never on the address.
  */
 import { describe, expect, it } from 'vitest';
+import { growth, LINEAR_LIMIT } from '../../shared/src/linear.test-support';
 import {
   detectPreviewFetcher,
   PREVIEW_FETCHER_UA_MAX_LENGTH,
@@ -197,16 +198,26 @@ describe('detectPreviewFetcher (v1.48.0)', () => {
     ).toBeNull();
   });
 
-  it('reads only the first 512 characters, and a 120 KB hostile agent returns quickly', () => {
+  it('looks for the tokens in the first 512 characters only', () => {
     expect(PREVIEW_FETCHER_UA_MAX_LENGTH).toBe(512);
     expect(detectPreviewFetcher(headers(`${'x'.repeat(600)} LinkedInBot/1.0`))).toBeNull();
-    const hostile = `Mastodon/${' '.repeat(120 * 1024)}x`;
-    const started = performance.now();
-    expect(detectPreviewFetcher(headers(hostile))).toBeNull();
-    const spaced = `Mastodon/1 ${'a '.repeat(60 * 1024)}`;
-    expect(detectPreviewFetcher(headers(spaced))).toBeNull();
-    expect(performance.now() - started).toBeLessThan(50);
   });
+
+  // Up to 512 characters every pattern reads all of them, so a slow one shows there. Of a
+  // longer agent only the end is read besides, for Apple's signature
+  it.each([PREVIEW_FETCHER_UA_MAX_LENGTH, 120 * 1024])(
+    'takes no longer than in proportion for a hostile agent of %i characters',
+    async length => {
+      for (const agentOf of [
+        (size: number) => headers(`Mastodon/${' '.repeat(size - 10)}x`),
+        (size: number) => headers(`Mastodon/1 ${'a '.repeat((size - 12) / 2)}b`),
+      ]) {
+        expect(agentOf(length).get('user-agent')).toHaveLength(length);
+        expect(detectPreviewFetcher(agentOf(length))).toBeNull();
+        expect(await growth(length, agentOf, detectPreviewFetcher)).toBeLessThan(LINEAR_LIMIT);
+      }
+    },
+  );
 
   it('every listed token is exercised by the table above', () => {
     const platforms = new Set(FETCHERS.map(([, , platform]) => platform));

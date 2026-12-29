@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allStrings, growthRatio, LINEAR_GROWTH_LIMIT } from './linear.test-support.js';
+import { allStrings, growth, LINEAR_LIMIT } from './linear.test-support.js';
 import {
   dropDashesAroundDots,
   isNormalizedR2Key,
@@ -149,21 +149,22 @@ describe('trimTrailingSlashes', () => {
     }
   });
 
-  it('is linear on a long run of slashes that does not end the string', () => {
+  it('is linear on a long run of slashes that does not end the string', async () => {
     // The regex took about a second on 50,000 slashes and a letter
     expect(trimTrailingSlashes(`${'/'.repeat(1000)}x`)).toBe(`${'/'.repeat(1000)}x`);
     expect(trimTrailingSlashes(`x${'/'.repeat(1000)}`)).toBe('x');
     for (const input of [(n: number) => `${'/'.repeat(n)}x`, (n: number) => `x${'/'.repeat(n)}`]) {
-      expect(growthRatio(trimTrailingSlashes, input)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+      expect(await growth(200_000, input, trimTrailingSlashes)).toBeLessThan(LINEAR_LIMIT);
     }
   });
 
-  it('leaves sanitizeR2Key equal to its regex form, and linear', () => {
+  it('leaves sanitizeR2Key equal to its regex form, and linear', async () => {
     for (const key of allStrings(['/', 'a', '.', '\\', ':', '\u0001'], 6)) {
       expect(sanitizeR2Key(key)).toBe(reference(key));
     }
     expect(sanitizeR2Key(`a${'/'.repeat(1000)}b`)).toBe('a/b');
-    expect(growthRatio(sanitizeR2Key, n => `a${'/'.repeat(n)}b`)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+    const times = await growth(200_000, n => `a${'/'.repeat(n)}b`, sanitizeR2Key);
+    expect(times).toBeLessThan(LINEAR_LIMIT);
   });
 });
 
@@ -204,14 +205,14 @@ describe('normalizeR2Key linear scans', () => {
     );
   });
 
-  it('is linear on long runs of dashes and dots (growth ratio, not wall-clock)', () => {
+  it('is linear on long runs of dashes and dots', async () => {
     expect(normalizeR2Key(`${'-'.repeat(1000)}a`)).toBe('a');
     for (const input of [
       (n: number) => `${'-'.repeat(n)}a`,
       (n: number) => `a${'-.'.repeat(n / 2)}a`,
       (n: number) => `a${'.-'.repeat(n / 2)}`,
     ]) {
-      expect(growthRatio(normalizeR2Key, input)).toBeLessThan(LINEAR_GROWTH_LIMIT);
+      expect(await growth(200_000, input, normalizeR2Key)).toBeLessThan(LINEAR_LIMIT);
     }
   });
 });
