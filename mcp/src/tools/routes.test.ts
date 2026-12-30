@@ -7,6 +7,7 @@ import {
   getRoute,
   handleTransferRoute,
   listRoutes,
+  migrateRoute,
   toggleRoute,
   updateRoute,
 } from './routes.js';
@@ -510,6 +511,63 @@ describe('Route tool handlers', () => {
       });
       expect(mockClient.deleteRoute).toHaveBeenCalledWith('/github', 'links.example.com', {});
     });
+  });
+
+  // A time that cannot be printed made a change that was applied a failure
+  it.each<[string, object]>([
+    ['has no times', { createdAt: undefined, updatedAt: undefined }],
+    ['has times that are none', { createdAt: Number.MAX_VALUE, updatedAt: null }],
+  ])('answers every change of a link that %s as done', async (_label, times) => {
+    const route = { ...mockRoute, ...times } as Route;
+    const client = Object.fromEntries(
+      [
+        'getRoute',
+        'createRoute',
+        'updateRoute',
+        'toggleRoute',
+        'migrateRoute',
+        'transferRoute',
+      ].map(method => [method, vi.fn<() => Promise<Route>>().mockResolvedValue(route)]),
+    ) as unknown as EdgeRouterClient;
+    const { path, target } = route;
+    const domain = 'links.example.com';
+    for (const text of [
+      await getRoute(client, { path, domain }),
+      await createRoute(client, { path, domain, type: 'redirect', target }),
+      await updateRoute(client, { path, domain, target }),
+      await toggleRoute(client, { path, domain, enabled: false }),
+      await migrateRoute(client, { oldPath: '/old', newPath: path, domain }),
+      await handleTransferRoute(client, {
+        path,
+        from_domain: 'example.com',
+        to_domain: domain,
+      }),
+    ]) {
+      expect(text).not.toMatch(/^Error/);
+      expect(text).toContain('\nCreated: Unknown\nUpdated: Unknown');
+    }
+  });
+
+  it('prints each time of a link beside its own name', async () => {
+    const [first, later] = [Date.UTC(2026, 0, 1), Date.UTC(2026, 0, 2)];
+    for (const [createdAt, updatedAt, text] of [
+      [first, undefined, 'Created: 2026-01-01T00:00:00.000Z\nUpdated: Unknown'],
+      [undefined, later, 'Created: Unknown\nUpdated: 2026-01-02T00:00:00.000Z'],
+    ] as const) {
+      const route = { ...mockRoute, createdAt, updatedAt } as Route;
+      vi.mocked(mockClient.getRoute).mockResolvedValue(route);
+      expect(await getRoute(mockClient, { path: '/x', domain: 'links.example.com' })).toContain(
+        text,
+      );
+    }
+  });
+
+  // The API does not check this field, so anything can be under it
+  it('answers a change of a link as done whose note cannot become a text', async () => {
+    const route = { ...mockRoute, galleryNote: { toString: 'x' } } as unknown as Route;
+    vi.mocked(mockClient.updateRoute).mockResolvedValue(route);
+    const text = await updateRoute(mockClient, { path: '/x', domain: 'links.example.com' });
+    expect(text).toContain('\nNote: [object Object]');
   });
 
   describe('toggleRoute', () => {

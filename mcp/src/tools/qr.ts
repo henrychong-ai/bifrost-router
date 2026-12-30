@@ -15,7 +15,7 @@
 import type { EdgeRouterClient, QRCode } from '@bifrost/shared';
 import { isInvalidQRRow } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
-import { errorText, exactJson, storedText } from './stored-text.js';
+import { errorText, exactJson, storedText, storedTime } from './stored-text.js';
 
 /** A listed QR record that cannot be read (v1.38.0): marked, with the one thing to do. */
 export const UNREADABLE_QR_NOTE =
@@ -24,7 +24,7 @@ export const UNREADABLE_QR_NOTE =
 function formatQr(qr: QRCode): string {
   const lines = [
     `QR: ${storedText(qr.id)} (${qr.type})`,
-    `Domain: ${qr.domain}`,
+    `Domain: ${storedText(qr.domain)}`,
     ...(qr.description ? [`Description: ${storedText(qr.description)}`] : []),
     ...(qr.tags && qr.tags.length > 0 ? [`Tags: ${qr.tags.map(storedText).join(', ')}`] : []),
     `Payload: ${exactJson(qr.payload)}`,
@@ -34,8 +34,8 @@ function formatQr(qr: QRCode): string {
           `Linked route: ${storedText(`https://${qr.linkedRoute.domain}${qr.linkedRoute.path}`)} (dynamic — the image encodes the short URL while the route exists)`,
         ]
       : []),
-    `Created: ${new Date(qr.createdAt).toISOString()} by ${storedText(qr.createdBy)}`,
-    `Updated: ${new Date(qr.updatedAt).toISOString()}`,
+    `Created: ${storedTime(qr.createdAt)} by ${storedText(qr.createdBy)}`,
+    `Updated: ${storedTime(qr.updatedAt)}`,
   ];
   return lines.join('\n');
 }
@@ -169,7 +169,7 @@ export async function deleteQr(
     // re-created later with the id is another one
     const created =
       typeof result.createdAt === 'number'
-        ? ` Created ${new Date(result.createdAt).toISOString()}.`
+        ? ` Created ${storedTime(result.createdAt)}.`
         : ' Its stored record could not be read.';
     return `QR code deleted: ${storedText(result.id)} (hard delete; the audit log preserves the record).${created}`;
   } catch (error) {

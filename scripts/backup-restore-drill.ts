@@ -153,11 +153,8 @@ async function readManifest(
   }
 }
 
-/** Checks the backup in `directory` and unpacks it into a new private folder under `root`. */
-export async function runRestoreDrill(
-  { directory, routeCount }: DrillOptions,
-  root = tmpdir(),
-): Promise<DrillResult> {
+/** Checks the backup in `directory`. Nothing is unpacked, and nothing is written. */
+export async function readVerifiedBackup({ directory, routeCount }: DrillOptions) {
   const { manifest, fault, sha256: named } = await readManifest(directory);
   const bytes = await readRegular(
     join(directory, 'kv-routes.ndjson.gz'),
@@ -190,7 +187,25 @@ export async function runRestoreDrill(
   if (isOther || (manifest && !isManifestOf(manifest, archive))) {
     throw new DrillError(DRILL_ERRORS.mismatch);
   }
+  return {
+    bytes,
+    records,
+    countSource,
+    sha256,
+    manifest,
+    /** Why there is no manifest, when there is none. */
+    fault,
+    /** Whether the manifest names a checksum, which is then the archive's. */
+    isNamed: named !== undefined,
+  };
+}
 
+/** Checks the backup in `directory` and unpacks it into a new private folder under `root`. */
+export async function runRestoreDrill(
+  options: DrillOptions,
+  root = tmpdir(),
+): Promise<DrillResult> {
+  const { bytes, records, countSource, manifest, isNamed } = await readVerifiedBackup(options);
   const destination = await mkdtemp(join(root, 'bifrost-restore-'));
   try {
     await writeFile(join(destination, RECORDS_FILE), gunzipSync(bytes), {
@@ -212,7 +227,7 @@ export async function runRestoreDrill(
         overLineLimit: manifest.kv.skippedOverLineLimit ?? null,
         largeNumber: manifest.kv.skippedLargeNumber ?? null,
       },
-      sha256Matches: named === undefined ? null : true,
+      sha256Matches: isNamed ? true : null,
     },
     destination,
   };

@@ -99,6 +99,13 @@ describe('storedText', () => {
     expect(exactJson(undefined)).toBe('undefined');
   });
 
+  it('never throws on a value that cannot become a text', () => {
+    const odd = JSON.parse('{"toString":"x"}') as unknown;
+    expect(storedText(odd)).toBe('[object Object]');
+    expect(storedText([odd])).toBe('[object Array]');
+    expect(storedLines(odd)).toEqual(['[object Object]']);
+  });
+
   it('writes each hidden character as an escape', () => {
     expect(storedText('a\n\u2028\u202Eb')).toBe(`"a\\n\\u2028\\u202eb" ${EXACT_VALUE_MARK}`);
   });
@@ -155,7 +162,7 @@ function answers(
   };
   const code = {
     id: v,
-    domain,
+    domain: v,
     type: 'text',
     description: v,
     tags: [v, v],

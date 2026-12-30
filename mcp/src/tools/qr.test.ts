@@ -102,6 +102,41 @@ describe('QR MCP tool handlers', () => {
     );
   });
 
+  // A time that cannot be printed made a change that was applied a failure
+  it('answers every change of a code whose times cannot be read as done', async () => {
+    const qr = { ...sampleQr, createdAt: Number.MAX_VALUE, updatedAt: undefined };
+    const client = mockClient({
+      getQr: vi.fn<EdgeRouterClient['getQr']>().mockResolvedValue(qr as never),
+      createQr: vi.fn<EdgeRouterClient['createQr']>().mockResolvedValue(qr as never),
+      updateQr: vi.fn<EdgeRouterClient['updateQr']>().mockResolvedValue(qr as never),
+      deleteQr: vi
+        .fn<EdgeRouterClient['deleteQr']>()
+        .mockResolvedValue({ deleted: true, id: 'office-wifi', createdAt: Number.MAX_VALUE }),
+    });
+    const which = { id: 'office-wifi', domain: 'links.example.com' };
+    for (const text of [
+      await getQr(client, which),
+      await createQr(client, { ...which, type: 'wifi', payload: {} }),
+      await updateQr(client, { ...which, description: 'New' }),
+    ]) {
+      expect(text).not.toMatch(/^Error/);
+      expect(text).toContain('\nCreated: Unknown by api-key\nUpdated: Unknown');
+    }
+    const deleted = await deleteQr(client, which);
+    expect(deleted).toContain('QR code deleted: office-wifi');
+    expect(deleted).toContain(' Created Unknown.');
+  });
+
+  it('prints each time of a code beside its own name', async () => {
+    const qr = { ...sampleQr, createdAt: Number.MAX_VALUE, updatedAt: Date.UTC(2026, 0, 2) };
+    const client = mockClient({
+      getQr: vi.fn<EdgeRouterClient['getQr']>().mockResolvedValue(qr),
+    });
+    expect(await getQr(client, { id: 'office-wifi', domain: 'links.example.com' })).toContain(
+      '\nCreated: Unknown by api-key\nUpdated: 2026-01-02T00:00:00.000Z',
+    );
+  });
+
   it('deleteQr reports the hard delete', async () => {
     const result = await deleteQr(mockClient(), {
       id: 'office-wifi',

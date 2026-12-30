@@ -6,6 +6,19 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.63.0 (2026-12-30) — Bring missing links back from a backup
+
+**Why:** a backup could be checked and tried, but nothing could put its links back. MINOR under the Versioning rule: a new command. **No migration;** no new secret of the Worker, variable or permission. Deploy the Worker, and rebuild and reconnect the MCP server; the dashboard works as before.
+
+### Added
+
+- **`pnpm run backup:restore` adds the links and QR codes of a backup that are missing in the store.** `plan` changes nothing and writes a list to read; `write` adds what is on it. It never deletes, and writes nothing where it sees that something is. ⚠️ Nobody may edit links or QR codes during a run and for ten minutes after it. It was rehearsed with two records only: **rehearse it on your development or a scratch store first** ([docs/backup-restore.md](docs/backup-restore.md)).
+
+### Fixed
+
+- **The picture of a QR code leads to the address at which its link is served.** Before, it led to the path inside the stored record, which can be another one when somebody wrote the record past Bifrost.
+- **MCP tools: a stored time that cannot be printed reads `Unknown`.** That is a time that a link lacks, or one of a link or QR code that no date can hold. Before, reading, updating, switching or moving such a link was reported as failed, and reading, updating or deleting such a QR code, also when the change had worked.
+
 ## v1.62.1 (2026-12-29) — The backup alert no longer waits for the backups before
 
 **Why:** earlier backups that the storage did not hand over could keep the Slack alert after a backup from being sent. PATCH under the Versioning rule: fixes, and tests that measure better. **No migration;** no new secret, variable or permission. Deploy the Worker; the dashboard and the MCP server need no rebuild.

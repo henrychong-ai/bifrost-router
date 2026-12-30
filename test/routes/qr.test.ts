@@ -738,6 +738,20 @@ describe('QR API (v1.30.0 port seams)', () => {
         }),
       );
       expect(await image()).toBe(renderQrSvg(`https://${DOMAIN}/linked-img`, design));
+      // The Worker serves a link at its key, whatever path its record names, so both pictures
+      // lead there (v1.63.0)
+      const stored = newRoute({
+        path: '/elsewhere',
+        type: 'redirect',
+        target: 'https://example.com/t',
+      });
+      await env.ROUTES.put(
+        routeKey(DOMAIN, '/linked-img'),
+        JSON.stringify({ ...stored, createdAt: 1, updatedAt: 1 }),
+      );
+      expect(await image()).toBe(renderQrSvg(`https://${DOMAIN}/linked-img`, design));
+      const picture = await fetchSettled(authedJson('GET', `${BASE}/from-route?path=/Linked-Img/`));
+      expect(await picture.text()).toBe(renderQrSvg(`https://${DOMAIN}/linked-img`, design));
       // from-route refuses an unreadable route as every route read does
       await env.ROUTES.put(routeKey(DOMAIN, '/linked-img'), '{"broken"');
       const fromRoute = await fetchSettled(

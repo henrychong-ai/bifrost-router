@@ -205,9 +205,9 @@ async function resolveQrContent(c: Context<AppEnv>, record: QRCode): Promise<str
   if (record.linkedRoute) {
     const { domain, path } = record.linkedRoute;
     const route = await getRoute(c.env.ROUTES, domain, path);
-    if (route.status === 'ok') return `https://${domain}${route.value.path}`;
-    // The key's own path, as the lookup normalised it
-    if (route.status === 'invalid') return `https://${domain}${normalizePath(path)}`;
+    // The key's own path, as the lookup normalised it: the Worker serves the link there,
+    // whatever path its record names
+    if (route.status !== 'missing') return `https://${domain}${normalizePath(path)}`;
   }
   return serializePayload(record.type, record.payload);
 }
@@ -349,7 +349,9 @@ qrRoutes.get('/from-route', async c => {
 
   // Ephemeral: renders inline, writes nothing to KV — "Save as QR Code"
   // persists via POST /api/qr instead.
-  return svgResponse(c, renderQrSvg(`https://${domain}${route.value.path}`, design));
+  // The path it is served at, never the one in the record
+  const path = normalizePath(parsed.data.path);
+  return svgResponse(c, renderQrSvg(`https://${domain}${path}`, design));
 });
 
 qrRoutes.get('/:id/image', async c => {

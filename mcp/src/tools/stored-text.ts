@@ -69,6 +69,15 @@ function printsAsItIs(value: string): boolean {
   return !(value.match(EMOJI_OR_HIDDEN) ?? []).some(isHidden);
 }
 
+/** `String(stored)`, also for an object that cannot become a text (`{"toString": 1}`). */
+function asText(stored: unknown): string {
+  try {
+    return String(stored);
+  } catch {
+    return Object.prototype.toString.call(stored);
+  }
+}
+
 /**
  * A stored value as a tool prints it. An ordinary one is unchanged, byte for
  * byte. One with a line break or a hidden character (or one that begins with a
@@ -85,7 +94,7 @@ function printsAsItIs(value: string): boolean {
  * instructions (`SERVER_INSTRUCTIONS`) tell the client to read it as data.
  */
 export function storedText(stored: unknown): string {
-  const value = String(stored);
+  const value = asText(stored);
   if (printsAsItIs(value)) return value;
   // A combining mark would attach to the quotation mark before it
   const json = exactJson(value).replace(/^"(\p{M})/u, (_all, mark: string) => `"${escaped(mark)}`);
@@ -95,6 +104,16 @@ export function storedText(stored: unknown): string {
 /** `storedText`, for a place where an ordinary value stands in quotation marks. */
 export const quotedText = (value: string): string =>
   printsAsItIs(value) ? `"${value}"` : storedText(value);
+
+/**
+ * A stored time in milliseconds as `Date.toISOString()`, or `Unknown` when there is
+ * none or Date cannot hold it. Never throws: that would report a write that was
+ * applied as failed.
+ */
+export function storedTime(epochMs: unknown): string {
+  const date = new Date(typeof epochMs === 'number' ? epochMs : Number.NaN);
+  return Number.isNaN(date.getTime()) ? 'Unknown' : date.toISOString();
+}
 
 /**
  * A stored text that may have several lines, such as a note, as
@@ -107,7 +126,7 @@ export const quotedText = (value: string): string =>
  * of line break is lost.
  */
 export function storedLines(stored: unknown): string[] {
-  const value = String(stored);
+  const value = asText(stored);
   const lines = value.split(/\r?\n/);
   const readable = lines.every(line => printsAsItIs(line.replaceAll('\t', ' ')));
   if (lines.length === 1 || !readable) return [storedText(value)];

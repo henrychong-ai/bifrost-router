@@ -1,6 +1,6 @@
 {
   "name": "bifrost",
-  "version": "1.62.1",
+  "version": "1.63.0",
   "description": "Bifrost - Edge router with Cloudflare Workers and Hono",
   "type": "module",
   "private": true,
@@ -58,6 +58,7 @@
     "types:check": "wrangler types --include-env=false --check",
     "backup:drill": "tsx scripts/backup-restore-drill.ts",
     "backup:try": "tsx scripts/backup-local-restore-check.ts",
+    "backup:restore": "tsx scripts/backup-write-back.ts",
     "redaction:check": "node scripts/check-credential-redaction.mjs"
   },
   "keywords": [

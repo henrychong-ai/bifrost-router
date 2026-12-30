@@ -11,7 +11,7 @@ import type {
 } from '@bifrost/shared';
 import { isInvalidRouteRow, SUPPORTED_DOMAINS_LIST } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
-import { errorText, quotedText, storedText } from './stored-text.js';
+import { errorText, quotedText, storedText, storedTime } from './stored-text.js';
 
 /** The refusal of a transfer without both domains, naming which is missing. */
 export const transferDomainsError = (missing: string[]): string =>
@@ -97,11 +97,6 @@ function formatRouteList(routes: Array<Route | InvalidRouteRow>, domain: string)
   return lines.join('\n');
 }
 
-/** Route timestamps are epoch milliseconds — `src/kv/routes.ts` stamps them with `Date.now()`. */
-function formatRouteTimestamp(epochMs: number): string {
-  return new Date(epochMs).toISOString();
-}
-
 /**
  * Format route details for display
  */
@@ -137,8 +132,9 @@ function formatRouteDetails(route: Route, domain: string): string {
   lines.push(...formatGalleryDetails(route));
 
   lines.push('');
-  lines.push(`Created: ${formatRouteTimestamp(route.createdAt)}`);
-  lines.push(`Updated: ${formatRouteTimestamp(route.updatedAt)}`);
+  // Epoch milliseconds: `src/kv/routes.ts` stamps them with `Date.now()`
+  lines.push(`Created: ${storedTime(route.createdAt)}`);
+  lines.push(`Updated: ${storedTime(route.updatedAt)}`);
 
   return lines.join('\n');
 }
