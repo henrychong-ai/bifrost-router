@@ -1,15 +1,14 @@
-# React + TypeScript + Vite
+# Bifrost dashboard
 
-This template provides a minimal setup to get React working in Vite with HMR.
+The admin dashboard: a React single-page app, built with Vite. How to run it, and
+how to deploy its container: the root [README.md](../README.md), "Optional: Admin
+Dashboard". How it is built: [AGENTS.md](../AGENTS.md), "Dashboard".
 
-Currently, two official plugins are available:
-
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Babel](https://babeljs.io/) (or [oxc](https://oxc.rs) when used in [rolldown-vite](https://vite.dev/guide/rolldown)) for Fast Refresh
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/) for Fast Refresh
-
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+```bash
+pnpm -C shared build   # once, from the repository root
+pnpm -C admin dev      # port 3001; settings in admin/.env.local (admin/.env.example)
+pnpm -C admin test
+```
 
 ## Linting and formatting
 

@@ -9,7 +9,7 @@ Deploy them from **Cloudflare Dashboard → Security → WAF → Custom rules**,
 the API.
 
 > **Plan constraint:** the `matches` operator (regex) requires **Business or
-> Enterprise**. Every rule below is written with `contains` / `eq` only, so they
+> Enterprise**. No rule below uses it, so they
 > work on Free and Pro. If you are on Business+, you may prefer tighter regex
 > equivalents.
 
@@ -33,8 +33,8 @@ any Worker self-subrequest.
 ))
 ```
 
-Dashboard routes are deliberately **not** skipped — real browsers solve the
-challenge natively.
+Other paths are deliberately **not** skipped: real browsers solve the challenge
+natively.
 
 ---
 
@@ -52,9 +52,8 @@ that matters to you, add a *second, layered* rule at a sustained rate (for examp
 60 requests per 60 seconds) rather than lowering the burst cap, which legitimate
 tool-driven traffic may depend on.
 
-Bifrost's in-Worker `rate-limit` middleware runs **after** authentication and
-therefore counts only authenticated requests. Pre-auth probes pass through it —
-the edge is the layer that has to catch those.
+The Worker itself limits no rate: `src/middleware/rate-limit.ts` is there to use,
+but nothing mounts it. The edge is the layer that has to catch probes.
 
 **The dashboard is one client (v1.39.0).** The dashboard no longer calls the
 Worker from the browser: its container (nginx) proxies every `/api/` call and
@@ -117,10 +116,10 @@ strings, so the blast radius is contained — but check your own additions.
 403  https://bifrost.example.com/?file=..%2f..%2fetc%2fpasswd
 403  https://bifrost.example.com/?file=%2e%2e%2f%2e%2e%2fetc%2fpasswd
 403  https://bifrost.example.com/?file=..%5c..%5cwindows%5csystem32
-200  https://bifrost.example.com/?file=resume.pdf     ← legitimate, must NOT block
+404  https://bifrost.example.com/?file=resume.pdf     ← legitimate, must NOT be 403
 ```
 
-That last case matters most — a rule that blocks everything is not a passing test.
+The Worker answers the last one: 404 while no route is at `/`. It matters most — a rule that blocks everything is not a passing test.
 
 ---
 

@@ -244,11 +244,14 @@ pnpm -C mcp test:watch
 ```
 mcp/
 ├── src/
-│   ├── index.ts           # MCP server entry point (stdio)
+│   ├── index.ts           # Entry point (stdio)
+│   ├── server.ts          # The MCP server
+│   ├── dispatch.ts        # Validates each call's arguments, then runs its tool
 │   └── tools/
 │       ├── routes.ts      # Route management handlers
-│       ├── analytics.ts   # Analytics handlers
+│       ├── analytics.ts   # Analytics and audit log handlers
 │       ├── storage.ts     # R2 storage handlers
+│       ├── qr.ts          # QR code handlers
 │       └── *.test.ts      # Handler tests
 ├── package.json
 ├── tsconfig.json
@@ -263,7 +266,7 @@ The MCP server can manage routes for any domain configured in `shared/src/types.
 
 - API key is required for all operations
 - Supports 1Password secret injection (`op run`) to keep the key out of config files
-- The stdio server enforces the domain contract in its handlers (`requireDomain()` / `NO_DOMAIN_ERROR`) and advertises the JSON-Schema catalog to clients; the low-level SDK `Server` itself validates no arguments, so every other field is re-validated by the REST API
+- The server checks the arguments of every call with the tool's shared schema before it sends anything (`src/dispatch.ts`), and refuses a missing domain (`requireDomain()` / `NO_DOMAIN_ERROR`); the REST API validates again
 - Rate limiting handled by Cloudflare WAF
 
 ## Dependencies

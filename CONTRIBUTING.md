@@ -6,7 +6,8 @@ Thanks for your interest in contributing! This guide will help you get started.
 
 1. Fork and clone the repo
 2. Install dependencies: `pnpm install` (pnpm 12 through Corepack, see the README prerequisites; again after each pull)
-3. Start the dev server: `pnpm run dev`
+3. Build the shared package: `pnpm -C shared build` (again after each change in `shared/`)
+4. Start the dev server: `pnpm run dev`
 
 See the [Fork & Deploy Guide](README.md#fork--deploy-guide) in the README for full setup instructions including Cloudflare resource creation.
 
@@ -14,10 +15,9 @@ See the [Fork & Deploy Guide](README.md#fork--deploy-guide) in the README for fu
 
 1. Create a feature branch from `main`
 2. Make your changes
-3. Run the full test suite: `pnpm run test`
-4. Run linting: `pnpm run lint`
-5. Run type checking: `pnpm run typecheck`
-6. Submit a pull request
+3. While you work, run `pnpm run check:affected`: the static checks and the tests that your changes reach
+4. Before you submit, run the full gate: `pnpm run check`
+5. Submit a pull request
 
 ## Keeping the repository public-safe
 
@@ -38,7 +38,7 @@ This repository is public, and `pnpm run public:check` (in `pnpm run check` and 
 
 ## Build Dependencies
 
-The `shared` package must be built before `mcp`:
+The Worker, the dashboard and the MCP server use the built `shared` package, so build it first:
 
 ```bash
 pnpm -C shared build   # Build first

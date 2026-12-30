@@ -7,7 +7,6 @@
 > A free, self-hosted alternative to bit.ly and Rebrandly — built on Cloudflare Workers with zero server costs
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/tests-1218%20passing-brightgreen)]()
 [![TypeScript](https://img.shields.io/badge/TypeScript-7.1-blue)](https://www.typescriptlang.org/)
 [![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-orange)](https://workers.cloudflare.com/)
 
@@ -33,8 +32,8 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
 
 - **Dynamic Routing** — Configure routes via API without redeployment
 - **Three Route Types**:
-  - `redirect` — URL redirects (301, 302, 307, 308)
-  - `proxy` — Reverse proxy to external URLs
+  - `redirect` — URL redirects (301, 302, 307, 308) to an `https://`, `http://`, `mailto:` or `tel:` address
+  - `proxy` — Reverse proxy to external URLs, for sites that need no sign-in and no cookies from their server
   - `r2` — Serve content from R2 buckets
 - **Case-Insensitive Paths** — Visitors can use any case in the URL (`/LinkedIn`, `/LINKEDIN`, `/linkedin` all match the same route)
 - **KV-Powered** — Route changes propagate globally in seconds
@@ -47,14 +46,14 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
 - **Link-Naming Advice** (v1.38.0) — the route and QR dialogs flag file extensions, dates and version words in a link's name, as advice that never blocks a save
 - **User Guide** (v1.30.0) — in-dashboard guide (12 task-first sections) with a first-visit welcome dialog, contextual ? help links, an MCP integration tab, and dated changelog
 - **Operational Analytics** — domain-aware full URLs, redirect/proxy/service-page leaders, recent activity, period comparisons, and actionable traffic signals; Cloudflare Health Checks are excluded by default
-- **Wildcard Patterns** — Support for path patterns like `/blog/*`
+- **Wildcard Patterns** — Support for path patterns like `/blog/*`, at most eight levels deep before the `/*`
 - **R2 Storage Management** — Browse, upload, download, rename, move, and delete R2 objects via API and dashboard
 - **Range & Conditional R2 Serving** (v1.33.0) — byte-range resume and media seeking (206 with absolute `Content-Range`, suffix ranges included; `If-Range` strict since v1.49.0: one strong ETag or the exact `Last-Modified`, else the whole file; a range past the end gets 416), cache revalidation (304), and precondition failures (412), served straight from R2 with a quoted `ETag` and `Last-Modified` on every response. A HEAD is answered from the file's stored details, without reading the file. File routes answer GET and HEAD only: OPTIONS gets `204` and any other method `405`, both with `Allow: GET, HEAD, OPTIONS`
 - **Link Previews for File Routes** (v1.48.0) — an `r2` route can carry a preview title, description, image and video size; WhatsApp, LinkedIn, Slack, iMessage and similar link-preview fetchers get an Open Graph card while people still get the file. Opt-in per route, and dormant until you configure it (see "Optional: Link previews for file routes"). A picture of the file itself on the card is possible too, off until you turn it on
 - **Link Galleries** — one public page at the root of a link domain that lists only the links you mark for it, in your own colours, with a switch per domain for the page and for search engines. Off, and possible on no domain until you name one (see "Optional: Link galleries")
 - **CDN Cache Purge** — Purge Cloudflare edge cache globally for R2 objects via Zone Cache Purge API, automatically on every route and object mutation as well as on demand
 - **Route Domain Transfer** — Move routes between domains preserving configuration and audit trail
-- **R2 Backup System** — Automated daily KV route backups with health monitoring and optional Slack failure alerts (D1 covered by Time Travel)
+- **R2 Backup System** — Automated daily backups of routes and QR codes, only ever added, with health monitoring and optional Slack alerts; commands to check a downloaded backup, to try it on your computer, and to bring missing links and QR codes back (D1 covered by Time Travel). See [Backups](#backups-how-long-they-are-kept-and-whether-one-can-be-used)
 - **API Shield** — OpenAPI schema validation at the Cloudflare edge
 - **Built on Hono** — Fast, lightweight, TypeScript-first
 
@@ -90,7 +89,7 @@ This repo is designed as a forkable template. Follow these steps to deploy your 
 - Node.js 26.12.1 or later (see `.nvmrc`). It ships no Corepack; the next line installs it. The MCP server alone also builds and runs on Node.js 24.22.1 or later
 - [pnpm](https://pnpm.io/) 12, through Corepack 0.35.0 or newer: run `npm install --global corepack@0.37.0 && corepack enable` once (add `--force` if npm says that a `yarn` or `pnpm` command already exists). The version `package.json` pins then starts by itself inside the checkout. An older Corepack fails with `Cannot find module …/pnpm.cjs`
 - A [Cloudflare account](https://dash.cloudflare.com/sign-up) with Workers enabled (free plan works)
-- [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/install-and-update/) authenticated (`wrangler login`)
+- The [Wrangler CLI](https://developers.cloudflare.com/workers/wrangler/). Step 1 installs it with the other packages: write `pnpm exec wrangler` where a command below says `wrangler`, or install it globally. After Step 1 sign in once with `pnpm exec wrangler login`
 
 ### Step 1: Fork & Clone
 
@@ -132,6 +131,7 @@ wrangler d1 create bifrost-analytics
 wrangler r2 bucket create files              # Default file serving
 wrangler r2 bucket create assets             # Brand/static assets
 wrangler r2 bucket create bifrost-backups    # Automated backups, kept until you delete them (see "Backups")
+wrangler r2 bucket create bifrost-feedback   # Screenshots of the reports sent from the dashboard's Feedback page
 # Optional per-user buckets:
 # wrangler r2 bucket create files-user1
 # wrangler r2 bucket create files-user2
@@ -171,10 +171,17 @@ binding = "BACKUP_BUCKET"
 bucket_name = "bifrost-backups"
 preview_bucket_name = "bifrost-backups-dev"
 
-# Set your admin API domain
+[[r2_buckets]]
+binding = "FEEDBACK_BUCKET"
+bucket_name = "bifrost-feedback"
+preview_bucket_name = "bifrost-feedback-dev"
+
+# Set your admin API domain, and the address that /.well-known/security.txt names
+# (without it the file names security@example.com). Keep the other [vars]
 [vars]
 ENVIRONMENT = "production"
 ADMIN_API_DOMAIN = "bifrost.yourdomain.com"
+SECURITY_CONTACT_EMAIL = "security@example.com"   # your own address
 ```
 
 Also update the `[env.dev]` section with your dev domain.
@@ -188,7 +195,7 @@ missing or names a production resource. The resources need to exist only for
 bifrost-analytics-dev`, `wrangler r2 bucket create files-dev`, and so on);
 local `pnpm run dev` only names its own storage after them.
 
-> **Tip:** Remove any R2 bucket bindings and service bindings you don't need. The worker only requires KV (ROUTES) and D1 (DB) as minimum bindings.
+> **Remove what you do not have, in both environments.** Every bucket and every service that `wrangler.toml` names must exist, or the deployment fails: take out the `files-user…` buckets you did not create, and the `[[services]]` entry `your-site-worker`, or name a Worker of your own there. The Worker itself needs only KV (ROUTES) and D1 (DB). Without `BACKUP_BUCKET` there are no backups, and without `FEEDBACK_BUCKET` the Feedback page cannot store a report; `pnpm run check` expects both.
 
 The example `[env.dev]` repeats every binding with isolated placeholder
 resources because Wrangler environments do not inherit bindings. Replace both
@@ -209,7 +216,7 @@ export const SUPPORTED_DOMAINS = [
 
 This is one of several places. [AGENTS.md, "Adding a New Supported Domain"](AGENTS.md#adding-a-new-supported-domain) lists them all: without them the dashboard, the MCP tools or API Shield refuse the domain. Then run `pnpm -C shared build` again.
 
-Also update the R2 bucket arrays and `BUCKET_BINDINGS` map if you changed the bucket configuration.
+If you added or removed file buckets, change them everywhere: `R2_BUCKETS` in `src/types.ts` and `shared/src/types.ts`, `BUCKET_BINDINGS` and `Bindings` in `src/types.ts`, both environments of `wrangler.toml`, and the bucket lists in `openapi/bifrost-api.yaml`.
 
 **Optional: CDN Cache Purge** — To enable global cache purge for R2 objects, configure zone IDs and R2 custom domains in `shared/src/types.ts` (since v1.48.0; the Worker's `src/types.ts` re-exports them), then rebuild `shared` (`pnpm -C shared build`):
 
@@ -224,8 +231,6 @@ export const R2_BUCKET_CUSTOM_DOMAINS: Record<string, string[]> = {
 ```
 
 The same `R2_BUCKET_CUSTOM_DOMAINS` map decides which buckets can hold a link-preview image (see "Optional: Link previews for file routes"). The dashboard keeps its own copy for its file previews, `R2_BUCKET_CUSTOM_DOMAINS` in `admin/src/lib/constants.ts` (one domain per bucket): fill both.
-
-Then set up [Custom Domains](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) in the Cloudflare Dashboard to route traffic from your domains to the worker.
 
 ### Step 5: Run Database Migrations
 
@@ -248,6 +253,7 @@ wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0013_qr_recent.s
 wrangler d1 execute bifrost-analytics --remote --file=./drizzle/0014_link_galleries.sql
 
 # For local dev, use --local instead of --remote
+# For the dev environment: wrangler d1 execute bifrost-analytics-dev --env dev --remote --file=…
 ```
 
 > With `preview_database_id` set, Wrangler's output is misleading twice.
@@ -324,6 +330,8 @@ wrangler secret put FEEDBACK_SLACK_CHANNEL
 pnpm run deploy
 ```
 
+Then add each of your domains, the admin API's too, to the Worker as a [Custom Domain](https://developers.cloudflare.com/workers/configuration/routing/custom-domains/) in the Cloudflare Dashboard. Until then no address reaches it: `wrangler.toml` turns the `workers.dev` address off.
+
 [docs/secrets.md](docs/secrets.md) lists every secret: what it opens, how to change it, and what to do after a leak.
 
 ### Step 7: Verify
@@ -365,7 +373,7 @@ cat > admin/.env.local << 'EOF'
 DASHBOARD_DEV_API_URL=https://bifrost.yourdomain.com
 DASHBOARD_DEV_ADMIN_API_KEY=your-admin-api-key
 EOF
-pnpm --filter admin dev    # Runs on port 3001
+pnpm -C admin dev    # Runs on port 3001
 
 # Production (Docker): build from the repository root (no build arguments)
 docker build -f admin/Dockerfile -t bifrost-dashboard:latest .
@@ -772,6 +780,10 @@ than sent). The admin API allows no CORS origin.
 | `GET` | `/api/analytics/clicks` | Click records (paginated) |
 | `GET` | `/api/analytics/views` | View records (paginated) |
 | `GET` | `/api/analytics/clicks/:slug` | Stats for specific link (the slug without its leading `/`, as path segments; the root slug is `/api/analytics/clicks/`) |
+| `GET` | `/api/analytics/downloads`, `/api/analytics/proxy` | File downloads and proxy requests (paginated); with `/:path`, the stats of one |
+| `GET` | `/api/analytics/audit` | The audit log (paginated) |
+| `GET` | `/api/backups/health` | Backup health; read `status` in the answer (see "Optional: Backup failure alerts") |
+| `GET` | `/api/metadata/og?url=` | Open Graph preview of an address |
 | `GET` | `/api/storage/buckets` | List all R2 buckets |
 | `GET` | `/api/storage/purge-check` | Whether Cloudflare takes the key of the cache purges, asked with an address that no file or link belongs to |
 | `GET` | `/api/storage/pictures-left` | Pictures of files that could not be removed |
@@ -783,7 +795,16 @@ than sent). The admin API allows no CORS origin.
 | `POST` | `/api/storage/:bucket/rename` | Rename object within bucket (create-only; a link-preview image is refused, v1.48.0) |
 | `POST` | `/api/storage/:bucket/move` | Move object to different bucket (create-only; a link-preview image is refused, v1.48.0) |
 | `PUT` | `/api/storage/:bucket/metadata/:key` | Update object HTTP metadata |
+| `PUT` | `/api/storage/:bucket/comment/:key` | Set or clear the note on an object |
+| `POST` | `/api/storage/:bucket/media-address` | A signed address of one film, for the dashboard (120 seconds) |
 | `POST` | `/api/storage/:bucket/purge-cache/:key` | Purge CDN cache for R2 object (not of a read-only bucket: 403) |
+| `GET`, `POST` | `/api/qr` | List and create QR codes |
+| `GET`, `PUT`, `DELETE` | `/api/qr/:id` | Read, change and delete one; `GET /api/qr/:id/image` is its SVG |
+| `GET` | `/api/qr/from-route?path=` | The QR code of a route as an SVG, stored nowhere |
+| `GET`, `POST` | `/api/feedback` | List and submit feedback; `GET /api/feedback/export` exports it |
+| `GET`, `PATCH`, `DELETE` | `/api/feedback/:id` | Read, triage and delete one; `/attachment/:key` has its files |
+
+Parameters and answers are described in [`openapi/bifrost-api.yaml`](openapi/bifrost-api.yaml), but for `/api/metadata/og`.
 
 ### Analytics credential redaction (v1.36.0)
 
@@ -895,6 +916,13 @@ pnpm run lint         # Lint all packages
 pnpm run deploy:dev   # Deploy to dev environment
 ```
 
+For the admin API on `localhost:8787`, put these two lines into `.dev.vars` (git ignores it), and apply the migrations of Step 5 with `--local`. Without the second line the API answers only on the host in `wrangler.toml`:
+
+```
+ADMIN_API_KEY=any-key-for-local-work
+ADMIN_API_DOMAIN=localhost
+```
+
 ## Tech Stack
 
 | Layer | Technology | Version |
@@ -902,13 +930,13 @@ pnpm run deploy:dev   # Deploy to dev environment
 | **Language** | TypeScript | 7.1.2 |
 | **Framework** | [Hono](https://hono.dev/) | 4.13.28 |
 | **Runtime** | Cloudflare Workers | — |
-| **CLI** | Wrangler | 4.160.0 |
+| **CLI** | Wrangler | 4.177.0 |
 | **Validation** | Zod | 4.6.7 |
 | **ORM** | Drizzle ORM | 0.45.4 |
 | **Storage** | Cloudflare KV | — |
 | **Database** | Cloudflare D1 (analytics) | — |
 | **Object Storage** | Cloudflare R2 | — |
-| **Testing** | Vitest + @cloudflare/vitest-plugin | 5.1.2 / 1.7.0 |
+| **Testing** | Vitest + @cloudflare/vitest-plugin | 5.1.2 / 1.13.2 |
 | **Linting** | Oxlint + Biome (formatter) | — |
 | **Package Manager** | pnpm (workspaces) | 12.30.1 |
 | **Admin Dashboard** | React 19 + Vite 8 + Tailwind CSS 4 + shadcn/ui | — |

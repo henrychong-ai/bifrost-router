@@ -8,9 +8,9 @@ Guidance for AI coding agents (Claude Code, Codex and others) working with this 
 
 This repo is **public**. Keep every file fully sanitised at all times — `AGENTS.md`, `README.md`, `CHANGELOG.md`, and all `docs/*.md`: no organisation-internal specifics, real Cloudflare account/zone/KV/D1 IDs, internal hostnames, personal filesystem paths, or private repo names. Use generic placeholders (`example.com`, `your-cloudflare-account-id`, `your-1password-account`, etc.). Re-check on every commit.
 
-**Nothing from any other repository or deployment.** This template is
-maintained alongside private deployments of the same code. Nothing here
-names, links or describes them, or any organisation or person behind them:
+**Nothing from any other repository or deployment.** Nothing here
+names, links or describes another repository or a deployment of this code, or
+an organisation or person behind one:
 no repository, organisation or product names, hostnames or domains, versions
 or commit hashes of another repository, ticket keys from any tracker
 (`ABC-123`), and no porting or review narrative ("ported from …", "as …
@@ -215,12 +215,12 @@ pnpm run changelog:generate # Regenerate src/generated/changelog-text.ts from CH
 pnpm run dev
 
 # Terminal 2: Dashboard
-pnpm --filter admin dev  # Port 3001
+pnpm -C admin dev  # Port 3001
 ```
 
 **Config files:**
 - `admin/.env.local`: `DASHBOARD_DEV_API_URL=http://localhost:8787` and `DASHBOARD_DEV_ADMIN_API_KEY`, read only by the Vite dev server's `/api` proxy (`admin/dev-api-proxy.ts`), never by the bundle. Never name them `VITE_*`: Vite hands every `VITE_` variable to the browser
-- `.dev.vars`: `CLOUDFLARE_API_TOKEN` (for zone cache purge in local dev)
+- `.dev.vars`: `ADMIN_API_KEY`, and `ADMIN_API_DOMAIN=localhost` (else the admin API answers 404 on `localhost`, because the value in `wrangler.toml` names another host); `CLOUDFLARE_API_TOKEN` for zone cache purge in local dev
 
 ## Deployment
 
@@ -238,7 +238,7 @@ pnpm run deploy
 
 | Trigger | Actions |
 |---------|---------|
-| Push to any branch / PR | Gitleaks → Public sanitisation → Commit sanitisation (messages and files of the commits the run adds) → Lint → Boundary-read gate → Name-keyed read gate → Format → Typecheck → Tests + coverage → Runtime types → Dashboard build → changelog and dashboard size gates → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
+| Push to any branch / PR | Gitleaks → Lint → Boundary-read gate → Name-keyed read gate → Format → Typecheck → Tests + coverage → QR decoder tests → Public sanitisation → Commit sanitisation (messages and files of the commits the run adds) → Script gates (`test:gates`) → Changelog freshness → Runtime types → Dashboard build → changelog and dashboard size gates → performance gates → production/development Wrangler dry-runs; in parallel, the `dashboard-container` job builds both dashboard images and runs `pnpm run check:dashboard-container` (Docker, v1.40.0) |
 | Version tag (`v1.2.3`) | No run, and no deployment is enabled by default. The run for the tag's branch tests the same commit: trust the tag only once that run has finished green, and re-run it if it failed or was cancelled. Other tags still run CI |
 | Manual dispatch | Same CI checks |
 
@@ -308,7 +308,7 @@ because Dependabot raises them in `ci.yml` only: raise them in the example too.
 
 ### R2 Buckets
 
-`files` (default), `assets`, `files-user1`, `files-user2`, `files-user3`, `files-user4`, `files-user5`, `files-user6`, `bifrost-backups`
+`files` (default), `assets`, `files-user1`, `files-user2`, `files-user3`, `files-user4`, `files-user5`, `files-user6`, `bifrost-backups`; and `bifrost-feedback`, which no storage endpoint reaches (`FEEDBACK_BUCKET`)
 
 ## Supported Domains
 
@@ -421,7 +421,10 @@ interface KVRouteConfig {
 | `POST /api/storage/:bucket/rename` | Rename object within bucket (create-only; a link-preview image source is refused) |
 | `POST /api/storage/:bucket/move` | Move object to different bucket (create-only; a link-preview image source is refused) |
 | `PUT /api/storage/:bucket/metadata/:key` | Update metadata, with `expectedVersion` of that version only |
+| `PUT /api/storage/:bucket/comment/:key` | Set or clear the note on a file, with `expectedComment` |
 | `POST /api/storage/:bucket/purge-cache/:key` | Purge CDN cache for object (403 for a read-only bucket: no address serves it) |
+| `GET /api/backups/health` | Backup health ([Backup System](#backup-system)) |
+| `/api/qr`, `/api/feedback` | [QR codes](#qr-codes-v1300) and the [feedback queue](#feedback-work-queue-v1260-p0-p3-priority-since-v1340) |
 
 **Domain on writes:** every domain-scoped write — route create, update, delete, seed and migrate, and QR create, update and delete — names its domain in `?domain=` or the `X-Domain` header, and the two must agree when both are sent. Omitting it, or sending conflicting values, answers 400 and writes nothing (`src/routes/request-context.ts` → `getRequiredDomainFromRequest`, `MISSING_DOMAIN_ERROR`). There is no default: the admin host (`ADMIN_API_DOMAIN`, `bifrost.example.com` in the example config) is itself a supported domain, so the old fallback wrote a domainless request into the admin host's namespace without an error. Reads that need one domain (a route by `path`, QR codes) still default to `ADMIN_API_DOMAIN` (`getDomainOrDefaultFromRequest`), and only when that value is itself a supported domain; otherwise they answer 400. **Conflicting selectors are refused on the route and QR endpoints:** the check lives in `getDomainFromRequest`, which the route and QR resolvers go through, so an `X-Domain` header and a `?domain=` that disagree answer 400 `Conflicting domain parameters` on route lists, single-domain reads and writes alike (an empty selector counts as absent). The analytics endpoints read only `?domain=` and ignore `X-Domain`. Transfer takes `fromDomain` and `toDomain` in its body; normalize-case covers every domain. In `openapi/bifrost-api.yaml` the write operations use `DomainQueryWrite`, optional in the spec because the header can carry the domain instead.
 
@@ -470,6 +473,8 @@ R2 has no transaction over two objects, no conditional delete and no condition o
 | `GET /api/analytics/clicks` | Paginated click records |
 | `GET /api/analytics/views` | Paginated view records |
 | `GET /api/analytics/clicks/:slug` | Stats for specific link |
+| `GET /api/analytics/downloads`, `GET /api/analytics/proxy` | Paginated file downloads and proxy requests; with `/:path`, the stats of one |
+| `GET /api/analytics/audit` | Paginated audit log |
 
 **Summary query params:** `domain`, `days` (1-365), `country`, `search`,
 `includeMonitoring` (Cloudflare Health Checks are excluded by default).
@@ -2066,7 +2071,7 @@ In-dashboard feedback (bug / feature / question / other). Each submission is a s
 
 ### Working the feedback queue (AI triage workflow)
 
-How an AI agent reviews, processes, and recommends action on the queue. **There are no feedback MCP tools in this repo** — the stdio `mcp/` server covers routes / analytics / storage only, so use the **REST API** (`X-Admin-Key` or `Authorization: Bearer <ADMIN_API_KEY>`) or the dashboard Feedback page.
+How an AI agent reviews, processes, and recommends action on the queue. **There are no feedback MCP tools in this repo** — the stdio `mcp/` server covers routes, analytics, storage and QR codes only, so use the **REST API** (`X-Admin-Key` or `Authorization: Bearer <ADMIN_API_KEY>`) or the dashboard Feedback page.
 
 **Review** — `GET /api/feedback?status=new&sort=oldest` for the untriaged queue, longest-waiting first; `GET /api/feedback/:id` for the full item (description + `context_json` route / app version / CF ray id); `GET …/attachment/:key` for screenshots + the capture bundle (recent console errors / failed requests, credential-redacted).
 
@@ -2185,7 +2190,7 @@ D1 analytics are **not** backed up to R2. Cloudflare D1 Time Travel provides aut
 
 **Database:** `bifrost-analytics` (`your-d1-database-id`)
 **Region:** the location you choose when you create the database
-**Tables:** `link_clicks`, `page_views`, `file_downloads`, `proxy_requests`, `audit_logs`, `gallery_links` and `gallery_settings` (the [link galleries](#link-galleries-off-by-default); the first is derived from the routes and rebuilt by the half-hourly comparison), and (v1.41.0) `qr_recent`, a two-minute working set of recent QR creates that Time Travel need not restore (an empty table only delays a new code's listing until KV catches up)
+**Tables:** `link_clicks`, `page_views`, `file_downloads`, `proxy_requests`, `audit_logs`, `file_comments` (the notes on files), `feedback` and `counters`, `unified_traffic_events`, `r2_event_seen`, `r2_event_correlations` and `poll_cursors` (the external audit capture), `gallery_links` and `gallery_settings` (the [link galleries](#link-galleries-off-by-default); `gallery_links` is derived from the routes and rebuilt by the half-hourly comparison), and (v1.41.0) `qr_recent`, a two-minute working set of recent QR creates that Time Travel need not restore (an empty table only delays a new code's listing until KV catches up)
 
 **Size of the database.** After the daily backup, whatever its outcome, the cron writes one log line `Database size` with the megabytes (`reportDatabaseSize`, `src/db/size-watch.ts`; D1 gives the size with every answer). From 2,000 MB on the line is a warning, every day, and a notice goes to the channel of the backup alerts, if one is set ([Slack notices](#slack-notices-optional-off-by-default)); one that is not delivered logs `Database size notice not sent`. Cloudflare stops a D1 database at 10 GB on the paid Workers plan; a full one loses visits and audit rows silently, while feedback, the notes on files and the settings of the link galleries fail visibly. ⚠️ On the free plan the limit is 500 MB: lower `DATABASE_WARN_BYTES` and `DATABASE_LIMIT_BYTES` there. **What to do then:** find the table that grows (`SELECT COUNT(*)` per table, or `wrangler d1 insights`), look for the traffic behind it, and decide what to move elsewhere or delete. Nothing deletes rows of the four visit tables or of the audit log by itself. `unified_traffic_events` has a retention, and four small tables are kept short by the code: `qr_recent`, `gallery_links`, `r2_event_seen` and `r2_event_correlations`. Development has no crons, so nothing is logged there.
 
@@ -2212,8 +2217,8 @@ wrangler d1 time-travel info bifrost-analytics
 React 19 SPA built with Vite 8, Tailwind CSS 4, shadcn/ui, TanStack Query, and React Router v8.
 
 ```bash
-pnpm --filter admin dev      # Dev server on port 3001
-pnpm --filter admin build    # Production build
+pnpm -C admin dev            # Dev server on port 3001
+pnpm -C admin build          # Production build
 pnpm -C admin lint           # Lint (oxlint)
 ```
 
@@ -2374,7 +2379,7 @@ preview id beside the production binding while it deploys `database_id`.
 **Oxlint** (primary linter) with native plugins: typescript, unicorn, oxc, import, promise, node, vitest, react, jsx-a11y (the `plugins` list replaces Oxlint's defaults, so all are listed). Config: `.oxlintrc.json` — the only name Oxlint auto-discovers; it is found from the repo root and from `admin/`. The `style` category is off.
 **Biome** formats and sorts imports: the scripts run `biome check` (the formatter plus the `organizeImports` assist; Biome's linter is off). Config: `biome.json`, whose `$schema` matches the installed Biome (run `pnpm exec biome migrate --write` after an upgrade). The byte-pinned credential-policy files and the vendored `admin/src/components/ui/**` are not import-sorted, so neither is rewritten.
 **Commit message:** `.husky/commit-msg` runs the public check's `--commit-msg` mode (see [Public repository](#public-repository--sanitisation-mandatory)).
-**Pre-commit:** `.husky/pre-commit` runs gitleaks, then lint-staged with `lint-staged.config.mjs` (the lint template's globs): `oxlint --fix` and `biome check --write` on staged TypeScript and JavaScript, `biome check --write` on CSS and JSON. Oxlint takes `--no-error-on-unmatched-pattern`, so a commit whose only script files are ones `.oxlintrc.json` ignores (such as `*.config.mjs`) does not fail on "No files found to lint".
+**Pre-commit:** `.husky/pre-commit` runs gitleaks, then lint-staged, then the public check on what is staged. lint-staged uses `lint-staged.config.mjs` (the lint template's globs): `oxlint --fix` and `biome check --write` on staged TypeScript and JavaScript, `biome check --write` on CSS and JSON. Oxlint takes `--no-error-on-unmatched-pattern`, so a commit whose only script files are ones `.oxlintrc.json` ignores (such as `*.config.mjs`) does not fail on "No files found to lint".
 **No ESLint.** React Fast Refresh's check is Oxlint's `react/only-export-components` (with `allowConstantExport`), so the dashboard needs no residual ESLint; the rule is off in the vendored `admin/src/components/ui/**`.
 
 **Lint scope:** `pnpm run lint` runs Oxlint over the whole workspace, `scripts/` included. `ignorePatterns` skips build and tool output (`dist`, `coverage`, `.wrangler`), generated code (`src/generated/**`), the `drizzle/` migrations, and `*.config.js`/`*.config.mjs` as in the lint template; the TypeScript config files (`vite.config.ts`, `vitest.config.ts`, `drizzle.config.ts`) are linted.
@@ -2386,7 +2391,7 @@ preview id beside the production binding while it deploys `database_id`.
 **Type-aware rules not adopted yet (off):** turning `typeAware` on enables every type-aware rule in the `correctness` and `suspicious` categories; the rest are off explicitly in `.oxlintrc.json` until each is adopted on its own:
 - `typescript/no-unsafe-type-assertion` — off for good. No lint rule sees a typed KV read or `json<T>()`, so reads that cross a trust or storage boundary are validated at the boundary instead and the forms that skip it are gated by `scripts/check-boundary-reads.mjs` (see [Validate at the boundary](#validate-at-the-boundary-v1380))
 - `typescript/unbound-method` — its hits are `expect(client.method)` in tests, which hands vitest the mock itself
-- `await-thenable`, `no-array-delete`, `no-base-to-string`, `no-duplicate-type-constituents`, `no-for-in-array`, `no-implied-eval`, `no-meaningless-void-operator`, `no-misused-spread`, `no-redundant-type-constituents`, `no-unnecessary-boolean-literal-compare`, `no-unnecessary-template-expression`, `no-unnecessary-type-arguments`, `no-unnecessary-type-parameters`, `no-useless-default-assignment`, `require-array-sort-compare`, `restrict-template-expressions` (all `typescript/`) — not yet adopted; in the type-checked code they currently flag only one line of the vendored shadcn `form.tsx`
+- `await-thenable`, `no-array-delete`, `no-base-to-string`, `no-duplicate-type-constituents`, `no-for-in-array`, `no-implied-eval`, `no-meaningless-void-operator`, `no-misused-spread`, `no-redundant-type-constituents`, `no-unnecessary-boolean-literal-compare`, `no-unnecessary-template-expression`, `no-unnecessary-type-arguments`, `no-unnecessary-type-parameters`, `no-useless-default-assignment`, `require-array-sort-compare`, `restrict-template-expressions` (all `typescript/`) — not yet adopted
 
 **Oxlint rules off everywhere (each does not apply to this stack):**
 - `react/react-in-jsx-scope` — the dashboard uses the automatic JSX runtime (`"jsx": "react-jsx"`); `React` need not be in scope
@@ -2398,7 +2403,7 @@ preview id beside the production binding while it deploys `database_id`.
 
 **Oxlint override — test setup files:** `import/no-unassigned-import` is off for `test/setup.*`, `*.setup.*` and `setupTests.*`, as in the lint template.
 
-**Oxlint override — files outside every tsconfig (`test/**`, `scripts/**`, `shared/src/**/*.test.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. Except for the root tests no tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; most scripts are plain JavaScript; those in TypeScript have a project, `scripts/tsconfig.json`), so tsgolint has no type information for them and the rules cannot judge the code. The non-type-aware rules still run. The root tests have a project now (`test/tsconfig.json`), so the rules can be turned on for them, one at a time.
+**Oxlint override — files outside every tsconfig (`test/**`, `test-support/**`, `scripts/**`, `shared/src/**/*.test.ts`, `shared/src/**/*.test-support.ts`, `mcp/src/**/*.test.ts`, `**/vitest.config.ts`, `drizzle.config.ts`) — known gap:** every adopted type-aware rule is off. Except for the root tests no tsconfig includes these files (`shared` and `mcp` exclude their tests from the build; most scripts are plain JavaScript; those in TypeScript have a project, `scripts/tsconfig.json`), so tsgolint has no type information for them and the rules cannot judge the code. The non-type-aware rules still run. The root tests have a project now (`test/tsconfig.json`), so the rules can be turned on for them, one at a time.
 
 **Oxlint rule options:** `no-underscore-dangle` takes `allow: ["__APP_VERSION__", "_internal"]` — Vite's build-time version define and the `_internal` test seams exported by the audit poller and the R2 event consumer. Function parameters keep the `^_` unused convention (the rule allows them); an unused local is removed rather than renamed `_x`, which the rule flags. `vitest/expect-expect` takes `assertFunctionNames: ["expect", "expect*"]`, so a test asserting through a helper named `expect…` counts as having an assertion. `jsx-a11y/label-has-associated-control` takes `controlComponents: ["Input", "Select", "Switch"]` and `depth: 3`, so a `<label>` wrapping a shadcn control counts as associated; a sibling label needs `htmlFor` and the control an `id` (on a Select, the `SelectTrigger`).
 
@@ -2425,8 +2430,8 @@ preview id beside the production binding while it deploys `database_id`.
 | Root tests (`test/tsconfig.json`) | on | on | on | **off**, as the Worker |
 
 - No tsconfig sets `baseUrl` (an error in TypeScript 7); `paths` is relative to the tsconfig. `types` is `[]` by default, so every project lists its own.
-- **`exactOptionalPropertyTypes` is off for the dashboard app.** 43 findings: 39 need only the own-type widening below, but the other four pass possibly-undefined props to third-party components (Radix `Select` `value` twice, and the vendored shadcn `dropdown-menu` `checked` and `sonner` `theme`). Satisfying those means leaving React props out in vendored `components/ui/**` and relying on each library reading an omitted prop as it reads `undefined`, which no dashboard test renders.
-- **`noUncheckedIndexedAccess` is off for the Worker.** One of its 16 sites is in `src/utils/credential-redaction.ts`, which is byte-pinned (`pnpm run redaction:check`), and a compiler flag cannot be switched off for one file. Correct that file as a revision of the policy first ([docs/credential-redaction.md](docs/credential-redaction.md), Maintenance), then turn the flag on.
+- **`exactOptionalPropertyTypes` is off for the dashboard app.** 43 findings: 42 are in the dashboard's own code and tests, and one passes a possibly-undefined `theme` to a third-party component in the vendored `components/ui/sonner.tsx`. Satisfying that one means leaving the prop out there and relying on the library reading an omitted prop as it reads `undefined`, which no dashboard test renders.
+- **`noUncheckedIndexedAccess` is off for the Worker.** One of its 12 sites is in `src/utils/credential-redaction.ts`, which is byte-pinned (`pnpm run redaction:check`), and a compiler flag cannot be switched off for one file. Correct that file as a revision of the policy first ([docs/credential-redaction.md](docs/credential-redaction.md), Maintenance), then turn the flag on.
 - **Fix convention under `exactOptionalPropertyTypes`:** an own interface that is handed `{ key: maybeUndefined }` declares `key?: T | undefined`; a platform option bag (KV `list`, `fetch` init, R2 `put`) has the key left out with `...(x !== undefined && { x })`. No casts.
 - **Vendored deviation:** `admin/src/components/ui/chart.tsx` reads `?.['fill']` (bracket form) for `noPropertyAccessFromIndexSignature`, because a compiler flag cannot be switched off for one file. Re-apply it if the component is regenerated.
 - **The bundle reads no `import.meta.env` variable (v1.39.0).** `admin/src/vite-env.d.ts` declares none; `scripts/check-dashboard-security.test.mjs` fails on a `VITE_` read in dashboard source. A bracket read (`import.meta.env['VITE_X']`) would make Vite inline the whole env object.

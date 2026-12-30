@@ -6,7 +6,7 @@ this file in the same change that opens or closes an item; the
 line against the list in AGENTS.md → Public repository before you commit it. A
 limit that nothing here can lift (KV has no compare-and-set, R2 no conditional
 delete) is described in AGENTS.md or beside the code, not listed here. Every item
-was checked against the code of v1.61.0, those on backups against v1.62.0.
+was checked against the code of v1.63.0.
 
 ## P1 — correctness and operations
 
@@ -43,6 +43,9 @@ None open.
 - **A folder listing grows with the backups, without a limit.** Without a lifecycle rule health lists every folder of `daily/` on every call, one page for 1,000 days. List from the start of the last weeks (`startAfter`).
 - **The restore tool has not met everything Cloudflare can answer.** `pnpm run backup:restore` (`scripts/backup-write-back.ts`) was rehearsed with two records. Not seen live: an answer that there are too many requests (HTTP 429), a store of more than 1,000 keys, whose list has more than one page, many records in one run, and a token with only the permission Workers KV Storage: Edit. The tests play the first three. Try each on a scratch store, and correct `docs/backup-restore.md`.
 - **The picture of a QR code can miss a link with a very unusual address.** `src/routes/qr.ts` puts the stored path into the address as it is. A browser turns a backslash into a slash and drops a space at the end, so the code for `/sale\new` opens `/sale/new`. Encode the path, and leave ordinary addresses as they are printed today.
+- **The Tailscale image and the plain dashboard image use one tag.** `.github/workflows/ci-cd.yml.example` pushes the Tailscale image as `latest`; `admin/docker-compose.prod.yml` pulls `latest` as the plain one, which then stops without `TAILSCALE_AUTHKEY`, and `admin/docker-compose.tailscale.yml` expects `:tailscale`. Push it under that tag.
+- **Small texts in the code that no longer fit.** `/api/metadata/og` is missing in `openapi/bifrost-api.yaml`; `test/r2-bucket-consistency.test.ts` names a checklist in `AGENTS.md` that is not there; a comment in `admin/src/lib/constants.ts` names the wrong file; `wrangler.toml` writes `link.example.com` for `links.example.com`, and has no line for `SECURITY_CONTACT_EMAIL`.
+- **Check rule 1 of `docs/cloudflare-waf.md` against Cloudflare's documentation:** a custom rule may be able to skip Super Bot Fight Mode only, not Bot Fight Mode.
 - **The restore tool cannot see an edit made in the same minute.** KV has no write that needs the key to be free, so nobody may edit during a run (`docs/backup-restore.md`). If KV gets such a write, use it in `put`.
 - **The schema upload leaves the operations to the operator.** `scripts/upload-api-shield.mjs` stores the schema, but API Shield checks an operation only once it is saved in the zone, and in block mode it refuses a body over the plan's limit, such as a QR code with a logo. Let the script add the missing operations, but for those with long bodies: on every plan below Enterprise block is the only action.
 - **The schema upload reads the first page of the zone's schemas only.** An earlier schema on a later page is not deleted, and a new one there is not seen as enabled, so nothing is deleted (`listSchemas`, `scripts/upload-api-shield.mjs`). Read every page.
@@ -51,7 +54,7 @@ None open.
 
 ## P3 — tidy-ups
 
-- **Most tests name the domains of this template.** 110 test files write `links.example.com`, and many of them fail in a fork that has put its own domains into `SUPPORTED_DOMAINS`. Take them from that list, as `scripts/backup-restore.test.mjs` does.
+- **Most tests name the domains of this template.** 111 test files write `links.example.com`, and many of them fail in a fork that has put its own domains into `SUPPORTED_DOMAINS`. Take them from that list, as `scripts/backup-restore.test.mjs` does.
 - **Hono 5.** A major upgrade, as its own change.
 - **Turn on `noUncheckedIndexedAccess` for the Worker.** `pnpm exec tsc --noEmit -p . --noUncheckedIndexedAccess` reports 12 errors in 6 files under `src/`. One is in `src/utils/credential-redaction.ts`: change it together with its tests and its pin (`credential-redaction.json`, `pnpm run redaction:check`).
 - **A development environment is not told apart in two places.** R2 events name the physical bucket (`files-dev`) and routes the binding's (`files`), so the event consumer's preview-image check does not run there. And `R2_BUCKET_CUSTOM_DOMAINS` has one set of domains, so a card served in development points at the production address. Map bucket names to bindings, and give each environment its domains.
