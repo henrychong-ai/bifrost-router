@@ -184,7 +184,7 @@ with an error and the route is left untouched.
 | `get_qr` | Get a QR code record (payload, design, linked route) |
 | `create_qr` | Create a QR code (url/text/vcard/wifi; url may link a route for dynamic-QR semantics; vcard is encoded as vCard 3.0) |
 | `update_qr` | Update description/tags/payload/design/route link (type is immutable) |
-| `delete_qr` | Delete a QR code (hard delete; the audit log preserves the record) |
+| `delete_qr` | Delete a QR code for good. A copy goes to the audit log if it can be written there, without the password and user names of a Wi-Fi code; of a code that cannot be read, at most its address |
 | `get_route_qr` | Render an ephemeral QR SVG for an existing route |
 
 **Contact cards (v1.42.0).** A `vcard` payload is encoded as a vCard 3.0. Fields: `firstName`, `surname`, `displayName` (optional; the name the phone shows, default "First Surname"), `org` (company), `title`, `phones` (up to 3, each `{number, type}`: `work` is the person's own number and becomes the preferred one, `main` the office line, `cell`, and `fax`), `email`, `url` (a bare domain gets `https://`, and `//example.com` becomes `https://example.com`), and `address` (`street`, `city`, `region`, `postcode`, `country`). At least one of `firstName`, `surname`, or `displayName`, and the name the card shows (`displayName`, else first name and surname) needs a letter or digit in any script, so a name of only invisible characters, symbols or emoji is refused; each field at most 128 characters; the encoded card at most 1,024 bytes. The legacy `name` (instead of the name fields) and `phone` (instead of `phones`) are still accepted. `update_qr` replaces the payload whole. Example:

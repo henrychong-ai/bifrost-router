@@ -3,10 +3,10 @@ import { KV_BULK_GET_MAX_KEYS } from '../backup/kv';
 import type { KVRouteConfig } from '../types';
 import {
   type BoundaryRead,
-  guard,
   logInvalidBoundary,
   readKvJson,
   readStoredJson,
+  type Validator,
 } from '../utils/boundary';
 import { errorName } from '../utils/error-name';
 import { fitsKvKey, isRouteKey } from './schema';
@@ -41,7 +41,19 @@ export function isStoredRoute(value: unknown): value is KVRouteConfig {
   return isStoredRouteShape(value);
 }
 
-const storedRoute = guard(isStoredRoute);
+/**
+ * A stored route as every reader gets it: without a `domain` of its own. The key says the
+ * domain, and a record written outside the API can hold another one, or one that is no
+ * text. A record without the field, as the API writes them, is handed on as it is.
+ */
+const storedRoute: Validator<KVRouteConfig> = {
+  safeParse(value) {
+    if (!isStoredRoute(value)) return { success: false };
+    if (!Object.hasOwn(value, 'domain')) return { success: true, data: value };
+    const { domain: _domain, ...route } = value as KVRouteConfig & { domain?: unknown };
+    return { success: true, data: route };
+  },
+};
 
 /**
  * One stored route by its exact KV key, as a boundary read, WITHOUT the log

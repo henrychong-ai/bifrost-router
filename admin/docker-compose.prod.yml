@@ -1,4 +1,9 @@
 # Production compose file - pulls pre-built image from GHCR
+# It is the plain image (admin/Dockerfile): build it from the repository root and push it
+# yourself, because the deployment example (.github/workflows/ci-cd.yml.example) pushes only
+# the one with Tailscale, as `:tailscale`, for docker-compose.tailscale.yml:
+#   docker build -f admin/Dockerfile -t ghcr.io/your-username/bifrost-dashboard:latest .
+#   docker push ghcr.io/your-username/bifrost-dashboard:latest
 # Deploy on your server: docker compose -f docker-compose.prod.yml pull && docker compose -f docker-compose.prod.yml up -d
 
 services:

@@ -112,6 +112,36 @@ describe('purgeRouteUrl', () => {
     expect(result.urls).toEqual(['https://links.example.com/docs/report-2026']);
   });
 
+  it.each([
+    '/',
+    '/report',
+    '/docs/q1 report (final)/v1.2_a-b~c',
+    '/café/報告/❤️',
+    "/it's!*",
+    '/a"<b>`{c}',
+    '/sale\\new',
+    '/sale ',
+    '/p?x#y%3fz',
+  ])('sends for %j what it sent before v1.63.1', async path => {
+    const before = path.split('/').map(encodeURIComponent).join('/');
+    const { urls } = await purgeRouteUrl('links.example.com', path, 'test-token');
+    expect(urls).toEqual([`https://links.example.com${before}`]);
+  });
+
+  it('names the address that a browser asks for, never that of another link (v1.63.1)', async () => {
+    for (const [path = '', ...asked] of [
+      ['/a/../b', '/a%2F../b'],
+      ['/..', '/%2F..'],
+      // Dropped by the URL parser, which would leave the address of `/promo`
+      ['/pro\tmo', '/pro%09mo'],
+      // A browser leaves these as they are, and so does the cache. Gallery pages wrote them encoded
+      ['/r&d/a+b,c;d=e:f@g$h', '/r&d/a+b,c;d=e:f@g$h', '/r%26d/a%2Bb%2Cc%3Bd%3De%3Af%40g%24h'],
+    ]) {
+      const { urls } = await purgeRouteUrl('links.example.com', path, 'test-token');
+      expect(urls).toEqual(asked.map(one => `https://links.example.com${one}`));
+    }
+  });
+
   it('degrades to purged=0 without an API token instead of throwing', async () => {
     const result = await purgeRouteUrl('links.example.com', '/report');
 

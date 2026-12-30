@@ -80,6 +80,20 @@ describe('cors middleware', () => {
     });
   });
 
+  it('names no header to read unless it is told to: nothing sends one (v1.63.1)', async () => {
+    const app = new Hono<AppEnv>();
+    app.use('*', cors());
+    app.get('/test', c => c.json({ success: true }));
+
+    const response = await app.fetch(
+      new Request('http://localhost/test', { headers: { Origin: 'https://example.com' } }),
+      env,
+    );
+
+    expect(response.headers.get('Access-Control-Allow-Origin')).toBe('*');
+    expect(response.headers.has('Access-Control-Expose-Headers')).toBe(false);
+  });
+
   describe('origin restrictions', () => {
     it('allows specific origin when configured', async () => {
       const app = new Hono<AppEnv>();

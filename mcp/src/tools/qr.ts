@@ -13,7 +13,7 @@
  */
 
 import type { EdgeRouterClient, QRCode } from '@bifrost/shared';
-import { isInvalidQRRow } from '@bifrost/shared';
+import { isInvalidQRRow, linkAddress, normalizeRoutePath } from '@bifrost/shared';
 import { NO_DOMAIN_ERROR, requireDomain } from './domain.js';
 import { errorText, exactJson, storedText, storedTime } from './stored-text.js';
 
@@ -31,7 +31,7 @@ function formatQr(qr: QRCode): string {
     `Design: ${exactJson(qr.design)}`,
     ...(qr.linkedRoute
       ? [
-          `Linked route: ${storedText(`https://${qr.linkedRoute.domain}${qr.linkedRoute.path}`)} (dynamic — the image encodes the short URL while the route exists)`,
+          `Linked route: ${storedText(linkAddress(qr.linkedRoute.domain, normalizeRoutePath(qr.linkedRoute.path)))} (dynamic — the image encodes the short URL while the route exists)`,
         ]
       : []),
     `Created: ${storedTime(qr.createdAt)} by ${storedText(qr.createdBy)}`,
@@ -166,12 +166,13 @@ export async function deleteQr(
   try {
     const result = await client.deleteQr(args.id, domain);
     // The deleted record's creation time names the code removed: a code
-    // re-created later with the id is another one
-    const created =
+    // re-created later with the id is another one. The audit row is written after the
+    // answer, so nobody knows yet whether it was
+    const about =
       typeof result.createdAt === 'number'
-        ? ` Created ${storedTime(result.createdAt)}.`
-        : ' Its stored record could not be read.';
-    return `QR code deleted: ${storedText(result.id)} (hard delete; the audit log preserves the record).${created}`;
+        ? `Created ${storedTime(result.createdAt)}. A copy goes to the audit log if it can be written there, without the password and user names of a Wi-Fi code.`
+        : 'Its stored record could not be read, so at most its address goes to the audit log.';
+    return `QR code deleted: ${storedText(result.id)} (hard delete). ${about}`;
   } catch (error) {
     return formatError(error);
   }

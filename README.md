@@ -36,7 +36,7 @@ A lightweight, high-performance edge router and URL shortener built on Cloudflar
   - `proxy` — Reverse proxy to external URLs, for sites that need no sign-in and no cookies from their server
   - `r2` — Serve content from R2 buckets
 - **Case-Insensitive Paths** — Visitors can use any case in the URL (`/LinkedIn`, `/LINKEDIN`, `/linkedin` all match the same route)
-- **KV-Powered** — Route changes propagate globally in seconds
+- **KV-Powered** — Route changes reach every location within about a minute
 - **Admin API** — Full CRUD operations with API key authentication, search, and pagination
 - **Forgiving Search** (v1.38.0) — route and QR search ignores case and separators (`summer sale`, `Summer_Sale` and `summersale` all find `/summer-sale`), takes words in any order, and lists the closest path matches first; the same matcher drives the API, the dashboard, Cmd+K and the MCP list tools
 - **Admin Dashboard** — React SPA with Command Palette (Cmd+K), filters, analytics, R2 Storage browser with file preview (images, PDFs) and standalone target links
@@ -514,7 +514,7 @@ It runs the checks of `ci.yml` and then deploys, but only a version tag in its c
 **Before the first deployment:**
 
 - **Decide who may deploy.** Whoever can push a version tag or start a run on `main` can. Make a ruleset (Settings → Rules → Rulesets) for tags like `v*`, so that only the people who release create, move and delete them, and one that protects `main`. In a private repository rulesets need Pro, Team or Enterprise.
-- **Deploy the image by its digest, not as `latest`.** The environment does not cover it: whoever can push a branch can put another image under that name, with the workflow's own token. The last job has the digest of the image that this run built.
+- **Deploy the image by its digest, not by its tag.** It is the Tailscale image, pushed as `:tailscale`, which `admin/docker-compose.tailscale.yml` pulls. The environment does not cover it: whoever can push a branch can put another image under that tag, with the workflow's own token. The last job has the digest of the image that this run built.
 - **Pin the actions** that are not GitHub's own (`gitleaks/…`, `docker/…`, `tailscale/…`) to a full commit, with the version as a comment: a tag such as `@v4` can be moved to other code, which then runs with your secrets.
 
 **When you add a check to `ci.yml`,** add it to the example, and to your copy, too: `pnpm run test:gates` fails while the example lacks a step.
@@ -804,7 +804,7 @@ than sent). The admin API allows no CORS origin.
 | `GET`, `POST` | `/api/feedback` | List and submit feedback; `GET /api/feedback/export` exports it |
 | `GET`, `PATCH`, `DELETE` | `/api/feedback/:id` | Read, triage and delete one; `/attachment/:key` has its files |
 
-Parameters and answers are described in [`openapi/bifrost-api.yaml`](openapi/bifrost-api.yaml), but for `/api/metadata/og`.
+Parameters and answers are described in [`openapi/bifrost-api.yaml`](openapi/bifrost-api.yaml).
 
 ### Analytics credential redaction (v1.36.0)
 

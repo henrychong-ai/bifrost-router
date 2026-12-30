@@ -354,8 +354,10 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          # The tag that admin/docker-compose.tailscale.yml pulls. `latest` is the plain
+          # image (admin/Dockerfile) in admin/docker-compose.prod.yml, and is not built here
           tags: |
-            type=raw,value=latest
+            type=raw,value=tailscale
             type=sha,prefix=,format=short
 
       - name: Build and push Docker image
@@ -393,7 +395,7 @@ jobs:
       - name: Deploy container
         env:
           # The image that this run built, by its digest: whoever can push a branch can
-          # put another one under the name `latest`
+          # put another one under its tag
           IMAGE: ghcr.io/<your-username>/bifrost-dashboard@${{ needs.build-and-push-container.outputs.image_digest }}
         run: |
           # Update with your VPS hostname or IP, and with the image name of your compose

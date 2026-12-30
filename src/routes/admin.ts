@@ -2185,10 +2185,9 @@ adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), a
       }
       if (
         current.status === 'invalid' ||
-        // The listing replaced any stored `domain` field and stripped it, so
-        // the fresh value is compared without one too (a legacy record that
-        // stored its own `domain` would otherwise never match)
-        canonicalJson(withoutDomainField(current.value)) !== canonicalJson(routeWithoutDomain)
+        // Both without a `domain` that the record may have of its own: no read
+        // of a stored route hands it on
+        canonicalJson(current.value) !== canonicalJson(routeWithoutDomain)
       ) {
         errors.push(`${oldKey}: ROUTE_SOURCE_CHANGED: changed while being moved, skipping`);
         continue;
@@ -2224,12 +2223,6 @@ adminRoutes.post('/routes/normalize-case', knownRequest([], { noBody: true }), a
 
   return c.json({ success: true, data: { migrated, skipped, errors, warnings } });
 });
-
-/** A stored record without its own `domain` field, which the key already names. */
-function withoutDomainField(value: object): Record<string, unknown> {
-  const { domain: _domain, ...rest } = value as Record<string, unknown>;
-  return rest;
-}
 
 /**
  * GET /api/routes/by-target - Find routes by R2 target

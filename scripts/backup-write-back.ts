@@ -41,6 +41,7 @@ import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { gunzipSync } from 'node:zlib';
 import {
   galleryRuleError,
+  linkAddress,
   MAX_ROUTE_KEY_BYTES,
   MAX_ROUTE_TARGET_LENGTH,
   NewRoutePathSchema,
@@ -462,8 +463,6 @@ function describe(key: string, value: unknown): { domain: string; says: string[]
     const [domain, path] = parseRouteKey(key);
     const { type, target, enabled } = value;
     const inner: unknown = isRecord(value) ? value['domain'] : undefined;
-    // Bifrost searches in it as a text
-    if ((inner ?? '') !== '' && typeof inner !== 'string') return null;
     const isElsewhere = value.path !== path || (inner ?? domain) !== domain;
     // As the Worker does, also for a stored null
     const bucket = value.bucket ?? 'files';
@@ -507,7 +506,7 @@ function describe(key: string, value: unknown): { domain: string; says: string[]
     // `resolveQrContent` in src/routes/qr.ts
     ...(link
       ? [
-          `while its link is there, the picture leads to ${shown(`https://${link.domain}${normalizeRoutePath(link.path)}`)} instead`,
+          `while its link is there, the picture leads to ${shown(linkAddress(link.domain, normalizeRoutePath(link.path)))} instead`,
         ]
       : []),
     also(value, ['id', 'domain', 'type', ...told], false),

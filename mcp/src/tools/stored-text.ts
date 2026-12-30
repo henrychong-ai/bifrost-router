@@ -60,7 +60,7 @@ export const exactJson = (value: unknown): string =>
   );
 
 /** The marks without their closing bracket: a tool's own bracket after a value would complete one. */
-const MARK_STARTS = [EXACT_VALUE_MARK, BLOCK_MARK].map(mark => mark.slice(0, -1));
+export const MARK_STARTS = [EXACT_VALUE_MARK, BLOCK_MARK].map(mark => mark.slice(0, -1));
 
 /** Whether a stored value can print as it is, and be taken for nothing else. */
 function printsAsItIs(value: string): boolean {

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { growth, LINEAR_LIMIT } from './linear.test-support.js';
-import { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments';
+import {
+  linkAddress,
+  objectKeySegments,
+  pathSegments,
+  UNADDRESSABLE_OBJECT_KEY,
+} from './path-segments';
+import { normalizeRoutePath } from './schemas';
 
 /** What a server sees: the URL a client builds, its path decoded per segment. */
 function roundTrip(value: string): string {
@@ -116,5 +122,23 @@ describe('objectKeySegments', () => {
     expect(() => objectKeySegments('/secret-name.pdf')).toThrow(
       expect.objectContaining({ message: expect.not.stringContaining('secret-name') }),
     );
+  });
+});
+
+describe('linkAddress', () => {
+  it('leaves an ordinary path as it is, and encodes only what a URL parser would change', () => {
+    for (const [path, spelled] of [
+      ['/', '/'],
+      ['/Promo-1._~/a b', '/Promo-1._~/a b'],
+      ['/報告/❤️', '/報告/❤️'],
+      ['/sale\\new', '/sale%5Cnew'],
+      ['/sale ', '/sale%20'],
+      ['/../a/./b', '/%2F../a%2F./b'],
+      ['/50%?x#y%3fz', '/50%25%3Fx%23y%253fz'],
+    ] as const) {
+      const address = linkAddress('links.example.com', path);
+      expect(address).toBe(`https://links.example.com${spelled}`);
+      expect(normalizeRoutePath(new URL(address).pathname)).toBe(path.toLowerCase());
+    }
   });
 });

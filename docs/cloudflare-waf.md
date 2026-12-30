@@ -9,21 +9,32 @@ Deploy them from **Cloudflare Dashboard → Security → WAF → Custom rules**,
 the API.
 
 > **Plan constraint:** the `matches` operator (regex) requires **Business or
-> Enterprise**. No rule below uses it, so they
-> work on Free and Pro. If you are on Business+, you may prefer tighter regex
-> equivalents.
+> Enterprise**. No rule below uses it, so they work on Free and Pro, but for
+> rule 1, which can skip nothing on Free. If you are on Business+, you may
+> prefer tighter regex equivalents.
 
 ---
 
 ## Rule 1: Skip bot protection for API and programmatic traffic
 
-If you enable Bot Fight Mode, Cloudflare challenges automated (non-browser)
-requests. That breaks legitimate server-to-server traffic — API clients, CI, and
-any Worker self-subrequest.
+Cloudflare's bot protection challenges automated (non-browser) requests. That
+breaks legitimate server-to-server traffic — the dashboard's container, API
+clients, CI, and any Worker self-subrequest. What helps depends on which of the
+two you have switched on
+([Cloudflare's documentation](https://developers.cloudflare.com/waf/custom-rules/skip/),
+read on 30 December 2026):
+
+- **Super Bot Fight Mode (Pro and above):** the custom rule below skips it.
+- **Bot Fight Mode (the one of the Free plan):** ⚠️ no custom rule can skip it,
+  because it does not run on the Ruleset Engine. Either give each address that
+  your clients come from an IP Access rule that allows it, which only works when
+  the addresses are fixed, or switch Bot Fight Mode off. ⚠️ Such an IP Access
+  rule also takes the address out of the rules below, so use it only for one that
+  nobody else shares.
 
 | Field | Value |
 |---|---|
-| **Action** | Skip → Bot Fight Mode |
+| **Action** | Skip → Super Bot Fight Mode (by the API: the phase `http_request_sbfm`) |
 
 ```
 (http.host eq "bifrost.example.com" and (
@@ -34,7 +45,8 @@ any Worker self-subrequest.
 ```
 
 Other paths are deliberately **not** skipped: real browsers solve the challenge
-natively.
+natively. Skip nothing else in this rule: the same action can also skip rate
+limiting (rule 2) and managed rules.
 
 ---
 

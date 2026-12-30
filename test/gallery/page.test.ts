@@ -449,6 +449,8 @@ describe('the page itself', () => {
     expect(galleryLinkUrl(DOMAIN, '/資料/a b?x#y')).toBe(
       'https://links.example.com/%E8%B3%87%E6%96%99/a%20b%3Fx%23y',
     );
+    // A `..` segment would lead to another link
+    expect(galleryLinkUrl(DOMAIN, '/a/../b')).toBe('https://links.example.com/a%2F../b');
   });
 
   it('allows its own style and nothing else, as shipped', async () => {

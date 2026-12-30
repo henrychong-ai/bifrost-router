@@ -6,6 +6,36 @@ For deployment instructions and project context, see [AGENTS.md](./AGENTS.md).
 
 ---
 
+## v1.63.1 (2026-12-30) — Small faults with unusual links
+
+**Why:** a link with an unusual address, or one whose record somebody wrote past Bifrost, was not handled right in some places, and some documents were wrong. PATCH under the Versioning rule: fixes. **No migration;** no new secret or permission. Deploy the Worker, rebuild the dashboard, and rebuild and reconnect the MCP server.
+
+**After upgrading:**
+
+1. **If you made a `ci-cd.yml` from the example,** it pushes the Tailscale image of the dashboard as `latest`. The example now pushes it as `:tailscale`, the tag that `admin/docker-compose.tailscale.yml` pulls. ⚠️ If your server pulls `latest` by name, change the workflow and that name to `:tailscale` together, or the server stays on the old image. If you want the plain image, build and push it yourself, as `admin/docker-compose.prod.yml` says. If you deploy by digest, as the example does, nothing changes for the server.
+2. If you use API Shield, upload the schema again, with `node scripts/upload-api-shield.mjs`.
+3. `wrangler.toml` has a commented line for `SECURITY_CONTACT_EMAIL` in both environments. If you have not set it yet, put your own address there: `/.well-known/security.txt` names it.
+
+### Fixed
+
+- **The picture of a QR code opens its link also when the address is unusual.** A browser reads a backslash as a slash, drops a space at the end and a tab, and resolves `..`, so the code for `/sale\new` opened `/sale/new`. These are encoded now, in the pictures of the Worker and of the dashboard, and in the address that the Routes page copies and opens, the gallery page links to, and `get_qr` prints. The picture of an ordinary address is the same as before. Print a code with such an address again. `GET /api/qr/from-route` still refuses a `path` with `../` in it: that is the check against path traversal.
+- **The cache purge after a change names the address that a browser asks for.** For a link with `..` in it, it cleared another one. For one with a sign such as `&` or `+` in it, it named only the form in which a gallery page writes it, not the one that a browser makes of a typed address. It names both now.
+- **The link in the details of an audit entry** opens the address that the entry is about, also when that is unusual.
+- **The Routes page offers no address of a link whose domain it does not know.**
+- **A search no longer fails because of a link whose record has a `domain` that is no text.** The search in the list of one domain answered 500. Only a write past Bifrost can make such a record.
+- **Answers that give a link back name it by the address at which it is served.** Reading, changing, switching, moving or transferring a link could answer with a domain that stood in its record. A record is stored without one the next time that it is written.
+- **`pnpm run backup:restore` brings back a link with such a record too,** and says that its record names another address. Deploy this version first.
+- **MCP tools:** `delete_qr` says what the audit log keeps of a deleted code: a copy, if it can be written, without the password and user names of a Wi-Fi code, and of a code that cannot be read at most its address. It promised the whole record, and so did the dashboard. `list_audit_logs` no longer prints a stored text that looks like the mark `[exact value as JSON]` of the other tools.
+- **The Admin API no longer names rate-limit headers to browsers of other origins** (`Access-Control-Expose-Headers`), because it sends none. If you mount the limiter of `src/middleware/rate-limit.ts` for a page on another origin, give their names to `cors()`.
+
+### Operations
+
+- **`docs/cloudflare-waf.md`, rule 1:** a custom rule can skip Super Bot Fight Mode (Pro and above), but not the Bot Fight Mode of the Free plan. For that one the document now says what helps.
+- `openapi/bifrost-api.yaml` describes `GET /api/metadata/og`, and a test compares its operations with those of the Admin API.
+- **A busy computer makes the speed tests fail even less.** They wait some 10 seconds for a quiet moment, no longer 3, before they say that a function is not linear. The limit is the same.
+- `admin/docker-compose.prod.yml` says how to build and push the plain image that it pulls.
+- Dashboard start-up code: 622.4 KiB gzip (ceiling 672.0 KiB); on-demand files 2347.6 KiB gzip (ceiling 2528.0 KiB)
+
 ## v1.63.0 (2026-12-30) — Bring missing links back from a backup
 
 **Why:** a backup could be checked and tried, but nothing could put its links back. MINOR under the Versioning rule: a new command. **No migration;** no new secret of the Worker, variable or permission. Deploy the Worker, and rebuild and reconnect the MCP server; the dashboard works as before.

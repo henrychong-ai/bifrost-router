@@ -1,3 +1,4 @@
+import { linkAddress, normalizeRoutePath } from '@bifrost/shared';
 import { Copy, ExternalLink } from 'lucide-react';
 import { useNavigate } from 'react-router';
 import { AuditActionIcon } from '@/components/audit-action-icon';
@@ -59,7 +60,7 @@ export function AuditDetailDialog({
     log.domain !== 'storage' &&
     log.path?.startsWith('/') &&
     (SUPPORTED_DOMAINS as readonly string[]).includes(log.domain)
-      ? `https://${log.domain}${log.path}`
+      ? linkAddress(log.domain, normalizeRoutePath(log.path))
       : null;
 
   return (

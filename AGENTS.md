@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents (Claude Code, Codex and others) working with this repository. This is the canonical instruction file; `CLAUDE.md` only imports it (`@AGENTS.md`), so edit this file.
 
-**Version:** 1.63.0 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
+**Version:** 1.63.1 | **Changelog:** [CHANGELOG.md](./CHANGELOG.md)
 
 ## Public repository — sanitisation (MANDATORY)
 
@@ -1771,7 +1771,10 @@ words (`summersale` finds `/summer-sale`) or with every query word in the SAME
 field in any order. No Unicode normalisation and no percent-decoding. Route
 fields: path, target, type, status code, bucket, host header; the domain
 matches as typed only, and only in the all-domains list (in a one-domain list
-every route shares it). Matches are ranked: path equal to the query without
+every route shares it). The path and domain are those of the KV key, never those
+in the record, as in every answer that gives a link back: somebody can have
+written one past the API, with a `domain` that is no text, so no read of a
+stored route hands that field on (`src/kv/stored-route.ts`, v1.63.1). Matches are ranked: path equal to the query without
 separators, path prefix, other path match, other field; newest `createdAt`
 first on ties. Lists without a search are newest first. Cost bounds: word
 matching reads the first 1,024 characters of a field; a query is cut to 200
@@ -2107,6 +2110,8 @@ Contributors/ports must preserve all four rows — do not ship an uncommented co
 ## QR Codes (v1.30.0)
 
 Unified QR resource with optional route linking. Feature files: `shared/src/qr.ts` (contract) + `qr-render.ts` (SVG renderer) + `qr-brand-presets.ts` (ships NEUTRAL — self-hosters add presets; a drift-guard test forces every SUPPORTED_DOMAIN to be branded or deliberately neutral), `src/kv/qr.ts` (KV under `qr:{domain}:{id}` in the ROUTES namespace — full scans skip the prefix), `src/routes/qr.ts` (CRUD + `/from-route` + `/:id/image`, authed-only serving, `private, no-store` — Wi-Fi payloads can carry credentials), `admin/src/pages/qr-codes.tsx` + `lib/qr-form-state.ts` + `lib/qr-brand-logo.ts`, `mcp/src/tools/qr.ts` (6 tools). Audit actions `qr_create`/`qr_update`/`qr_delete` (Wi-Fi credentials redacted in audit projections). The record `id` is surfaced as "Reference", normalised by `normalizeQrId()`, prefilled from the type's payload field only (never the description); type is immutable post-create. **Reserved id:** a new record cannot take the id `from-route` (400 `QR id is reserved: from-route`, `RESERVED_QR_IDS` in `src/routes/qr.ts`): `GET /api/qr/from-route` is the ephemeral endpoint, so a record with that id could never be read by id. A record stored before the reservation still lists, renders (`/api/qr/from-route/image`), updates and deletes.
+
+**One address for a link (v1.63.1).** Every picture of a code that leads to a link, by the Worker or the dashboard, the address that the Routes page copies and opens, and that `get_qr`, the gallery page and the cache purge use, is `linkAddress(domain, path)` (`shared/src/path-segments.ts`) of the stored path. An ordinary path stands in it as it is, so it matches what is printed already. Encoded is only what would be read as something else: a backslash, a space at the end, the slash before a `.` or `..` segment, and `%`, `?` and `#`, which only links from before today's path rule have. `test/routes/link-address.test.ts` holds it to the Worker for every path the API takes, but for the addresses the Worker answers itself.
 
 **Logo windows scan.** `shared/test/qr-scan/` rasterises the shared renderer's own SVG (`sharp`) and decodes it with `jsqr` (both `shared` dev dependencies, used by these tests only), across payload densities, logo ratios 1 to 12 (the square window and the wide one), both rendered sizes and a fully opaque dark or light logo at the default margin, and checks that each plate stays inside the documented footprint; a block far past the error-correction budget must not decode, so the check has teeth. Run it after any change to the logo geometry in `shared/src/qr-render.ts`.
 

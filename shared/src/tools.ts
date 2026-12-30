@@ -1088,7 +1088,8 @@ export const toolDefinitions: ToolDefinition[] = [
   },
   {
     name: 'delete_qr',
-    description: 'Delete a QR code (hard delete; the audit log preserves the record).',
+    description:
+      'Delete a QR code for good. A copy goes to the audit log if it can be written there, without the password and user names of a Wi-Fi code; of a code that cannot be read, at most its address.',
     inputSchema: {
       type: 'object',
       properties: {

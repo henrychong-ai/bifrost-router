@@ -908,8 +908,8 @@ export class EdgeRouterClient {
   }
 
   /**
-   * Delete a QR code (hard delete; the audit log preserves the record). The
-   * answer names the deleted record's `createdAt` (v1.38.0; absent for a
+   * Delete a QR code for good. What the audit log then has of it: `auditQr` and
+   * `auditInvalidQrDelete` in the Worker's `src/routes/qr.ts`. The answer names the deleted record's `createdAt` (v1.38.0; absent for a
    * record that could not be read).
    */
   async deleteQr(

@@ -77,6 +77,10 @@ function createRateLimitKey(prefix: string, identifier: string): string {
  * Uses Cloudflare KV for distributed rate limiting across edge locations.
  * Falls back to allowing requests if KV is unavailable (fail-open).
  *
+ * Nothing mounts it: the edge limits the rate (docs/cloudflare-waf.md). A page on another
+ * origin reads its `X-RateLimit-Limit`, `-Remaining` and `-Reset` headers only when
+ * `cors()` is given their names as `exposeHeaders`.
+ *
  * @param config - Rate limit configuration
  * @returns Hono middleware function
  */

@@ -1300,7 +1300,6 @@ describe('what a person reads', () => {
         bucket: 'x\nforged',
       }),
       [`${HOST}:/no-name`]: link('/no-name', '/report.pdf', { type: 'r2', bucket: 'files' }),
-      [`${HOST}:/odd-domain`]: link('/odd-domain', undefined, { domain: {} }),
       [`${HOST}:/proxy`]: link('/proxy', 'http://127.0.0.1/', { type: 'proxy' }),
     };
     const reasons = {
@@ -1308,7 +1307,6 @@ describe('what a person reads', () => {
       [`${HOST}:/no-address`]: REDIRECT_TARGET_MESSAGE.slice(0, 30),
       [`${HOST}:/no-bucket`]: 'Bifrost serves no files from this bucket',
       [`${HOST}:/no-name`]: 'Bifrost serves no file with a name like this',
-      [`${HOST}:/odd-domain`]: 'Bifrost cannot read it',
       [`${HOST}:/proxy`]: 'Cannot proxy to a private or internal address',
     };
     const { output, review } = await planned(new FakeKV(), records, { target: 'production' });
@@ -1365,14 +1363,23 @@ describe('what a person reads', () => {
         // The picture has the address as Bifrost brings it into its form
         linkedRoute: { domain: HOST, path: '/Linked/' },
       },
+      // And in it what a browser would change is encoded
+      [`qr:${HOST}:unusual`]: {
+        ...code('unusual', 'url', url),
+        linkedRoute: { domain: HOST, path: '/sale\\new ' },
+      },
       [`qr:${HOST}:plain`]: code('plain', 'url', url),
     });
-    assert.ok(
-      item(review, `qr:${HOST}:linked`).includes(
-        `in full: "https://example.com/code" | while its link is there, the picture leads to "https://${HOST}/linked" instead |`,
-      ),
-      review,
-    );
+    for (const [id, path] of [
+      ['linked', '/linked'],
+      ['unusual', '/sale%5Cnew%20'],
+    ])
+      assert.ok(
+        item(review, `qr:${HOST}:${id}`).includes(
+          `in full: "https://example.com/code" | while its link is there, the picture leads to "https://${HOST}${path}" instead |`,
+        ),
+        review,
+      );
     assert.doesNotMatch(item(review, `qr:${HOST}:plain`), /while its link/);
   });
 
@@ -1383,15 +1390,18 @@ describe('what a person reads', () => {
       // As the Worker does, the rules look at the path of the key
       [`${HOST}:/x/*`]: page('/y', { previewTitle: 'Title' }),
       [C]: link('/c', undefined, { domain: HOST }),
+      // Not even a text
+      [`${HOST}:/odd-domain`]: link('/odd-domain', undefined, { domain: { a: 5 } }),
     };
     const kv = new FakeKV();
     const plan = await planned(kv, records);
-    assert.match(plan.output, /^To add: 4$/m, plan.review);
+    assert.match(plan.output, /^To add: 5$/m, plan.review);
     const says = '| ATTENTION: its record names another address. Bifrost goes by the one above |';
     for (const [key, field] of [
       [A, 'path "/elsewhere"'],
       [B, `domain "${UNSERVED}"`],
       [`${HOST}:/x/*`, 'path "/y"'],
+      [`${HOST}:/odd-domain`, 'domain.a 5'],
     ])
       for (const part of [says, field])
         assert.ok(item(plan.review, key).includes(part), `${part}\n${plan.review}`);

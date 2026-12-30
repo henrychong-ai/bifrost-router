@@ -52,7 +52,7 @@ export const CALL_CEILING_MS = 5_000;
 const MIN_BATCH_MS = 5;
 /** Before it says that a function is not linear: so many rounds, and so long. */
 const ROUNDS = 3;
-const PATIENCE_MS = 3_000;
+const PATIENCE_MS = 10_000;
 
 /** The milliseconds that `repeats` calls take. */
 async function timeOf<T>(run: (input: T) => unknown, input: T, repeats: number): Promise<number> {

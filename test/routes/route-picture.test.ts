@@ -191,6 +191,17 @@ describe('it goes with', () => {
     expect([await previewFields('/kept', PLAIN), await isThere()]).toEqual([{}, false]);
   });
 
+  it('a transfer by the address of the link, not by one inside its record', async () => {
+    giveCards(PLAIN);
+    await create(fileRoute(picture()));
+    // Written past the API: a wildcard has no card
+    const record = { ...(await stored()), path: '/all/*', domain: OTHER };
+    await env.ROUTES.put(`${DOMAIN}:/briefing`, JSON.stringify(record));
+    const move = { path: '/briefing', fromDomain: DOMAIN, toDomain: PLAIN };
+    expect((await call('POST', '/routes/transfer', move)).status).toBe(200);
+    expect([await previewFields('/briefing', PLAIN), await isThere()]).toEqual([measured(), true]);
+  });
+
   it('the link, unless another one names or serves it', async () => {
     await create(fileRoute(picture()));
     await create(fileRoute({ path: '/other', ...picture() }));

@@ -9,7 +9,8 @@
  *
  * Invariant: a printed field holds no line break, no field separator or
  * character that normalises to one (under NFKC or NFKD), and no control, format or
- * default-ignorable character, and does not start with a combining mark.
+ * default-ignorable character, and does not start with a combining mark. Nor does it
+ * hold a mark of `storedText`, which would tell the client to read another value there.
  *
  * Accepted limits: a glyph that merely resembles a bar or a bracket without
  * normalising to one (box drawing U+2502, the single guillemets U+2039 and
@@ -17,6 +18,8 @@
  * hide nothing; and right-to-left letters still reorder the text around them
  * visually, as they do anywhere.
  */
+
+import { MARK_STARTS } from './stored-text.js';
 
 /** What a replaced character is printed as: visible, so tampering shows. */
 export const REPLACEMENT_CHARACTER = '�';
@@ -79,7 +82,7 @@ function replaced(character: string, angleBrackets: boolean): boolean {
  * `max` characters (code points, so a surrogate pair is never split), the
  * last one an ellipsis when it was cut. A combining mark that starts the
  * value is replaced too; the same mark after a base character is kept. Each
- * replacement is one code point for one, and the printed value is otherwise
+ * replacement is one code point for one (of a mark of `storedText`, its bracket), and the printed value is otherwise
  * exactly the stored one: it is never normalised, so ordinary compatibility
  * distinctions are kept, though replacement and truncation can make two
  * different stored values print alike. Linear.
@@ -91,7 +94,11 @@ export function printableField(
 ): string {
   const angleBrackets = options.angleBrackets === true;
   const characters: string[] = [];
-  for (const character of value) {
+  const unmarked = MARK_STARTS.reduce(
+    (text, mark) => text.replaceAll(mark, `${REPLACEMENT_CHARACTER}${mark.slice(1)}`),
+    value,
+  );
+  for (const character of unmarked) {
     const leadingMark = characters.length === 0 && COMBINING_MARK.test(character);
     characters.push(
       leadingMark || replaced(character, angleBrackets) ? REPLACEMENT_CHARACTER : character,

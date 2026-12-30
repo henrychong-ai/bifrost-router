@@ -598,6 +598,39 @@ describe('the target of a route is offered as a link', () => {
   });
 });
 
+/** The entry `text` in the menu of the row at `path`. */
+const itemOf = async (path: string, text: string) =>
+  (await openRowMenu(path)).find(item => item.textContent?.trim() === text) ?? null;
+
+it('every address of a link on the page opens it, also an unusual one (v1.63.1)', async () => {
+  const address = `https://${DOMAIN}/sale%5Cnew%2F../a%3Fb%20`;
+  const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const path = '/sale\\new/../a?b ';
+  state.routes = [route({ path })];
+  await render();
+  await click(await itemOf(path, 'Copy Link'));
+  await click(await itemOf(path, 'Edit'));
+  const dialog = document.querySelector('[role="dialog"]');
+  await click(dialog?.querySelector('button[title="Copy link"]') ?? null);
+  expect(writeText.mock.calls).toEqual([[address], [address]]);
+  expect(dialog?.querySelector('a[target="_blank"]')?.getAttribute('href')).toBe(address);
+  writeText.mockRestore();
+});
+
+it('a link whose domain is not known has no address to open or copy (v1.63.1)', async () => {
+  // `https://` and this path would open the host in it
+  const path = '/evil.example/x';
+  const { domain: _domain, ...nameless } = route({ path });
+  state.routes = [nameless];
+  await render();
+  expect(await itemOf(path, 'Copy Link')).toBeNull();
+  await openFromNavigation(nameless);
+  const dialog = document.querySelector('[role="dialog"]');
+  expect(dialog?.textContent).toContain(path);
+  expect(dialog?.querySelector('button[title="Copy link"]')).toBeNull();
+  expect(dialog?.querySelector('a[href*="evil.example"]')).toBeNull();
+});
+
 // v1.41.1 review: an editor compares, at submit, the version it opened with
 // the store's entry for its route (equality only), however it was opened
 describe('an editor opened on a version this session has since replaced sends nothing', () => {

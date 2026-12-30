@@ -281,7 +281,12 @@ export { HIDDEN_KEY_CHARACTER_MESSAGE, hasHiddenKeyCharacter } from './new-r2-ke
 export { OBJECT_HEADER_NAMES, type ObjectHeaderName, objectHeaderError } from './object-headers.js';
 // A route path, slug or object key as URL path segments (v1.39.0), for the
 // dashboard and the API client alike
-export { objectKeySegments, pathSegments, UNADDRESSABLE_OBJECT_KEY } from './path-segments.js';
+export {
+  linkAddress,
+  objectKeySegments,
+  pathSegments,
+  UNADDRESSABLE_OBJECT_KEY,
+} from './path-segments.js';
 // Host names only a private network answers
 export { isPrivateNetworkName } from './private-names.js';
 // QR codes (v1.30.0) — the QR contract shared

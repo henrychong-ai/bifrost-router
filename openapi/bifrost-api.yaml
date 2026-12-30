@@ -24,7 +24,7 @@ info:
     written straight to KV may hold an extra field or a `null`, and an older
     contact card a website that is refused now (such as `ftp://`); those are
     refused until they are corrected.
-  version: 1.63.0
+  version: 1.63.1
   contact:
     name: Bifrost Maintainers
     url: https://example.com
@@ -514,6 +514,70 @@ paths:
                   error:
                     type: string
                     enum: [Backup bucket not configured]
+
+  /api/metadata/og:
+    get:
+      summary: Open Graph preview of an address
+      description: >-
+        Reads the title, description, image and site name that a page gives
+        for its link previews. An address on a domain of this Worker is
+        answered from its own routes. A private address or a local name is
+        refused; a public name whose DNS answer is private is not recognised.
+        At most 5 redirects are followed, 1 MB is read, and all of it has 5
+        seconds.
+      tags: [Admin]
+      parameters:
+        - name: url
+          in: query
+          required: true
+          description: The http(s) address of the page
+          schema:
+            type: string
+      responses:
+        '200':
+          description: >-
+            What the page says of itself; null for what it leaves out, but for
+            `url`, which is then the address that was asked for
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [success, data]
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  data:
+                    type: object
+                    required: [title, description, image, siteName, url]
+                    properties:
+                      title:
+                        type: string
+                        nullable: true
+                      description:
+                        type: string
+                        nullable: true
+                      image:
+                        type: string
+                        nullable: true
+                      siteName:
+                        type: string
+                        nullable: true
+                      url:
+                        type: string
+                        nullable: true
+        '400':
+          description: 'No `url`: `{ success: false, error }`'
+        '403':
+          description: >-
+            The address, or one that it redirects to, may not be fetched:
+            `{ success: false, error, details }`, as for the next two
+        '413':
+          description: The page is over 1 MB
+        '502':
+          description: >-
+            The page could not be fetched: too many redirects, no answer in
+            time, an error status (`details` has it), or any other failure
 
   # Analytics endpoints
   /api/analytics/summary:
@@ -1794,7 +1858,11 @@ paths:
         '409':
           $ref: '#/components/responses/QrRecordInvalid'
     delete:
-      summary: Delete a QR code (hard delete; the audit log preserves the record)
+      summary: Delete a QR code for good
+      description: >-
+        A copy goes to the audit log if it can be written there, without the
+        password and user names of a Wi-Fi code; of a code that cannot be read,
+        at most its address
       tags: [QR Codes]
       parameters:
         - $ref: '#/components/parameters/QrIdPath'

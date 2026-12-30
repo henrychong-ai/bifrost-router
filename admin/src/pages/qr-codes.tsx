@@ -171,7 +171,7 @@ function QrTypeBadge({ type }: { type: QRType }) {
  * Worker re-checks — a stale link only affects the local preview).
  */
 function qrContent(qr: QRCode): string {
-  if (qr.linkedRoute) return `https://${qr.linkedRoute.domain}${qr.linkedRoute.path}`;
+  if (qr.linkedRoute) return linkedRouteUrl(qr.linkedRoute);
   return serializePayload(qr.type, qr.payload);
 }
 
@@ -1610,7 +1610,8 @@ export function QrCodesPage() {
             <AlertDialogDescription>
               {deleteTarget?.id} will be permanently deleted. Printed copies stop resolving only if
               they encode this record's payload; route-linked prints keep working while the route
-              exists. The audit log preserves the record.
+              exists. A copy goes to the audit log if it can be written there, without the password
+              and user names of a Wi-Fi code.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -188,3 +188,23 @@ test('no run that can deploy is cancelled by a later one, or put in its place', 
   for (const own of groups) assert.equal(own['cancel-in-progress'], false);
   assert.equal(new Set(groups.map(own => own.group)).size, DEPLOYMENTS.length);
 });
+
+/** The tag of the dashboard image that a compose file pulls. */
+const tagOf = file =>
+  parse(readFileSync(`admin/${file}`, 'utf8'))
+    .services.admin.image.split(':')
+    .at(-1);
+
+test('the example pushes the Tailscale image under the tag that its compose file pulls', () => {
+  const { steps } = example.jobs['build-and-push-container'];
+  const { with: build } = steps.find(step => step.uses?.startsWith('docker/build-push-action'));
+  assert.equal(build.file, './admin/Dockerfile.tailscale');
+  assert.equal(build.tags, '${{ steps.meta.outputs.tags }}');
+  const named = steps
+    .find(step => step.id === 'meta')
+    .with.tags.split('\n')
+    .flatMap(line => /^type=raw,value=(.+)$/.exec(line)?.[1] ?? []);
+  assert.deepEqual(named, [tagOf('docker-compose.tailscale.yml')]);
+  // The plain image has a tag of its own, which the example must not take
+  assert.notEqual(tagOf('docker-compose.prod.yml'), named[0]);
+});

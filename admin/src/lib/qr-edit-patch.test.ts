@@ -95,6 +95,10 @@ describe('linkedRouteFromState', () => {
       linkedRoute: { domain: DOMAIN, path: '/a' },
     };
     expect(linkedRouteUrl({ domain: DOMAIN, path: '/a' })).toBe(`https://${DOMAIN}/a`);
+    // As the Worker's picture: the path it serves, with what a browser would change encoded
+    expect(linkedRouteUrl({ domain: DOMAIN, path: '/A/' })).toBe(`https://${DOMAIN}/a`);
+    expect(linkedRouteUrl({ domain: DOMAIN, path: '/caf%C3%A9' })).toBe(`https://${DOMAIN}/café`);
+    expect(linkedRouteUrl({ domain: DOMAIN, path: '/a\\b' })).toBe(`https://${DOMAIN}/a%5Cb`);
     expect(submittedPayload(state, DOMAIN)).toEqual({ url: `https://${DOMAIN}/a` });
     expect(submittedPayload({ ...state, linkMode: 'static' }, DOMAIN)).toEqual({
       url: 'https://example.com/other',

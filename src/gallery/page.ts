@@ -5,7 +5,7 @@
  * {@link renderGalleryPage}, so the preview is the page.
  *
  * Every stored text goes through `escapeHtml` into element text or a quoted
- * attribute; an address is the domain plus each path segment percent-encoded.
+ * attribute; an address is `linkAddress`, percent-encoded by the URL parser.
  * The page has no script, and its policy allows only its own style (by hash)
  * and the picture and typeface the operator configured, from their hosts.
  */
@@ -17,6 +17,7 @@ import {
   type GalleryEntry,
   type GalleryKind,
   type GallerySite,
+  linkAddress,
   PREVIEW_DEFAULT_IMAGES,
   previewCard,
 } from '@bifrost/shared';
@@ -111,9 +112,9 @@ ${STYLE_RULES}
 ${PRINT_RULES}`;
 }
 
-/** A link's public address: the domain, then each segment of its path percent-encoded. */
+/** A link's public address, as a browser asks for it. */
 export function galleryLinkUrl(domain: string, path: string): string {
-  return `https://${domain}${path.split('/').map(encodeURIComponent).join('/')}`;
+  return new URL(linkAddress(domain, path)).href;
 }
 
 /** What a page is drawn from. */

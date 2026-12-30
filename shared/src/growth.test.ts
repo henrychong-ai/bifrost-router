@@ -49,6 +49,11 @@ const slow = (perUnit: number, power = 1) => {
   return { run, sizes };
 };
 const itself = (size: number) => size;
+// The long input takes four times its time, for as long as the machine is busy
+const heldUp = (busyFor: number) => {
+  const { run } = slow(0.1);
+  return (size: number) => run(size === 1_600 && performance.now() < busyFor ? size * 4 : size);
+};
 
 describe('growth on a clock that only the function moves', () => {
   afterEach(() => {
@@ -75,6 +80,14 @@ describe('growth on a clock that only the function moves', () => {
 
   it('gives the growth of a quadratic function, however long a call takes', async () => {
     expect(await growth(1_600, itself, slow(1, 2).run)).toBe(16);
+  });
+
+  it('waits some 10 seconds for a gap on a busy machine before it says that growth is above the limit', async () => {
+    expect(await growth(1_600, itself, heldUp(9_000))).toBe(1);
+    vi.restoreAllMocks();
+    expect(await growth(1_600, itself, heldUp(Infinity))).toBe(4);
+    expect(performance.now()).toBeGreaterThan(10_000);
+    expect(performance.now()).toBeLessThan(11_000);
   });
 
   it('begins with the parts and with the long input in turn', async () => {

@@ -366,8 +366,9 @@ people's contact data: keep it on your computer, and never paste it anywhere.
     a rule that came later refuses to make one like it. It comes back; read the words of the
     rule.
   - **`ATTENTION: its record names another address …`:** somebody wrote it past Bifrost. It
-    works at the address that stands above, as before. Pictures of its QR codes lead there too,
-    from v1.63.0 on: deploy that version before you bring such a link back.
+    works at the address that stands above, as before. Pictures of its QR codes lead there too
+    from v1.63.0 on, and from v1.63.1 on the dashboard's search takes a record whose `domain`
+    is no text: deploy v1.63.1 before you bring such a link back.
   - **`ATTENTION: its address has characters that cannot be seen, or could mislead …`:** some
     emoji and accents are written with them, and so are scripts such as Thai and Hindi. Then
     all is well. Otherwise somebody may have wanted to mislead.
@@ -383,9 +384,7 @@ people's contact data: keep it on your computer, and never paste it anywhere.
 - **IN THE BACKUP AND NEVER WRITTEN:** each with its reason. Bifrost cannot read it, does not
   serve its domain, stores no address in this form today (a capital letter, a slash at the
   end), or would not open it (the words of the rule are there), such as a file whose name it
-  does not serve. `Bifrost cannot read it` also stands at a link that opens, but whose record
-  has a `domain` that is no text: the dashboard's search stops at such a record. If you need
-  one of these links, make it on the dashboard.
+  does not serve. If you need one of these links, make it on the dashboard.
 - **ONLY IN THE STORE:** made since that night, or left out of the archive. They stay.
   `backup:verified-archive` is a note of the backup health, no link.
 

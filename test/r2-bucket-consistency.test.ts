@@ -6,8 +6,9 @@
  * to `[[env.dev.r2_buckets]]` — is invisible to CI (the `Bindings` fields are
  * optional and the handler resolves them dynamically via
  * `c.env[BUCKET_BINDINGS[bucket]]`) and surfaces only on the deployed
- * development Worker as a handled 404. See the "Adding a New R2 Bucket"
- * checklist in AGENTS.md — nothing else enforces steps 2 and 5.
+ * development Worker as a handled 404. README.md, "Step 4: Configure Your
+ * Domains", lists every place that names the buckets; nothing else checks the
+ * ones compared here.
  */
 
 import { R2_BUCKETS as SHARED_R2_BUCKETS } from '@bifrost/shared';

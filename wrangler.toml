@@ -100,7 +100,7 @@ service = "your-site-worker"
 
 # Custom domains (configured via Cloudflare Dashboard Custom Domains):
 # - example.com (LIVE)
-# - link.example.com (LIVE - Short link service)
+# - links.example.com (LIVE - Short link service)
 # - bifrost.example.com (LIVE - Admin API domain, serves /api/*)
 # - example.net (LIVE)
 # - user1.example.com (PENDING - needs Custom Domain setup)
@@ -133,9 +133,10 @@ persist = true
 
 [vars]
 ENVIRONMENT = "production"
-VERSION = "1.63.0"  # IMPORTANT: Keep in sync with package.json version
+VERSION = "1.63.1"  # IMPORTANT: Keep in sync with package.json version
 ADMIN_API_DOMAIN = "bifrost.example.com"   # Domain that serves admin API at /api/*
 R2_COPY_SIZE_LIMIT_MB = "100"              # Max object size (MB) for rename/metadata copy ops
+# SECURITY_CONTACT_EMAIL = "security@example.com"   # Your own address: /.well-known/security.txt names it
 
 # R2 object-key normalization (v1.27.0). 'sanitize' → new keys (upload/rename/
 # move targets) are normalized to lowercase-kebab server-side; 'off' → no-op.
@@ -198,9 +199,10 @@ crons = ["0 20 * * *", "*/30 * * * *"]
 name = "bifrost-worker-dev"
 [env.dev.vars]
 ENVIRONMENT = "development"
-VERSION = "1.63.0"
+VERSION = "1.63.1"
 ADMIN_API_DOMAIN = "bifrost-dev.example.com"
 R2_COPY_SIZE_LIMIT_MB = "100"
+# SECURITY_CONTACT_EMAIL = "security@example.com"
 R2_KEY_NORMALIZE = "sanitize"
 UNIFIED_TRAFFIC_MODE = "off"
 UNIFIED_TRAFFIC_CUTOVER_AT = ""

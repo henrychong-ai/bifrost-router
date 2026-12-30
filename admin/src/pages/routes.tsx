@@ -6,6 +6,7 @@ import {
   hasCardForPicture,
   isGalleryDomain,
   LINK_NAMING_HINT,
+  linkAddress,
   linkNamingIssues,
   normalizeRoutePath,
   QRDesignSchema,
@@ -2261,17 +2262,19 @@ export function RoutesPage() {
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              onClick={() =>
-                                void copyToClipboard(
-                                  `https://${route.domain ?? filters.domain}${route.path}`,
-                                )
-                              }
-                              className="font-inter"
-                            >
-                              <Copy className="mr-2 size-4" />
-                              Copy Link
-                            </DropdownMenuItem>
+                            {(route.domain ?? filters.domain) && (
+                              <DropdownMenuItem
+                                onClick={() =>
+                                  void copyToClipboard(
+                                    linkAddress(route.domain ?? filters.domain ?? '', route.path),
+                                  )
+                                }
+                                className="font-inter"
+                              >
+                                <Copy className="mr-2 size-4" />
+                                Copy Link
+                              </DropdownMenuItem>
+                            )}
                             <DropdownMenuItem
                               onClick={() => setQrRoute(route)}
                               className="font-inter"
@@ -2413,7 +2416,7 @@ export function RoutesPage() {
             qrGuardDomain &&
             (() => {
               const qrDomain = qrGuardDomain;
-              const shortUrl = `https://${qrDomain}${qrRoute.path}`;
+              const shortUrl = linkAddress(qrDomain, qrRoute.path);
               const design = QRDesignSchema.parse({});
               return (
                 <div className="flex flex-col items-center gap-4">
@@ -2498,10 +2501,10 @@ export function RoutesPage() {
               Update route configuration for{' '}
               <code className="font-mono text-blue-600">{editRoute?.path}</code>
             </DialogDescription>
-            {editRoute && (
+            {editRoute && (editRoute.domain ?? filters.domain) && (
               <div className="flex items-center gap-1.5">
                 <a
-                  href={`https://${editRoute.domain ?? filters.domain}${editRoute.path}`}
+                  href={linkAddress(editRoute.domain ?? filters.domain ?? '', editRoute.path)}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="flex items-center gap-1.5 text-xs text-muted-foreground transition-colors hover:text-blue-600"
@@ -2516,7 +2519,7 @@ export function RoutesPage() {
                   type="button"
                   onClick={() =>
                     void copyToClipboard(
-                      `https://${editRoute.domain ?? filters.domain}${editRoute.path}`,
+                      linkAddress(editRoute.domain ?? filters.domain ?? '', editRoute.path),
                     )
                   }
                   className="rounded-sm p-0.5 text-muted-foreground transition-colors hover:bg-blue-50 hover:text-blue-600"

@@ -1,3 +1,4 @@
+import { linkAddress } from '@bifrost/shared';
 import { findRoutesByR2Target } from '../kv/routes';
 import {
   type Bindings,
@@ -73,7 +74,7 @@ export async function purgeR2CacheForObject(
   // TODO.md.) A path with a raw space (or any
   // character the request URL percent-encodes) is rejected by the API, and the
   // rejection fails the WHOLE 30-URL batch — taking the correctly-encoded
-  // custom-domain URLs down with it. So: encode every segment, and drop
+  // custom-domain URLs down with it. So: encode the path, and drop
   // wildcard routes with a warning rather than poisoning the batch.
   //
   // A failed route listing must not cost the URLs that need no KV (v1.38.0):
@@ -113,12 +114,12 @@ export async function purgeR2CacheForObject(
       );
       continue;
     }
-    const url = `https://${route.domain}${encodePathSegments(route.path)}`;
+    const urls = cachedUrls(route.domain, route.path);
     const zoneId = getZoneIdForDomain(route.domain);
     if (zoneId) {
-      urlsWithZones.push({ url, zoneId });
+      urlsWithZones.push(...urls.map(url => ({ url, zoneId })));
     } else {
-      skippedUrls.push(url);
+      skippedUrls.push(...urls);
     }
   }
 
@@ -166,12 +167,11 @@ export async function purgeRouteUrl(
   path: string,
   cfApiToken?: string,
 ): Promise<PurgeCacheResult> {
-  // Percent-encode each segment, the same way `getR2CustomDomainUrls` encodes
-  // object keys. `normalizePath()` DECODES the path, but the cache entry lives
+  // Encoded as a browser does it. `normalizePath()` DECODES the path, but the cache entry lives
   // under the request URL, which is encoded — purging `/my report` would miss
   // `/my%20report` — and Cloudflare rejects a purge list containing a URL with
   // raw spaces or control characters, failing the whole batch.
-  const url = `https://${domain}${encodePathSegments(path)}`;
+  const urls = cachedUrls(domain, path);
   const zoneId = getZoneIdForDomain(domain);
 
   // Only worth warning about when SOME zones are configured and this one is
@@ -189,20 +189,25 @@ export async function purgeRouteUrl(
   }
 
   if (!cfApiToken || !zoneId) {
-    return { purged: 0, failed: 0, urls: [url] };
+    return { purged: 0, failed: 0, urls };
   }
 
-  const { purged, failed } = await purgeZoneCache(cfApiToken, [{ url, zoneId }]);
-  return { purged, failed, urls: [url] };
+  const { purged, failed } = await purgeZoneCache(
+    cfApiToken,
+    urls.map(url => ({ url, zoneId })),
+  );
+  return { purged, failed, urls };
 }
 
 /**
- * Encode a route path for use in a purge URL: each `/`-separated segment is
- * percent-encoded, the separators are preserved. Mirrors `encodeR2KeyAsPath`
- * in src/types.ts, which does the same job for R2 object keys.
+ * The addresses under which the Worker caches the file of a link (`c.req.url`,
+ * src/handlers/r2.ts): as a browser asks for it, with a space or an accent encoded, and, where
+ * that is another one, with signs such as `&` and `+` encoded too, as a gallery page may have written it.
  */
-function encodePathSegments(path: string): string {
-  return path.split('/').map(encodeURIComponent).join('/');
+function cachedUrls(domain: string, path: string): string[] {
+  const { href, origin, pathname } = new URL(linkAddress(domain, path));
+  const encoded = pathname.replace(/[^\w.!~*'()%/-]/g, encodeURIComponent);
+  return [...new Set([href, `${origin}${encoded}`])];
 }
 
 /**

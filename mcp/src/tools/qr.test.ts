@@ -137,20 +137,23 @@ describe('QR MCP tool handlers', () => {
     );
   });
 
-  it('deleteQr reports the hard delete', async () => {
+  it('deleteQr reports the hard delete, and what the audit log gets of the code', async () => {
     const result = await deleteQr(mockClient(), {
       id: 'office-wifi',
       domain: 'links.example.com',
     });
     expect(result).toContain('QR code deleted: office-wifi');
-    expect(result).toContain('Its stored record could not be read.');
+    // Neither answer promises more than the audit log is given
+    expect(result).toContain(
+      'Its stored record could not be read, so at most its address goes to the audit log.',
+    );
     const client = mockClient({
       deleteQr: vi
         .fn<EdgeRouterClient['deleteQr']>()
         .mockResolvedValue({ deleted: true, id: 'office-wifi', createdAt: 1_700_000_000_000 }),
     });
     expect(await deleteQr(client, { id: 'office-wifi', domain: 'links.example.com' })).toContain(
-      'Created 2023-11-14T22:13:20.000Z.',
+      'Created 2023-11-14T22:13:20.000Z. A copy goes to the audit log if it can be written there, without the password and user names of a Wi-Fi code.',
     );
   });
 

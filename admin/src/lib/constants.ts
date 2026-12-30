@@ -26,7 +26,8 @@ export function persistPageSize(size: number): void {
 }
 
 /**
- * Maps R2 bucket names to their Cloudflare custom domain. Mirrors src/types.ts.
+ * Maps R2 bucket names to their Cloudflare custom domain: a copy, with one
+ * domain for each bucket, of the map of this name in shared/src/types.ts.
  * List each origin in the dashboard container's R2_PREVIEW_ORIGINS too, or the
  * CSP blocks PDF previews from it (admin/scripts/render-nginx-conf.sh).
  */

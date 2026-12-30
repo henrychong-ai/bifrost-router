@@ -3,7 +3,13 @@
  * hidden character prints as one marked JSON string; an ordinary one prints as
  * it is, byte for byte.
  */
-import { type EdgeRouterClient, EdgeRouterError } from '@bifrost/shared';
+import {
+  type EdgeRouterClient,
+  EdgeRouterError,
+  linkAddress,
+  normalizeRoutePath,
+  toolDefinitions,
+} from '@bifrost/shared';
 import { describe, expect, it } from 'vitest';
 import * as analytics from './analytics.js';
 import * as qr from './qr.js';
@@ -145,6 +151,8 @@ function answers(
     etag: 'e',
     uploaded: '2026-01-01',
     httpMetadata: { contentType: v, cacheControl: v, contentDisposition: v },
+    comment: v,
+    noteWarning: v,
   };
   const route = {
     path: v,
@@ -159,6 +167,12 @@ function answers(
     previewDescription: v,
     previewImageBucket: v,
     previewImageKey: v,
+    showInGallery: true,
+    galleryTitle: v,
+    galleryDescription: v,
+    galleryGroup: v,
+    galleryKind: v,
+    galleryNote: v,
   };
   const code = {
     id: v,
@@ -168,13 +182,12 @@ function answers(
     tags: [v, v],
     payload: { text: v },
     design: { logo: v },
-    linkedRoute: { domain, path: v },
     createdAt: at,
     updatedAt: at,
     createdBy: v,
   };
   const file = { bucket: 'files', key: v };
-  const list = { objects: [object], delimitedPrefixes: [v], truncated: false };
+  const list = { objects: [object], delimitedPrefixes: [v], truncated: true, cursor: v };
   const empty = { objects: [], delimitedPrefixes: [], truncated: false };
   const purge = { purged: 1, failed: 0, urls: [v] };
   const proxy = { ...route, type: 'proxy', hostHeader: v };
@@ -225,6 +238,8 @@ function answers(
         ) as unknown as EdgeRouterClient,
         file,
       ),
+    'get_object, metadata only': () =>
+      storage.getObject(c(object), { ...file, metadata_only: true }),
     'get_object, too large': () => storage.getObject(c({ ...object, size: 1e9 }), file),
     upload_object: () =>
       storage.uploadObject(c({ ...object, routeError: v }), {
@@ -257,6 +272,8 @@ function answers(
     'delete_route, unreadable': () =>
       routes.deleteRoute(c({}), { path: `/${v}`, domain, recover_invalid: true }),
     delete_route: () => routes.deleteRoute(c({}), { path: `/${v}`, domain }),
+    'delete_route, with a note': () =>
+      routes.deleteRoute(c({ galleryNote: v }), { path: '/x', domain }),
     toggle_route: () => routes.toggleRoute(c(route), { ...link, enabled: true }),
     migrate_route: () => routes.migrateRoute(c(route), { oldPath: '/x', newPath: '/y', domain }),
     transfer_route: () =>
@@ -268,7 +285,10 @@ function answers(
     list_qrs: () =>
       qr.listQrs(
         c({
-          items: [code, { id: v, domain, invalid: true }],
+          items: [
+            { ...code, linkedRoute: { domain, path: v } },
+            { id: v, domain, invalid: true },
+          ],
           meta: { total: 1, count: 1, offset: 0 },
         }),
         { domain },
@@ -277,7 +297,8 @@ function answers(
     create_qr: () => qr.createQr(c(code), { domain, type: 'text', payload: { text: 'x' } }),
     update_qr: () => qr.updateQr(c(code), { id: 'x', domain, description: 'x' }),
     get_route_qr: () => qr.getRouteQr(c('<svg/>'), { path: `/${v}`, domain }),
-    delete_qr: () => qr.deleteQr(c({ id: v }), { id: 'x', domain }),
+    delete_qr: () => qr.deleteQr(c({ id: v, createdAt: at }), { id: 'x', domain }),
+    'delete_qr, unreadable': () => qr.deleteQr(c({ id: v }), { id: 'x', domain }),
     get_analytics_summary: () => analytics.getAnalyticsSummary(c(summary), {}),
     get_clicks: () => analytics.getClicks(c({ items: [click], meta }), {}),
     get_views: () => analytics.getViews(c({ items: [click], meta }), {}),
@@ -335,5 +356,88 @@ describe('the storage, link, QR and analytics tools', () => {
         expect(text).toContain(EXACT_VALUE_MARK);
       }
     }
+  });
+});
+
+/** One row with `v` in every stored field, which prints hidden characters as U+FFFD. */
+const rowWith = (v: string) =>
+  analytics.listAuditLogs(
+    answering({
+      items: [
+        {
+          id: 1,
+          domain: v,
+          action: v,
+          path: v,
+          actorLogin: v,
+          actorName: v,
+          source: v,
+          createdAt: 1,
+          movedFrom: v,
+        },
+      ],
+      meta: { total: 1, limit: 50, offset: 0, hasMore: false },
+    }),
+    { days: 30, limit: 50, offset: 0 },
+  );
+
+describe('list_audit_logs', () => {
+  it.each(HOSTILE)('prints %s on its line, with nothing hidden and no mark', async (_label, v) => {
+    const lines = (await rowWith(v)).split('\n');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]?.split(' | ')).toHaveLength(8);
+    for (const line of lines) expect(line).not.toMatch(HIDDEN);
+    for (const mark of [EXACT_VALUE_MARK, BLOCK_MARK]) {
+      expect(lines[1]).not.toContain(mark.slice(0, -1));
+    }
+  });
+
+  it('prints ordinary text as it is', async () => {
+    expect(await rowWith('docs/Report 2026 [final].pdf')).toContain(
+      ' | docs/Report 2026 [final].pdf | ',
+    );
+  });
+});
+
+describe('the address of a linked QR code', () => {
+  const domain = 'links.example.com';
+  const lineOf = async (path: string) => {
+    const code = { id: 'x', domain, type: 'url', payload: {}, linkedRoute: { domain, path } };
+    const lines = (await qr.getQr(answering(code), { id: 'x', domain })).split('\n');
+    expect(lines).toHaveLength(7);
+    return lines.find(line => line.startsWith('Linked route: ')) ?? '';
+  };
+
+  it('is the one that its picture has', async () => {
+    for (const [path, address] of [
+      ['/promo', '/promo'],
+      ['/Caf%C3%A9/', '/café'],
+      ['/a/../b\\c ', '/a%2F../b%5Cc%20'],
+    ]) {
+      expect(await lineOf(path ?? '')).toContain(` https://${domain}${address} (dynamic`);
+    }
+  });
+
+  it.each(HOSTILE)('stays on its line with %s in it, marked and exact', async (_label, value) => {
+    const line = await lineOf(`/${value}`);
+    expect(line).not.toMatch(HIDDEN);
+    // Behind its slash a combining mark has a base character, so that one prints as it is
+    const printed = line.slice('Linked route: '.length, line.indexOf(' (dynamic'));
+    const [[, json] = []] = printed.matchAll(QUOTED);
+    expect(json === undefined ? printed : JSON.parse(json)).toBe(
+      linkAddress(domain, normalizeRoutePath(`/${value}`)),
+    );
+  });
+});
+
+describe('every tool', () => {
+  it('is run above with hostile stored text, or prints none', () => {
+    const run = new Set(TOOLS.map(name => name.split(',')[0]));
+    expect(toolDefinitions.map(({ name }) => name).filter(name => !run.has(name))).toEqual([
+      // In a form of its own, just above
+      'list_audit_logs',
+      // The names of the Worker's own bindings, fixed in its code
+      'list_buckets',
+    ]);
   });
 });

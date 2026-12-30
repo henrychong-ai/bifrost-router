@@ -42,7 +42,8 @@ const DEFAULT_CONFIG: CorsConfig = {
   origins: '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
   headers: ['Content-Type', 'X-Admin-Key', 'Authorization'],
-  exposeHeaders: ['X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset'],
+  // None: this Worker sends no header of its own that a browser client has to read
+  exposeHeaders: [],
   credentials: false,
   // One hour (v1.40.0; was 24 hours): a browser re-checks a changed policy
   // within the hour

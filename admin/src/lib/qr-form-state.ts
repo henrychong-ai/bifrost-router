@@ -16,7 +16,9 @@ import {
   isFilled,
   isRecord,
   isSupportedDomain,
+  linkAddress,
   normalizeQrId,
+  normalizeRoutePath,
   QR_VCARD_PHONE_TYPES,
   replaceLoneSurrogates,
   VCARD_ADDRESS_PARTS,
@@ -278,9 +280,9 @@ export function linkedRouteFromState(s: QrFormState, domain: string): QRCode['li
   return path ? { domain, path } : undefined;
 }
 
-/** The short URL a linked code encodes. */
+/** The short URL a linked code encodes, as the Worker's own picture has it. */
 export function linkedRouteUrl(link: NonNullable<QRCode['linkedRoute']>): string {
-  return `https://${link.domain}${link.path}`;
+  return linkAddress(link.domain, normalizeRoutePath(link.path));
 }
 
 /** The payload the form saves: a linked code encodes its short URL. */

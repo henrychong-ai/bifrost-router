@@ -31,6 +31,26 @@ export function pathSegments(value: string): string {
     .join('/');
 }
 
+/**
+ * The short address of a link, as a QR code holds it: the one that opens the link stored
+ * at `path` on `domain`. `path` is a stored one, which is in `normalizeRoutePath`'s form;
+ * bring any other into it first. An ordinary path stands in the address as it is, so a
+ * printed one stays the same. Encoded is only what would be read as something else: a
+ * backslash (a slash), a space at the end (dropped), the slash before a `.` or `..` segment
+ * (a step, also with encoded dots), and `%`, `?`, `#` and control characters (dropped),
+ * which only links from before today's path rule have. The first slash has to stay, so a second one follows it there;
+ * the Worker reads the two as one.
+ *
+ * It does not help a link at an address that the Worker answers itself, such as `/health`.
+ */
+export function linkAddress(domain: string, path: string): string {
+  const spelled = path
+    .replace(/[\\%?#\p{Cc}]/gu, encodeURIComponent)
+    .replace(/ $/, '%20')
+    .replace(/\/(?=\.\.?(?:\/|$))/g, (_slash, at: number) => (at === 0 ? '/%2F' : '%2F'));
+  return `https://${domain}${spelled}`;
+}
+
 /** The message {@link objectKeySegments} throws with (no key in it). */
 export const UNADDRESSABLE_OBJECT_KEY =
   'This object key cannot be addressed in a URL: it starts with a slash, or has an empty, . or .. segment';
